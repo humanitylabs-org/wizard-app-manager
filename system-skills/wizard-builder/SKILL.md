@@ -22,8 +22,10 @@ Owner-facing words: an app with a screen is an **app**; a screenless app agents 
 ## Prerequisites
 In `terminal`: `export PATH="${WIZARD_BUILDER_ROOT:-$HOME/.wizard-os/builder}/current/bin:$PATH"; wam builder-bundle doctor`.
 This works in the stock container terminal and over the VM's SSH terminal; do not change the owner's terminal backend.
-`wam verify` needs Docker; a headless Chromium is optional (screenshots are skipped with a note without one). If doctor
-fails, report the missing piece and repair with the Wizard installer, not a private checkout. Keep the owner's apps intact.
+`wam verify` needs Docker; a headless Chromium is optional (screenshots are skipped with a note without one). The
+agent's own workspace usually has no Docker: that is normal, not a fault on the box, and never something to ask the
+owner to start (see step 4). If doctor fails, repair with the Wizard installer, not a private checkout. Keep the
+owner's apps intact.
 
 ## Choose the lightest level
 1. Shell setting/theme/layout: the shell's own settings.
@@ -55,12 +57,24 @@ fails, report the missing piece and repair with the Wizard installer, not a priv
    configured build worker when the installation names one: copy the bundle alongside the source
    (`rsync -a "$(readlink -f ~/.wizard-os/builder/current)/" worker:wizard-builder/`) and run
    `wizard-builder/bin/wam verify <source>` there by path.
+   **No Docker in your workspace** (and no build worker): skip `wam verify`, run `wam check <source>` and the app's
+   server directly (`python3 app/server.py` on a spare loopback port) for the round trip, then go to step 5. Installing
+   from the link builds and starts the container on the box and refuses an app that doesn't come up, so the owner is
+   never asked to start Docker or run anything.
 5. **If it passes, hand it over: `wam build-link <source>`.** Pass on its `say` line as is (the link and "Tap Install to
-   add it to your Apps."). Never give the owner a terminal command or call the app installed
-   before he says so; every change needs a new link.
-   Finally ask: "is there a component here other apps could share?"
+   add it to your Apps."), Wizard opens the app's Install page beside the chat by itself as soon as
+   your reply with the link arrives. Never give the owner a terminal command or call the app installed before he says
+   so; every change needs a new link.
+
 6. **Stop rule.** Five failed `wam verify` runs in total ends the loop: stop and report what works, what fails (the
    last receipt) and the one decision or fix needed.
+
+## The owner hears outcomes only (Jan, 26 Nov 2026)
+The owner asked for an app, not a build log. The final reply is at most four short lines: what the app does in the
+owner's words (one line, its look and its main use), the `say` line from step 5, and one sentence for a real decision
+only the owner can make. Never mention folders, source paths, `wam` commands, Docker, containers, tools added, tests
+run or "what I checked"; never ask the owner to do a box-side step. If something blocks the link, say in one plain
+sentence what the owner gets and when (for example "I need one more try to get it working"), then keep fixing it.
 
 ## Every app serves Try it switches (Miguel, 11 Nov 2026)
 Every app ships the switch contract from its first PR (wizard-os `docs/APP_SWITCHES.md`): `switches:` in `wizard.md`
