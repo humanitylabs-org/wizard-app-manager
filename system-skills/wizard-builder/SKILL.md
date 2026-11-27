@@ -55,15 +55,15 @@ fails, repair with the Wizard installer, not a private checkout. Keep the owner'
    `wizard-builder/bin/wam verify <source>` (`references/build.md`). **No Docker:** `wam check <source>`, round
    trip on `app/server.py` locally, then step 5 (installing builds it).
 5. **Show it: `wam build-link <source>`** as soon as the app first runs, and again after every change. Pass on its
-   `say` line as is: Wizard runs the app beside this chat as a preview, which stays with the chat until the owner
-   saves it to his apps. Never give him a terminal command or call it saved before he does. Finally ask:
+   `say` line as is: Wizard runs it beside this chat as a preview until the owner saves it. Never call it saved
+   before he does. Finally ask:
    "is there a component here other apps could share?"
 6. **Stop rule.** Five failed `wam verify` runs in total ends the loop: stop and report what works, what fails (the
    last receipt) and the one decision or fix needed.
 
 ## The final reply is the outcome (Jan, 26 Nov 2026)
-At most four lines: what the app does, the `say` line, any owner-only decision. No paths, `wam`, Docker
-or checks; never ask him for box-side steps.
+At most four lines: what the app does and how it looks, the `say` line, any owner-only decision. Never say what you
+tested or checked, no paths, `wam`, Docker or screenshots (the preview shows it); never ask him for box-side steps.
 
 ## Every app serves Try it switches (Miguel, 11 Nov 2026)
 Every app ships the switch contract from its first PR (wizard-os `docs/APP_SWITCHES.md`): `switches:` in `wizard.md`
