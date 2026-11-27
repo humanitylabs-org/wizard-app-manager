@@ -672,9 +672,11 @@ def build_link(root, os_home=None, env=None):
                    ('Wizard opens its Install page beside this chat', 'installed before he installs it'))
     return {'state': 'link', 'id': app_id, 'name': doc.get('name'), 'sha256': digest, 'link': link,
             'say': f'{link}\n{PREVIEW_TAP if preview else TAP}',
-            'note': f'Put this link and these words in your reply: {shows}. Do it as soon as the app first runs, and '
-                    'again after every change (the old link stops working once a file changes). Never give the owner a '
-                    f'terminal command or call the app {done}.'}
+            'note': 'Your reply to the owner is now: one or two sentences on what the app does and how it looks, then '
+                    'this say line, nothing else. Do not mention what you tested or checked, screenshots, files, paths '
+                    f'or commands: {shows}, so he sees it himself. Do this as soon as the app first runs, and again '
+                    'after every change (the old link stops working once a file changes). Never call the app '
+                    f'{done}.'}
 
 
 def main(argv=None):
