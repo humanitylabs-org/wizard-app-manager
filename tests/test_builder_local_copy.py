@@ -441,7 +441,7 @@ def test_preserved_rule_coverage_in_canonical_source():
     text = (bb.SOURCE / 'system-skills/wizard-builder/SKILL.md').read_text()
     for rule in ['both pointerdown and click', 'long-press', '--wos-cutout', 'app-parity-gate',
                  'source serving live today', 'reuse-check-app.yml@main', 'WizardApp.capture',
-                 'WizAppReadingPosition', 'inventory pasted', 'wam build-link <source>', 'Tap Install',
+                 'WizAppReadingPosition', 'inventory pasted', 'wam build-link <source>', 'as a preview',
                  'Every tap registers before I/O', 'before awaiting the write', 'App changes ship in the app',
                  '--kind list', 'wam verify <source>', 'Five failed `wam verify` runs', 'Never write new test harnesses',
                  'openThread']:
