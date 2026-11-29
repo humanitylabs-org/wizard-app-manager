@@ -119,6 +119,19 @@ def _nothing_running(request, monkeypatch):
     monkeypatch.setattr(work, "inventory", lambda home=None, now=None, max_age=10: [])
 
 
+@pytest.fixture(autouse=True)
+def _no_real_keep_data(request, monkeypatch):
+    """`wam uninstall` keeps the app's data folder through the runtipi container (wam/keep_data.py, #1137); tests about
+    something else see an app without data. tests/test_keep_data.py tests the module and its wiring itself."""
+    if request.module.__name__.endswith("test_keep_data"):
+        return
+    from wam import keep_data
+    monkeypatch.setattr(keep_data, "put_aside", lambda store, app_id: False)
+    monkeypatch.setattr(keep_data, "put_back", lambda store, app_id: False)
+    monkeypatch.setattr(keep_data, "waiting", lambda store, app_id: False)
+    monkeypatch.setattr(keep_data, "drop_aside", lambda store, app_id: None)
+
+
 def pytest_collection_modifyitems(config, items):
     """CI shards (#854): WAM_TEST_SHARD=<i>/<n> keeps only the tests whose id hashes to shard i, so the test
     workflow runs the suite as n parallel jobs. Unset (a local run), every test runs."""

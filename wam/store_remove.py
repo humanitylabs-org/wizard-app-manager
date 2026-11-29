@@ -10,8 +10,8 @@ own origin, JSON and `X-Wizard-Store: 1`. App ids can't start with `_`, so these
                             Anything that changed since the plan is refused; nothing is removed.
   GET  _remove/<app>        the job: removing | removed | failed | unknown
 
-The removal itself is `wam uninstall` (cli.uninstall: the App Manager's lifecycle uninstall, which deletes the app's
-app data and keeps earlier backups and any pre-migration Docker volume). Success is never taken from its return
+The removal itself is `wam uninstall` (cli.uninstall: the App Manager's lifecycle uninstall, which keeps the app's
+data folder for a reinstall (#1137), earlier backups and any pre-migration Docker volume). Success is never taken from its return
 value: the job reads the installed list back, and an app that is still listed is `failed` or `unknown`, never
 `removed`. Only an exact registry record is removable: the installed recipe and apps.json must name the same
 repository and full commit under the app's own id. Removals run one at a time and re-plan right before the
