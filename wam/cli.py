@@ -3293,6 +3293,28 @@ def update_wait_s(c: "Config") -> int:
 
 
 JOB_ENDED = {"succeeded", "failed", "cancelled"}
+DOWNLOAD_RETRY_DELAY = 30   # wizard-messenger#509: wait this long before asking Runtipi again after a dropped download
+# A job message that is about getting images (Runtipi 4.12 pulls the new version's images first, before any backup or
+# stop) and ends in a network error: the box's connection dropped, the app's release is fine. "connection refused" is
+# left out on purpose: it is also what a Runtipi queue that can't be reached says (#53), which a retry won't fix.
+_PULL_WORDS = re.compile(r"\b(pull(ing|ed)?|download(ing|ed)?|failed to copy|failed to resolve reference|manifests?|layers?|registry)\b", re.I)
+_NET_DROPS = re.compile(
+    r"connection timed out|i/o timeout|tls handshake timeout|connection reset by peer|unexpected eof|no such host|"
+    r"network is unreachable|temporary failure in name resolution|server misbehaving|client\.timeout exceeded|"
+    r"context deadline exceeded|timeout awaiting response headers|net/http: request canceled|"
+    r"http2: (server sent goaway|client connection lost)|"
+    r"\b(502 bad gateway|503 service unavailable|504 gateway time-?out)\b", re.I)
+
+
+def download_dropped(message) -> bool:
+    """Whether a failed Runtipi job message says the new images could not be downloaded because the connection dropped
+    (wizard-messenger#509: `failed to copy: read tcp ...:443: read: connection timed out` mid-pull). Such an update
+    changed nothing and is worth trying again soon; it says nothing about the app's new version. Never when Runtipi
+    also says its recovery failed (it could not put the previous files back): that app needs a look, not a retry."""
+    text = str(message or "")
+    if re.search(r"recovery failed", text, re.I):
+        return False
+    return bool(_PULL_WORDS.search(text) and _NET_DROPS.search(text))
 
 
 def job_reason(message, limit: int = 300) -> str:
@@ -3476,14 +3498,27 @@ def _app_update(c: "Config", app_id: str, backup: bool = True, timeout: int | No
     started_ms = int(time.time() * 1000)
     if timeout is None:
         timeout = update_wait_s(c)
+    attempts = 0
     try:
-        request = rt.update(urn, perform_backup=backup)
-        time.sleep(3)
-        job = update_job(rt, urn, request, timeout)   # #971: the job's own end and reason, when Runtipi has jobs
-        if job is not None and job.get("status") not in JOB_ENDED:   # still busy past the wait: never wait twice
-            status = ((rt.app(urn) or {}).get("app") or {}).get("status") or "missing"
-        else:
-            status = rt.wait_status(urn, {"running", "stopped", "update_error", "missing"}, timeout)
+        while True:
+            attempts += 1
+            request = rt.update(urn, perform_backup=backup)
+            time.sleep(3)
+            job = update_job(rt, urn, request, timeout)   # #971: the job's own end and reason, when Runtipi has jobs
+            if job is not None and job.get("status") not in JOB_ENDED:   # still busy past the wait: never wait twice
+                status = ((rt.app(urn) or {}).get("app") or {}).get("status") or "missing"
+            else:
+                status = rt.wait_status(urn, {"running", "stopped", "update_error", "missing"}, timeout)
+            # wizard-messenger#509: the images' download dropped (Runtipi pulls before it backs up or stops anything,
+            # and kept the installed version): ask once more, the pull resumes from the layers it already has. Only
+            # when the app is back exactly as it was (a failed recovery leaves it `stopped`: Codex P2).
+            if attempts == 1 and job and job.get("status") == "failed" and status == before.get("status") \
+                    and status in ("running", "stopped") and download_dropped(job.get("message")):
+                print(f"{app_id}: downloading the new version dropped ({job_reason(job.get('message'), 160)}); "
+                      f"trying once more in {DOWNLOAD_RETRY_DELAY} s", file=sys.stderr, flush=True)
+                time.sleep(DOWNLOAD_RETRY_DELAY)
+                continue
+            break
     except BaseException as e:
         if was_running:   # #730: if this left it stopped, the next update or recover starts it again
             update_strand.mark(getattr(c, "home", None), urn, f"{type(e).__name__}: {e}")
@@ -3517,6 +3552,10 @@ def _app_update(c: "Config", app_id: str, backup: bool = True, timeout: int | No
         if job.get("status") in ("failed", "cancelled"):
             kept = "; the installed version was kept" if status in ("running", "stopped") else ""
             problem = f"Runtipi did not update {app_id}: {why}{kept}"
+            if kept and status == before.get("status") and download_dropped(job.get("message")):
+                out["download_dropped"] = True   # wizard-messenger#509: the box's connection, not the app's release
+                times = " twice" if attempts > 1 else ""
+                problem = f"Runtipi did not update {app_id}: downloading the new version dropped{times} ({why}){kept}"
         else:
             problem = (f"Runtipi's update of {app_id} did not finish in {timeout // 60} min (job {job.get('status')}, "
                        f"{job.get('phase')}); `wam app update {app_id}` again once it has")
