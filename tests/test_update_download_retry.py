@@ -1,0 +1,204 @@
+"""wizard-messenger#509: an automatic Messenger update failed because one image layer's download from the registry
+timed out on the box's connection (`failed to copy: read tcp ...:443: read: connection timed out`). Runtipi pulls the
+new images before it backs up or stops anything, so nothing had changed, yet the App Manager tried once, marked the
+version failed for 7 days, filed a bug against the app and told the owner to ask their Wizard.
+
+Now a dropped download is asked again once; if it still drops, the next hourly run tries again, no bug is filed and no
+notice goes out; downloads that keep dropping for a day count as a normal failure again."""
+import json
+import time
+
+from wam import app_updates as au
+from wam import cli
+
+BOX_MSG = ("facebook Pulling matrix Pulling call-auth Skipped - Image is already being pulled by translation unified "
+           "Pulling 40596deb2acd Downloading [> ] 39.66kB/84.52MB failed to copy: read tcp "
+           "[2001:db8::1]:36108->[2606:50c0:8000::154]:443: read: connection timed out")
+
+
+def test_download_dropped_knows_network_drops_mid_pull_only():
+    assert cli.download_dropped(BOX_MSG)
+    for msg in ('Error response from daemon: Get "https://ghcr.io/v2/": net/http: TLS handshake timeout while pulling',
+                "unified Pulling ... unexpected EOF",
+                "failed to resolve manifest: dial tcp: lookup ghcr.io: no such host",
+                "Downloading 12MB/80MB read: connection reset by peer",
+                # real `docker compose pull` against a registry that accepts and never answers (Docker 29)
+                'unified Error failed to resolve reference "127.0.0.1:50509/messenger:1": failed to do request: Head '
+                '"https://127.0.0.1:50509/v2/messenger/manifests/1": net/http: timeout awaiting response headers'):
+        assert cli.download_dropped(msg), msg
+    for msg in ("Failed to copy app data for backup",                       # #971: a backup problem, not a download
+                "pull access denied for ghcr.io/x/y, repository does not exist",   # a real problem with the release
+                "manifest unknown",
+                "connect ECONNREFUSED [::1]:5672 while pulling",             # #53: the queue, a retry won't help
+                "network wizard-link-messenger--notifications not found",
+                "", None):
+        assert not cli.download_dropped(msg), msg
+
+
+class Clock:
+    def __init__(self):
+        self.slept = []
+
+    def __call__(self, s):
+        self.slept.append(s)
+
+
+def _rt(fail_times, message=BOX_MSG):
+    calls = {"update": 0, "backup": []}
+
+    class RT:
+        def app(self, urn):
+            return {"app": {"status": "running", "version": 408 if calls["update"] > fail_times else 406}}
+
+        def update(self, urn, perform_backup=True):
+            calls["update"] += 1
+            calls["backup"].append(perform_backup)
+            return {"requestId": f"req-{calls['update']}"}
+
+        def req(self, method, path, body=None, timeout=60):
+            assert f"requestId=req-{calls['update']}" in path
+            if calls["update"] <= fail_times:
+                return {"job": {"status": "failed", "phase": "finished", "message": message}}
+            return {"job": {"status": "succeeded", "phase": "finished", "message": "App updated successfully"}}
+
+        def wait_status(self, urn, want, timeout=900):
+            return "running"
+
+        def start(self, urn):
+            raise AssertionError("a kept, running app is never started again")
+
+    return RT(), calls
+
+
+def _update(tmp_path, monkeypatch, rt):
+    c = cli.Config()
+    c.runtipi_root, c.home = tmp_path / "rt", tmp_path / "home"
+    c.home.mkdir(exist_ok=True)
+    monkeypatch.setattr(c, "runtipi", lambda: rt, raising=False)
+    monkeypatch.setattr(cli.alongside, "load", lambda h: None)
+    monkeypatch.setattr(cli, "host_access_risks", lambda *a, **k: [])
+    monkeypatch.setattr(cli, "network_step", lambda *a, **k: {})
+    monkeypatch.setattr(cli, "backfill_owner_login", lambda *a, **k: False)
+    monkeypatch.setattr(cli, "keep_trusted_hosts", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "boundary_after_app", lambda *a, **k: None)
+    sleep = Clock()
+    monkeypatch.setattr(cli.time, "sleep", sleep)
+    monkeypatch.setattr(cli.update_backups, "prune_app", lambda *a, **k: {"deleted": [], "errors": []})
+    return cli._app_update(c, "messenger", backup=True), sleep
+
+
+def test_a_dropped_download_is_asked_again_once_and_then_updates(tmp_path, monkeypatch):
+    rt, calls = _rt(1)
+    out, sleep = _update(tmp_path, monkeypatch, rt)
+    assert calls["update"] == 2 and calls["backup"] == [True, True]
+    assert cli.DOWNLOAD_RETRY_DELAY in sleep.slept
+    assert out["status"] == "running" and out["version"] == 408
+    assert not out.get("error") and "job" not in out and not out.get("download_dropped")
+
+
+def test_a_download_that_drops_twice_is_reported_as_a_dropped_download(tmp_path, monkeypatch):
+    rt, calls = _rt(5)
+    out, _ = _update(tmp_path, monkeypatch, rt)
+    assert calls["update"] == 2   # once more, never a loop
+    assert out["download_dropped"] is True and out["version"] == 406
+    assert out["error"].startswith("Runtipi did not update messenger: downloading the new version dropped twice (")
+    assert out["error"].endswith("; the installed version was kept")
+
+
+def test_other_failed_jobs_are_not_asked_again(tmp_path, monkeypatch):
+    rt, calls = _rt(5, message="Failed to copy app data for backup")
+    out, sleep = _update(tmp_path, monkeypatch, rt)
+    assert calls["update"] == 1 and cli.DOWNLOAD_RETRY_DELAY not in sleep.slept
+    assert "download_dropped" not in out
+    assert out["error"] == ("Runtipi did not update messenger: Failed to copy app data for backup; "
+                            "the installed version was kept")
+
+
+# ---- the hourly app-updates run ----------------------------------------------------------------------------------
+
+ROW = {"id": "messenger", "name": "Messenger", "from": 406, "to": 408, "to_version": "0.2.0-unified.16.151",
+       "status": "running", "skip": None}
+
+
+def _apply(tmp_path, monkeypatch, res, state=None):
+    from wam import updates
+    if state is not None:
+        (tmp_path / au.STATE).write_text(json.dumps(state))
+    monkeypatch.setattr(updates, "installing", lambda home: False)
+    monkeypatch.setattr(au, "candidates", lambda *a, **k: [dict(ROW)])
+    monkeypatch.setattr(au, "_containers", lambda urn: ["running"])
+    monkeypatch.setattr(au, "baseline", lambda *a, **k: True)
+    monkeypatch.setattr(au, "reconcile_settings", lambda *a, **k: [])
+    monkeypatch.setattr(cli, "app_update", lambda c, app_id, **k: dict(res))
+    monkeypatch.setattr(au, "verify", lambda c, rt, urn, app_id, res, before: res.get("error"))
+    monkeypatch.setattr(au, "rollback", lambda *a, **k: 1 / 0)   # nothing changed: nothing is ever restored
+    monkeypatch.setattr(cli, "write_registry", lambda c, rt: None)
+    sent, seen = [], []
+    monkeypatch.setattr(au, "_notify", lambda c, *msg: sent.append(msg))
+
+    class C:
+        home = tmp_path
+        runtipi_root = tmp_path
+
+        def runtipi(self):
+            return type("Rt", (), {"installed": lambda self: [], "app": lambda self, urn: {}})()
+
+    def reporter(c, rows, store):
+        seen.extend(r["id"] for r in rows)
+        return {}
+    out = au.apply(C(), renames=lambda c, rt: [], reporter=reporter, moves=lambda *a, **k: [])
+    return out, sent, seen, au._failed(tmp_path)
+
+
+DROPPED = {"version": 406, "status": "running", "download_dropped": True,
+           "error": "Runtipi did not update messenger: downloading the new version dropped twice (...); "
+                    "the installed version was kept"}
+
+
+def test_a_dropped_download_is_tried_again_next_hour_without_a_bug_or_a_notice(tmp_path, monkeypatch):
+    out, sent, seen, failed = _apply(tmp_path, monkeypatch, DROPPED)
+    assert [r["id"] for r in out["retrying"]] == ["messenger"] and out["failed"] == [] and out["rolled_back"] == []
+    assert seen == [] and sent == []   # no bug filed, no "Ask your Wizard" notice
+    rec = failed["messenger"]
+    assert rec["download"] is True and rec["to"] == 408 and rec["since"] == rec["at"]
+    assert au._blocks(rec, 408)                                   # not the same run again right away
+    assert not au._blocks(rec, 408, now=rec["at"] + 50 * 60)      # the next hourly run tries again
+    assert au.failed_recently(tmp_path, "messenger", 408) == rec
+    assert au._blocks({**rec, "download": False}, 408, now=rec["at"] + 50 * 60)   # a failed check still waits
+
+
+def test_downloads_that_keep_dropping_for_a_day_are_a_normal_failure(tmp_path, monkeypatch):
+    now = int(time.time())
+    first = {"failed": {"messenger": {"to": 408, "at": now - 3600, "reason": "x", "download": True,
+                                      "since": now - 3 * 3600}}}
+    out, sent, seen, failed = _apply(tmp_path, monkeypatch, DROPPED, state=first)
+    assert out.get("retrying") and failed["messenger"]["since"] == now - 3 * 3600   # still counting from the first
+    late = {"failed": {"messenger": {**first["failed"]["messenger"], "since": now - au.DOWNLOAD_GIVE_UP_SECONDS - 1}}}
+    out, sent, seen, failed = _apply(tmp_path, monkeypatch, DROPPED, state=late)
+    assert not out.get("retrying") and [f["id"] for f in out["failed"]] == ["messenger"]
+    assert seen == ["messenger"] and "Could not update Messenger" in sent[0][1]
+    assert "download" not in failed["messenger"] and au._blocks(failed["messenger"], 408, now=now + 86400)
+
+
+def test_a_dropped_download_never_holds_back_a_store_update(tmp_path):
+    recipe = tmp_path / "repos" / "wizardapps" / "apps" / "messenger"
+    recipe.mkdir(parents=True)
+    (recipe / "config.json").write_text(json.dumps({"tipi_version": 408, "version": "0.2.0-unified.16.151"}))
+    rec = au.download_record(None, 408, "dropped")
+    (tmp_path / au.STATE).write_text(json.dumps({"failed": {"messenger": rec}}))
+
+    class C:
+        home = tmp_path
+        runtipi_root = tmp_path
+    assert au.store_refusal(C(), "messenger") is None
+    (tmp_path / au.STATE).write_text(json.dumps({"failed": {"messenger": {**rec, "download": False}}}))
+    assert "failed its check" in au.store_refusal(C(), "messenger")
+    assert au.download_record({**rec, "since": rec["since"] - au.DOWNLOAD_GIVE_UP_SECONDS}, 408, "again") is None
+    assert au.download_record({**rec, "to": 407}, 408, "x")["since"] >= rec["since"]   # another version starts over
+
+
+def test_the_notice_mentions_a_retry_only_next_to_other_news():
+    assert au._summary([], [], [], [], retrying=[ROW]) is None
+    done = [{**ROW, "to_version": "1.0"}]
+    _, msg, _ = au._summary(done, [], [], [], retrying=[{**ROW, "id": "photos", "name": "Photos"}])
+    assert "Updated Messenger (1.0)." in msg and "The download of Photos dropped; it is tried again within the hour." in msg

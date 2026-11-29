@@ -50,6 +50,10 @@ PROBE_SECONDS = 90           # how long a declared health URL / MCP endpoint may
 FRESH_SLACK_MS = 120_000     # the rollback backup must be at least this recent relative to the update start
 NEEDS_REMIND_SECONDS = 20 * 3600   # hourly runs repeat an unchanged "Waiting for you" about once a day
 RETRY_DAYS = 7               # a version that failed is tried again after this long (a box-side fix may land meanwhile)
+# wizard-messenger#509: a version whose images could not be downloaded (the box's connection dropped) is tried again by
+# the next hourly run, without a bug report; downloads that keep dropping for a day count as a normal failure again.
+DOWNLOAD_RETRY_SECONDS = 45 * 60
+DOWNLOAD_GIVE_UP_SECONDS = 24 * 3600
 # Moved only by a WizardOS release (updates.py / release_updates), never by this module.
 SYSTEM_APPS = frozenset({"hermes-agent", "wizard-ux", "wizard-agent-service", "wizard-shell"})
 
@@ -119,6 +123,15 @@ def mode(home: Path | None = None) -> str:
 
 def holds(home: Path | None = None) -> list[str]:
     return sorted({str(x) for x in (_state(home).get("holds") or []) if isinstance(x, str)})
+
+
+def _blocks(rec: dict | None, to, now: float | None = None) -> bool:
+    """Whether a `failed` record still holds version `to` back: a failed check for RETRY_DAYS, a dropped download
+    (`download: True`, wizard-messenger#509) only until the next hourly run."""
+    if not rec or rec.get("to") != to:
+        return False
+    wait = DOWNLOAD_RETRY_SECONDS if rec.get("download") else RETRY_DAYS * 86400
+    return (time.time() if now is None else now) - float(rec.get("at") or 0) < wait
 
 
 def _failed(home: Path | None) -> dict:
@@ -363,9 +376,8 @@ def candidates(installed: list[dict], *, store: str, runtipi_root: Path, home: P
             skip = "ignored"           # the owner skipped this version in the App Manager
         elif app_id in held:
             skip = "held"
-        elif (failed.get(app_id) or {}).get("to") == latest and \
-                time.time() - float(failed[app_id].get("at") or 0) < RETRY_DAYS * 86400:
-            skip = "failed"            # failed lately; waits for a newer version (or RETRY_DAYS)
+        elif _blocks(failed.get(app_id), latest):
+            skip = "failed"            # failed lately; waits for a newer version (or RETRY_DAYS; a download: next hour)
         elif app.get("status") not in ("running", "stopped"):
             skip = f"busy:{app.get('status')}"
         out.append({"id": app_id, "name": display_name(runtipi_root, store, app_id), "from": have, "to": latest, "to_version": meta.get("latestDockerVersion"),
@@ -759,9 +771,9 @@ def failed_recently(home: Path | None, app_id: str, to: int | None) -> dict | No
     """The app-updates.json `failed` record when version `to` of the app failed its check lately (same rule as the
     nightly run's `failed` skip), else None."""
     rec = _failed(home).get(app_id)
-    if to is None or not rec or rec.get("to") != to:
+    if to is None or not _blocks(rec, to):
         return None
-    return rec if time.time() - float(rec.get("at") or 0) < RETRY_DAYS * 86400 else None
+    return rec
 
 
 def store_refusal(c, app_id: str, force: bool = False) -> str | None:
@@ -778,7 +790,7 @@ def store_refusal(c, app_id: str, force: bool = False) -> str | None:
                 f"Choose it anyway only if you really want to go back to {low[0]}.")
     to, to_name = _recipe_version(Path(c.runtipi_root) / "repos" / cli.STORE / "apps" / app_id)
     rec = failed_recently(c.home, app_id, to)
-    if not rec:
+    if not rec or rec.get("download"):   # wizard-messenger#509: a dropped download says nothing about the version
         return None
     name = display_name(c.runtipi_root, cli.STORE, app_id)
     when = time.strftime("%d %b %H:%M UTC", time.gmtime(float(rec.get("at") or 0)))
@@ -787,12 +799,26 @@ def store_refusal(c, app_id: str, force: bool = False) -> str | None:
             f"back, so it waits for a newer version. Update anyway only if you know it was fixed.")
 
 
-def _record_failed(home: Path | None, app_id: str, to: int | None, problem: str) -> None:
+def download_record(prev: dict | None, to: int, problem: str, now: float | None = None) -> dict | None:
+    """wizard-messenger#509: the `failed` record for an update whose images could not be downloaded (the box's
+    connection dropped; nothing changed). `download: True` lets the next hourly run try again and keeps it out of the
+    team's bug reports; `since` is when this version's downloads started failing. None once they have kept failing
+    for DOWNLOAD_GIVE_UP_SECONDS: then it is recorded and reported as a normal failure."""
+    now = time.time() if now is None else now
+    since = prev.get("since") if prev and prev.get("to") == to and prev.get("download") else None
+    since = int(since) if isinstance(since, (int, float)) and since <= now else int(now)
+    if now - since >= DOWNLOAD_GIVE_UP_SECONDS:
+        return None
+    return {"to": to, "at": int(now), "reason": problem[:300], "download": True, "since": since}
+
+
+def _record_failed(home: Path | None, app_id: str, to: int | None, problem: str, download: bool = False) -> None:
     """Never raises: a state file that can't be written must not stop the rollback or the report."""
     if to is None:
         return
     try:
-        _write_failed(home, {}, {app_id: {"to": to, "at": int(time.time()), "reason": problem[:300]}})
+        rec = download_record(_failed(home).get(app_id), to, problem) if download else None
+        _write_failed(home, {}, {app_id: rec or {"to": to, "at": int(time.time()), "reason": problem[:300]}})
     except OSError as e:
         print(f"WARNING: {app_id}: failed version not recorded: {e}", file=sys.stderr)
 
@@ -860,7 +886,7 @@ def store_update(c, app_id: str, update, *, settle: float = SETTLE_SECONDS, prob
     except (TypeError, ValueError):
         unchanged = False
     if unchanged:   # the update never applied: the previous version still runs, nothing to restore
-        _record_failed(c.home, app_id, to, problem)
+        _record_failed(c.home, app_id, to, problem, download=bool(res.get("download_dropped")))
         return {**res, "error": f"{what} ({problem}); {from_name or 'the previous version'} still runs",
                 "rolled_back": False}
     print(f"{app_id}: {problem}; rolling back", file=sys.stderr, flush=True)
@@ -944,9 +970,11 @@ def _notify(c, title: str, message: str, priority: str = "default", required: bo
 
 
 def _summary(done: list, rolled: list, failed: list, needs: list, renamed: list = (),
-             told: set | frozenset = frozenset()) -> tuple[str, str, str] | None:
+             told: set | frozenset = frozenset(), retrying: list = ()) -> tuple[str, str, str] | None:
     """The owner's notice. Apps are named as the owner sees them (Movies), never by internal id (cinequeue).
-    `told`: ids of failed/rolled-back apps already reported to the team (update_reports, switch-gated)."""
+    `told`: ids of failed/rolled-back apps already reported to the team (update_reports, switch-gated).
+    `retrying`: apps whose download dropped (wizard-messenger#509); the next run tries again, so on their own they send
+    no notice, and they are mentioned only alongside something else."""
     if not (done or rolled or failed or needs or renamed):
         return None
 
@@ -972,6 +1000,9 @@ def _summary(done: list, rolled: list, failed: list, needs: list, renamed: list 
         parts.append("Could not update " + "; ".join(f"{nm(f)}: {f['reason']}" for f in failed)
                      + (". The team was told, so you don't need to report it." if all(f.get("id") in told for f in failed)
                         else ". Ask your Wizard to look at it."))
+    if retrying:
+        parts.append("The download of " + ", ".join(nm(r) for r in retrying) + " dropped; "
+                     + ("it is" if len(retrying) == 1 else "they are") + " tried again within the hour.")
     bad = rolled or failed or needs
     n = len(done) + len(renamed)
     title = "App updates need a look" if bad else (f"{n} app{'s' if n != 1 else ''} updated")
@@ -1281,7 +1312,7 @@ def _apply_locked(c, h: Path, only: list[str] | None, *, dry_run: bool, notify: 
                 out["unknown"] = [x for x in unknown if x not in gone]
                 out["due"] = [r for r in due if r["id"] not in gone]
         return out
-    done, rolled, failed, needs = [], [], [], []
+    done, rolled, failed, needs, retrying = [], [], [], [], []
     renamed = []
     # An app its publisher renamed (wizard.md renamed_from) moves to its new id first, verified or rolled
     # back on its own; its update, if any, then runs under the new id on the next run. Asked for by id, an
@@ -1357,6 +1388,12 @@ def _apply_locked(c, h: Path, only: list[str] | None, *, dry_run: bool, notify: 
             unchanged = int(res.get("version") or 0) == r["from"] and res.get("status") == before["status"]
         except (TypeError, ValueError):
             unchanged = False
+        dropped = download_record(fails_read.get(r["id"]), r["to"], problem) \
+            if unchanged and res.get("download_dropped") else None
+        if dropped:   # wizard-messenger#509: the box's connection dropped mid-download; the next hourly run tries again
+            fails[r["id"]] = dropped
+            retrying.append({**r, "reason": problem})
+            continue
         if res.get("stale_record"):   # #895: the new version runs; restoring the backup would throw away its data
             failed.append({**r, "reason": problem, "rollback": None, "step": "record after update"})
             continue
@@ -1380,7 +1417,8 @@ def _apply_locked(c, h: Path, only: list[str] | None, *, dry_run: bool, notify: 
         pass
     last = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "renamed": [x["id"] for x in renamed],
             "updated": [d["id"] for d in done], "rolled_back": [x["id"] for x in rolled],
-            "failed": [x["id"] for x in failed], "needs_owner": [x["id"] for x in needs]}
+            "failed": [x["id"] for x in failed], "needs_owner": [x["id"] for x in needs],
+            **({"retrying": [x["id"] for x in retrying]} if retrying else {})}
     told_needs = _state(c.home).get("needs_told") or {}
     fails = _write_failed(c.home, fails_read, fails, last=last)
     repeat = bool(quiet_repeats and needs and not (done or rolled or failed or renamed)
@@ -1400,10 +1438,11 @@ def _apply_locked(c, h: Path, only: list[str] | None, *, dry_run: bool, notify: 
         for k, url in bugs.items():
             linked[k] = {**fails[k], "bug": url}
         fails = _write_failed(c.home, fails, linked)
-    msg = _summary(done, rolled, failed, needs, renamed, told)
+    msg = _summary(done, rolled, failed, needs, renamed, told, retrying)
     if notify and msg and not repeat and _notify(c, *msg) and needs:
         _write(c.home, needs_told={"ids": sorted(last["needs_owner"]), "at": time.time()})
     return {"started": True, **({"repo_moved": repo_moved} if repo_moved else {}), "renamed": renamed, "updated": done, "rolled_back": rolled, "failed": failed, "needs_owner": needs,
+            **({"retrying": retrying} if retrying else {}),
             "skipped": [r for r in rows if r["skip"]], "unknown": unknown, "message": msg[1] if msg else None,
             **({"reported": reports} if reports else {})}
 
