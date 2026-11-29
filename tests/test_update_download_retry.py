@@ -31,6 +31,9 @@ def test_download_dropped_knows_network_drops_mid_pull_only():
                 "manifest unknown",
                 "connect ECONNREFUSED [::1]:5672 while pulling",             # #53: the queue, a retry won't help
                 "network wizard-link-messenger--notifications not found",
+                # Runtipi could not put the previous files back (Codex P2): never a harmless drop
+                BOX_MSG + ". Recovery failed; the previous app files are retained at /data/tmp/x. After recovering "
+                "the app, remove this directory manually.",
                 "", None):
         assert not cli.download_dropped(msg), msg
 
@@ -43,12 +46,13 @@ class Clock:
         self.slept.append(s)
 
 
-def _rt(fail_times, message=BOX_MSG):
+def _rt(fail_times, message=BOX_MSG, after_fail="running"):
     calls = {"update": 0, "backup": []}
 
     class RT:
         def app(self, urn):
-            return {"app": {"status": "running", "version": 408 if calls["update"] > fail_times else 406}}
+            status = after_fail if 0 < calls["update"] <= fail_times else "running"
+            return {"app": {"status": status, "version": 408 if calls["update"] > fail_times else 406}}
 
         def update(self, urn, perform_backup=True):
             calls["update"] += 1
@@ -62,10 +66,12 @@ def _rt(fail_times, message=BOX_MSG):
             return {"job": {"status": "succeeded", "phase": "finished", "message": "App updated successfully"}}
 
         def wait_status(self, urn, want, timeout=900):
-            return "running"
+            return after_fail if calls["update"] <= fail_times else "running"
 
         def start(self, urn):
-            raise AssertionError("a kept, running app is never started again")
+            calls["start"] = calls.get("start", 0) + 1
+            if after_fail == "running":
+                raise AssertionError("a kept, running app is never started again")
 
     return RT(), calls
 
@@ -103,6 +109,14 @@ def test_a_download_that_drops_twice_is_reported_as_a_dropped_download(tmp_path,
     assert out["download_dropped"] is True and out["version"] == 406
     assert out["error"].startswith("Runtipi did not update messenger: downloading the new version dropped twice (")
     assert out["error"].endswith("; the installed version was kept")
+
+
+def test_a_drop_that_left_the_app_stopped_is_not_asked_again(tmp_path, monkeypatch):
+    # Runtipi's recovery failed and it recorded the app `stopped` (Codex P2): no retry, not a harmless drop
+    rt, calls = _rt(5, after_fail="stopped")
+    out, sleep = _update(tmp_path, monkeypatch, rt)
+    assert calls["update"] == 1 and cli.DOWNLOAD_RETRY_DELAY not in sleep.slept
+    assert "download_dropped" not in out
 
 
 def test_other_failed_jobs_are_not_asked_again(tmp_path, monkeypatch):
