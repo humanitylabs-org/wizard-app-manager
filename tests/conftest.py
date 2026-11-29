@@ -130,6 +130,7 @@ def _no_real_keep_data(request, monkeypatch):
     monkeypatch.setattr(keep_data, "put_back", lambda store, app_id: False)
     monkeypatch.setattr(keep_data, "waiting", lambda store, app_id: False)
     monkeypatch.setattr(keep_data, "drop_aside", lambda store, app_id: None)
+    monkeypatch.setattr(keep_data, "drop_retained", lambda store, app_id: None)
 
 
 def pytest_collection_modifyitems(config, items):

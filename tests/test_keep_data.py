@@ -82,6 +82,13 @@ def test_delete_data_deletes_it(box, ad):
     assert out["data"] == "deleted" and not (ad / cli.STORE / "mizel").exists()
 
 
+def test_delete_data_later_deletes_what_an_earlier_uninstall_kept(box, ad):
+    c, rt = box()
+    assert cli.uninstall(c, "mizel")["data"] == "kept" and "mizel" not in rt.apps
+    out = cli.uninstall(c, "mizel", delete_data=True)
+    assert out["data"] == "deleted" and not (ad / cli.STORE / "mizel").exists() and rt.calls == [f"mizel:{cli.STORE}"]
+
+
 def test_a_failed_uninstall_puts_the_data_back(box, ad):
     c, rt = box(fail=True)
     with pytest.raises(cli.RuntipiError):

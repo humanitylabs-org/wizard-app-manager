@@ -80,3 +80,10 @@ def drop_aside(store: str, app_id: str) -> None:
     """`--delete-data`: an earlier copy that still waits aside is this app's data too."""
     _, aside = paths(store, app_id)
     _run('set -eu; rm -rf "$1"; rmdir "$(dirname "$1")" "$(dirname "$(dirname "$1")")" 2>/dev/null || true', aside)
+
+
+def drop_retained(store: str, app_id: str) -> None:
+    """`--delete-data` for an app that is no longer installed: the data an earlier uninstall kept at
+    `app-data/<store>/<id>`. The caller has confirmed with Runtipi that the app is not installed."""
+    src, _ = paths(store, app_id)
+    _run('set -eu; d=$(dirname "$1"); [ ! -L "$d" ] || exit 4; rm -rf "$d"', src)

@@ -1673,8 +1673,9 @@ def uninstall(c: Config, app_id: str, force: bool = False, delete_data: bool = F
                     data = "kept aside"
                     print(f"note: {app_id} was still uninstalling; its data waits in app-data/{keep_data.ASIDE}/"
                           f"{STORE}/{app_id} and goes back on the next `wam install {app_id}`", file=sys.stderr)
-    elif delete_data:
+    elif delete_data:   # removed earlier with its data kept: delete that now
         _keep_step(keep_data.drop_aside, app_id)
+        _keep_step(keep_data.drop_retained, app_id)
     elif _keep_step(keep_data.waiting, app_id, quiet=True):
         data = "kept aside"
     net = network_step(c, rt)   # its links go away; its override block is removed so a reinstall starts clean
