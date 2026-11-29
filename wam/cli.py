@@ -14,7 +14,8 @@ Wizard additions:
         [--set KEY=VALUE ...]   install-form values
         [--allow-host-access]   install an app that asks for host networking, networks it does not own,
                                 privileged mode or the Docker socket (also: wam app update <id> --allow-host-access)
-  wam uninstall <id>            remove (backups are kept unless you delete them)
+  wam uninstall <id>            remove; its data and backups stay, so installing it again brings them back
+        [--delete-data]         also delete its data
   wam apps [--json]             what is installed, with each app's MCP address (writes ~/.wizard-os/apps.json)
   wam slots [--json]            system app parking spots: which app fills each, which are empty
   wam bootstrap                 install the default app for every empty spot (skips spots with no default yet)
@@ -550,6 +551,7 @@ def install(c: Config, app_id: str, given: dict[str, str] | None = None, wait: b
         raise SystemExit(f"{app_id} not installed: its isolated networks could not be prepared, so it would start on the "
                          f"shared network ({'; '.join(net_pre['errors'])[:300]}). Fix that and retry "
                          f"(`wam network reconcile`), or turn isolation off with `wam network off`")
+    _keep_back(app_id)   # data an uninstall left aside (#1137) is in place before Runtipi looks for it
     try:
         rt.install(urn, form)
     except BaseException:
@@ -1639,7 +1641,10 @@ def resolve_any(c: Config, ref: str, *, pin_repo: str | None = None) -> dict:
         return rec
 
 
-def uninstall(c: Config, app_id: str, force: bool = False) -> dict:
+def uninstall(c: Config, app_id: str, force: bool = False, delete_data: bool = False) -> dict:
+    """Remove an app. Its data (`app-data/<store>/<id>/data`) stays and a reinstall finds it again (#1137, keep_data);
+    only `delete_data` (`wam uninstall <id> --delete-data`) deletes it."""
+    from . import keep_data
     rt = c.runtipi()
     if not force:
         empty = slots.blocks_uninstall(write_registry(c, rt), app_id)
@@ -1647,12 +1652,71 @@ def uninstall(c: Config, app_id: str, force: bool = False) -> dict:
             raise SystemExit(f"{app_id} is the only app in required spot(s) {', '.join(empty)}; install another app that "
                              f"provides it first (or pass --force)")
     urn = f"{app_id}:{STORE}"
+    data = "deleted" if delete_data else "none"
     if app_id in installed_ids(rt):
-        rt.uninstall(urn)
-        rt.wait_status(urn, {"missing"}, timeout=300)
+        aside = False
+        if delete_data:
+            _keep_step(keep_data.drop_aside, app_id)
+        else:
+            _keep_step(keep_data.put_back, app_id)    # an earlier uninstall that ended while Runtipi still ran
+            aside = _keep_step(keep_data.put_aside, app_id)
+        status = "unknown"
+        try:
+            rt.uninstall(urn)
+            status = rt.wait_status(urn, {"missing"}, timeout=300)
+        finally:
+            if aside:
+                if status in keep_data.SETTLED or status == "unknown" and _settled(rt, urn):
+                    _keep_step(keep_data.put_back, app_id)
+                    data = "kept"
+                else:
+                    data = "kept aside"
+                    print(f"note: {app_id} was still uninstalling; its data waits in app-data/{keep_data.ASIDE}/"
+                          f"{STORE}/{app_id} and goes back on the next `wam install {app_id}`", file=sys.stderr)
+    elif delete_data:   # removed earlier with its data kept: delete that now
+        _keep_step(keep_data.drop_aside, app_id)
+        _keep_step(keep_data.drop_retained, app_id)
+    elif _keep_step(keep_data.waiting, app_id, quiet=True):
+        data = "kept aside"
     net = network_step(c, rt)   # its links go away; its override block is removed so a reinstall starts clean
     reg = write_registry(c, rt)
-    return {"id": app_id, "removed": True, "installed": [a["id"] for a in reg["apps"]], "networks": _net_brief(net)}
+    return {"id": app_id, "removed": True, "data": data, "installed": [a["id"] for a in reg["apps"]],
+            "networks": _net_brief(net)}
+
+
+def _keep_back(app_id: str) -> None:
+    from . import keep_data
+    if _keep_step(keep_data.waiting, app_id, quiet=True):
+        try:
+            keep_data.put_back(STORE, app_id)
+            print(f"{app_id}: found its earlier data again", file=sys.stderr)
+        except Exception as e:  # noqa: BLE001 - never lose it; the install goes on and the copy stays aside
+            print(f"note: {app_id}'s earlier data stays in app-data/{keep_data.ASIDE}/{STORE}/{app_id} ({e})",
+                  file=sys.stderr)
+
+
+def _keep_step(fn, app_id: str, quiet: bool = False):
+    """One keep_data step. A step that fails stops the uninstall before Runtipi deletes anything."""
+    from . import keep_data
+    from .app_rename import RenameError
+    try:
+        return fn(STORE, app_id)
+    except (keep_data.KeepError, RenameError, OSError, subprocess.SubprocessError) as e:
+        if quiet:
+            return False
+        raise SystemExit(f"{app_id} not removed: could not keep its data ({e}). Nothing was deleted; "
+                         f"`wam uninstall {app_id} --delete-data` removes it with its data") from None
+
+
+def _settled(rt: "Runtipi", urn: str) -> bool:
+    try:
+        st = ((rt.app(urn) or {}).get("app") or {}).get("status") or "missing"
+    except RuntipiError:
+        st = "missing"
+    except Exception:  # noqa: BLE001
+        return False
+    from . import keep_data
+    return st in keep_data.SETTLED
 
 
 BOOTSTRAP_RETRY_DELAY = 10
@@ -3712,6 +3776,7 @@ def main(argv: list[str] | None = None) -> int:
     nw.add_argument("--dry-run", action="store_true"); nw.add_argument("--json", action="store_true")
     nw.add_argument("--no-restart", action="store_true", help="never restart an app (report it instead)")
     u = sub.add_parser("uninstall"); u.add_argument("id"); u.add_argument("--force", action="store_true")
+    u.add_argument("--delete-data", action="store_true", help="also delete the app's data (kept by default)")
     sl = sub.add_parser("slots"); sl.add_argument("--json", action="store_true")
     sub.add_parser("bootstrap")
     rc = sub.add_parser("recover", help="start the shell / Agent Service and recorded-running apps whose containers are missing")
@@ -3972,7 +4037,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(res, indent=2))
             return 1 if res.get("errors") else 0
         elif args.cmd == "uninstall":
-            print(json.dumps(uninstall(c, args.id, force=args.force), indent=2))
+            print(json.dumps(uninstall(c, args.id, force=args.force, delete_data=args.delete_data), indent=2))
         elif args.cmd == "slots":
             rows = slots.table(write_registry(c))
             print(json.dumps(rows, indent=2) if args.json else "\n".join(
