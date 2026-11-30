@@ -51,11 +51,12 @@ fails, repair with the Wizard installer, not a private checkout. Keep the owner'
 4. **`wam verify <source>`.** One fixed command: builds the container, starts it on loopback, runs the API round trip
    (create, list, update, restart the container, read back; built in for `--kind list`, from `verify.json` otherwise),
    checks MCP lists tools, runs `wam check`, and saves one phone-width screenshot per skin. It cleans up after itself,
-   prints elapsed time and memory, and exits non-zero on failure. Look at the screenshots. Build worker:
-   `references/build.md`. **No Docker:** `wam check <source>`, round trip on `app/server.py` locally, then step 5.
+   prints elapsed time and memory, and exits non-zero on failure. Look at the screenshots. Worker:
+   `wizard-builder/bin/wam verify <source>` (`references/build.md`). **No Docker:** `wam check <source>`, round
+   trip on `app/server.py` locally, then step 5.
 5. **Show it: `wam build-link <source>`** once the app first runs and after every change. Pass on its `say` line
-   as is: Wizard shows it beside this chat as a preview until saved (Install, with previews off).
-   Never call it saved before the owner does. Finally ask:
+   as is; Wizard shows it beside this chat as a preview until saved, or Install. Never call it saved before the owner
+   does. Finally ask:
    "is there a component here other apps could share?"
 6. **Stop rule.** Five failed `wam verify` runs in total ends the loop: stop and report what works, what fails (the
    last receipt) and the one decision or fix needed.
