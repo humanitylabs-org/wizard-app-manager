@@ -51,19 +51,18 @@ fails, repair with the Wizard installer, not a private checkout. Keep the owner'
 4. **`wam verify <source>`.** One fixed command: builds the container, starts it on loopback, runs the API round trip
    (create, list, update, restart the container, read back; built in for `--kind list`, from `verify.json` otherwise),
    checks MCP lists tools, runs `wam check`, and saves one phone-width screenshot per skin. It cleans up after itself,
-   prints elapsed time and memory, and exits non-zero on failure. Look at the screenshots. Worker:
-   `wizard-builder/bin/wam verify <source>` (`references/build.md`). **No Docker:** `wam check <source>`, round
-   trip on `app/server.py` locally, then step 5 (installing builds it).
+   prints elapsed time and memory, and exits non-zero on failure. Look at the screenshots. Build worker:
+   `references/build.md`. **No Docker:** `wam check <source>`, round trip on `app/server.py` locally, then step 5.
 5. **Show it: `wam build-link <source>`** once the app first runs and after every change. Pass on its `say` line
-   as is: Wizard shows it beside this chat as a preview until the owner saves it (Install, with
-   previews off). Never call it saved before he does. Finally ask:
+   as is: Wizard shows it beside this chat as a preview until saved (Install, with previews off).
+   Never call it saved before the owner does. Finally ask:
    "is there a component here other apps could share?"
 6. **Stop rule.** Five failed `wam verify` runs in total ends the loop: stop and report what works, what fails (the
    last receipt) and the one decision or fix needed.
 
 ## The final reply is the outcome (Jan, 26 Nov 2026)
-At most four lines: what the app does and how it looks, the `say` line, any owner-only decision. Never say what you
-tested or checked, no paths, `wam`, Docker or screenshots (the preview shows it); never ask him for box-side steps.
+At most four lines: what the app does and how it looks, the `say` line, any owner-only decision. Never mention tests,
+checks, paths, `wam`, Docker or screenshots; never ask him for box-side steps.
 
 ## Every app serves Try it switches (Miguel, 11 Nov 2026)
 Every app ships the switch contract from its first PR (wizard-os `docs/APP_SWITCHES.md`): `switches:` in `wizard.md`
@@ -125,8 +124,9 @@ Porting or rebuilding an existing app starts from the source serving live today 
 the release owner's `app-parity-gate <live-source> <candidate>` before cutover.
 
 ## Skins and pinned apps
-Apps inherit the shell's skin (list: `references/appearance.md`); never add a skin switch. Pinned apps: top bars
-include `var(--wos-cutout, 0px)` (the kit's `.wz-head` already does).
+The shell registry is the source of truth: Nebula (default), Grove, Tide, Ember, Signal. Paper is retired. Apps inherit
+the shell's skin; never add a skin switch. Pinned apps: top bars include `var(--wos-cutout, 0px)` (the kit's `.wz-head`
+already does).
 
 ## Share
 `wam publish <source> --repo owner/name --output <plan.json>` prepares the exact source hash, files, GitHub settings,
