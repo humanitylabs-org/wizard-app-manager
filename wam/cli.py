@@ -2629,7 +2629,12 @@ class Handler(BaseHTTPRequestHandler):
             if why := bb.refusal(self.headers):   # wizard-os#133: off unless WIZARD_BROWSER_BOUNDARY=1
                 return self._json(403, {"error": why})
             try:
-                return self._json(200, resources.read(c.runtipi(), getattr(c, "runtipi_root", None)))
+                load = resources.read(c.runtipi(), getattr(c, "runtipi_root", None))
+                try:   # the network load (wizard-ux#2174) is extra: without it the numbers above still answer
+                    load.update(resources.net_load())
+                except Exception:
+                    pass
+                return self._json(200, load)
             except Exception:
                 return self._json(503, {"error": "server_resources_unavailable"})
         if u.path == "/api/system/devices":

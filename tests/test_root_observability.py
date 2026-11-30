@@ -41,7 +41,8 @@ def test_resource_projection_is_numeric_and_exact():
     assert 'synthetic' not in json.dumps(got)
 
 
-def test_resource_http_payload_and_denials(tmp_path):
+def test_resource_http_payload_and_denials(tmp_path, monkeypatch):
+    monkeypatch.setattr(resources, 'net_load', lambda: {})   # the network load has its own tests (test_net_load.py)
     def req(*args, **kwargs):
         return {**{k: i + 1 for i, k in enumerate(resources.FIELDS)}, 'password': 'synthetic-private'}
     class Handler(cli.Handler):
