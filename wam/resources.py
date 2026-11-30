@@ -5,6 +5,7 @@ No authentication headers supplied by a browser are forwarded to Runtipi.
 """
 import math
 import shutil
+import time
 
 FIELDS = ('cpuLoad', 'percentUsedMemory', 'percentUsed', 'memoryTotal', 'diskUsed', 'diskSize')
 PATH = '/api/system/load'
@@ -34,6 +35,53 @@ def read(rt, disk_path=None):
     if not out.get('diskSize') and disk_path is not None and (disk := _host_disk(disk_path)):
         out.update(disk)
     return out
+
+
+# Network load (wizard-ux#2174, Settings › Network and its Home card): the bytes per second this server receives and
+# sends, summed over its real interfaces (loopback, container bridges/veths and VPN tunnels are not counted, so traffic
+# is not counted twice). Read from the host's /proc/net/dev: two counter readings, the rate between them. The last
+# reading is kept in this process; when it is missing or older than a minute, a second one is taken half a second later.
+NET_DEV = '/proc/net/dev'
+NET_SKIP = ('lo', 'docker', 'veth', 'br-', 'virbr', 'cni', 'flannel', 'tailscale', 'wg', 'zt', 'tun', 'tap', 'vxlan')
+_net_last = {}
+
+
+def _net_bytes(path=NET_DEV):
+    """(received, sent) bytes over the real interfaces since boot, or None when they cannot be read."""
+    try:
+        lines = open(path, encoding='ascii', errors='replace').read().splitlines()[2:]
+    except OSError:
+        return None
+    rx = tx = 0
+    seen = False
+    for line in lines:
+        name, sep, rest = line.partition(':')
+        name, fields = name.strip(), rest.split()
+        if not sep or not name or name.startswith(NET_SKIP) or len(fields) < 9:
+            continue
+        try:
+            rx, tx, seen = rx + int(fields[0]), tx + int(fields[8]), True
+        except ValueError:
+            continue
+    return (rx, tx) if seen else None
+
+
+def net_load(path=NET_DEV, clock=time.monotonic, nap=time.sleep, gap=0.5):
+    """{'netRxBps', 'netTxBps'} (whole bytes per second), or {} when the counters cannot be read."""
+    now, got = clock(), _net_bytes(path)
+    if got is None:
+        return {}
+    last = _net_last.get(path)
+    if not last or not 0 < now - last[0] <= 60 or got[0] < last[1] or got[1] < last[2]:
+        nap(gap)
+        last, now, got = (now, *got), clock(), _net_bytes(path)
+        if got is None:
+            return {}
+    _net_last[path] = (now, *got)
+    dt = now - last[0]
+    if dt <= 0 or got[0] < last[1] or got[1] < last[2]:   # a counter reset (reboot, interface gone): no rate this time
+        return {}
+    return {'netRxBps': round((got[0] - last[1]) / dt), 'netTxBps': round((got[1] - last[2]) / dt)}
 
 
 def publish(host, port, api_port, apply=True, path=PATH):
