@@ -158,8 +158,9 @@ _pcgroup() { { cat "$PROC/$1/cgroup"; } 2>/dev/null; }
 # A `hermes gateway run` process on the host: argv has "gateway" then "run", a hermes path, and no container cgroup.
 is_gateway_pid() {
   local argv; argv="$(_pcmd "$1")"
-  printf '%s\n' "$argv" | grep -q hermes || return 1
-  printf '%s\n' "$argv" | awk 'p && $0 == "run" { f = 1 } { p = ($0 == "gateway") } END { exit !f }' || return 1
+  # grep -q quits at the first match; keep printf's harmless "Broken pipe" out of the install log (#1164).
+  printf '%s\n' "$argv" 2>/dev/null | grep -q hermes || return 1
+  printf '%s\n' "$argv" 2>/dev/null | awk 'p && $0 == "run" { f = 1 } { p = ($0 == "gateway") } END { exit !f }' || return 1
   ! _pcgroup "$1" | grep -qE 'docker|containerd|libpod|kubepods|lxc'
 }
 # The parent pid of a process (stubbable).
@@ -494,7 +495,9 @@ if mode == "end":
             # The read-back summary ("-> install-failed; recorded in ...") and report noise are not the
             # cause; prefer the last real error line, and never echo credentials into the status file.
             noise = re.compile(r"^(->|PASS |FAIL |DRIFT |fix:|Wizard ?OS \S+: what runs vs the release|\[wizard-os\] )")
-            errs = [s for s in lines if not noise.match(s)]
+            # A pipe whose reader quit early ("printf: write error: Broken pipe") is never the cause (#1164).
+            pipe = re.compile(r"(?i)write error: broken pipe\s*$")
+            errs = [s for s in lines if not noise.match(s) and not pipe.search(s)]
             hits = [s for s in errs if re.search(r"(?i)\b(error|fatal|failed|refus|denied|cannot|not found|abort)", s)]
             pick = (hits or errs or lines or [None])[-1]
             if pick:
@@ -1349,7 +1352,7 @@ if [[ "$REF" =~ ^[0-9a-f]{40}$ ]]; then   # a pinned commit: fetch exactly it, d
     if [ -n "$PINS" ] && [ -z "${WAM_REF:-}" ] && [ -f "$CHECKOUT_RECEIPT" ] && managed_checkout recover; then
       RECOVERED=1   # own interrupted pinned run, not a developer override
     elif [ -n "$dirty" ]; then
-      echo "$DIR has local changes; a pinned install would run them. Commit/stash them, or use WAM_REF for a dev checkout." >&2
+      echo "Refusing update: the App Manager on this box ($DIR) has local changes, so the update didn't run (a pinned install would run them). Commit/stash them, or use WAM_REF for a dev checkout." >&2
       exit 1
     fi
   else
