@@ -245,8 +245,11 @@ def catalog(home: Path | None = None, fetch=_get) -> list[dict]:
         if not isinstance(m, dict) or m.get("view"):
             continue                                   # a shell view is a way to see the shell, chosen in Settings
         issues = [str(i) for i in (m.get("issues") or []) if isinstance(i, str) and ISSUE.fullmatch(i)][:12]
+        # filed_by: who filed the switch's issue (wizard-ux#2141): a builder-shipped switch sits under wizard/ whoever
+        # asked for it, so this, not the id prefix, is the person Settings and the Tracker name ("by Miguel").
+        filed_by = m.get("filed_by").strip()[:60] if isinstance(m.get("filed_by"), str) else ""
         out.append({"id": tid, "name": str(m.get("name") or tid)[:120], "description": str(m.get("description") or "")[:600],
-                    "author": tid.split("/")[0], "kind": "core", "issues": issues})
+                    "author": tid.split("/")[0], "filed_by": filed_by, "kind": "core", "issues": issues})
     return sorted(out, key=lambda t: (t["name"].lower(), t["id"]))
 
 
