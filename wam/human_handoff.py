@@ -272,7 +272,22 @@ def _ensure(home, on, run, which) -> dict:
            "doctor": d}
     if deps:
         out["browser_deps"] = deps
+    remedy = remedy_for(d)
+    if remedy:
+        out["remedy"] = remedy
     return _save(home, out)
+
+
+def remedy_for(d: dict) -> str | None:
+    """What the owner does when doctor is not ready, in one line (the takeover link only works over Tailscale)."""
+    missing = [str(m) for m in (d.get("missing") or [])]
+    if d.get("ready") or not missing:
+        return None
+    if missing == ["running-tailscale-with-serve-access"]:
+        user = os.environ.get("USER") or "$USER"
+        return ("everything else is in place; the phone takeover link needs this box on a tailnet with Tailscale Serve: "
+                f"`sudo tailscale up` and `sudo tailscale set --operator={user}`, then: wam human-handoff --ensure")
+    return "missing " + ", ".join(missing) + "; then: wam human-handoff --ensure"
 
 
 def remove(home: Path | None = None, run=subprocess.run) -> dict:

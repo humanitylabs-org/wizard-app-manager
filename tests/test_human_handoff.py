@@ -122,6 +122,13 @@ def test_not_ready_doctor_is_recorded(box):
     res = hh.ensure(on=True, run=Fake(ready=False), which=all_there)
     assert res["state"] == "not-ready"
     assert res["doctor"]["missing"] == ["running-tailscale-with-serve-access"]
+    assert "tailscale set --operator=" in res["remedy"]          # the owner learns the one step left
+    assert "tailscale" in hh.describe(res)
+
+
+def test_remedy_only_when_doctor_is_not_ready():
+    assert hh.remedy_for({"ready": True, "missing": []}) is None
+    assert hh.remedy_for({"ready": False, "missing": ["x11vnc"]}).startswith("missing x11vnc")
 
 
 def test_a_hand_installed_copy_is_left_alone(box):
