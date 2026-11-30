@@ -383,10 +383,26 @@ def test_a_hermes_kept_on_a_previous_lock_pin_is_drift_not_a_failed_update(box):
     assert p.returncode == 3 and rec["status"] == "drift"
 
 
-def test_a_hermes_on_any_other_commit_still_fails_the_read_back(box):
-    p, rec = box["run"](APPS_JSON=_agent_on(box, "d" * 40))
-    assert p.returncode == 1 and rec["status"] == "mismatch"
-    assert "FAIL  default app source agent: " + "d" * 40 in p.stdout
+def test_a_hermes_older_than_the_locks_history_is_still_kept_on_purpose(box):
+    """A later lock move drops old pins from `previous`; boxes still on them never moved either (Codex P1)."""
+    p, rec = box["run"](APPS_JSON=_agent_on(box, "d" * 40, version="0.9.0-wizard1"))
+    assert p.returncode == 0 and rec["status"] == "drift", p.stdout + p.stderr
+    assert "DRIFT  default app source agent: " + "d" * 40 in p.stdout
+
+
+def test_an_asked_for_hermes_move_that_did_not_happen_still_fails(box):
+    lock = json.loads((box["rel"] / "hermes-lock.json").read_text())
+    old = lock["previous"][1]["agent_recipe"]["commit"]
+    p, rec = box["run"](APPS_JSON=_agent_on(box, old), WIZARD_HERMES_PROMOTION=lock["promotion"]["id"])
+    assert p.returncode == 1 and rec["status"] == "mismatch", p.stdout + p.stderr
+    assert f"FAIL  default app source agent: {old}" in p.stdout
+
+
+def test_a_missing_hermes_still_fails(box):
+    apps = json.loads(json.dumps(box["apps"]))
+    del apps["apps"][2]
+    p, rec = box["run"](APPS_JSON=json.dumps(apps))
+    assert p.returncode == 1 and "FAIL  default app source agent: not installed" in p.stdout
 
 
 def test_without_the_fetched_lock_the_vendored_lock_decides(box):
