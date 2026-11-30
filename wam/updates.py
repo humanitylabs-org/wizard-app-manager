@@ -558,6 +558,9 @@ def status(home: Path | None = None, base: str | None = None, fresh: bool = Fals
             "waiting_for": _waiting_for(home, imp),
             # "Update when they finish": the waiting request, and whether its 6 hours are up (ask the owner again).
             "when_idle": when_idle(home),
+            # The update's Hermes restart waits for the agent's running turns (ux#2156): since when, and until when
+            # at the latest (epoch seconds, from the restart job's stamps and Hermes's own "waiting up to Ns").
+            **drain(home),
             "hermes": hermes_update.status(home, base),
             # Signed releases (#565): the release file's signature state and the last update's check (warn-only).
             "signature": _signature_status(home, want, base)}
@@ -603,6 +606,47 @@ def _box_impact(imp: dict | None) -> dict | None:
     if imp and by_host() and host_backup_stops_box():
         return {**imp, "interrupts": "os", "note": "the Mac's disk copy restarts WizardOS"}
     return imp
+
+
+RESTART_LOG = "hermes-restart.log"   # the installer's Hermes restart job appends here (get.sh / install.sh)
+RESTART_BEGIN = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) wizard-os: Hermes restart begins\s*$")
+RESTART_END = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ wizard-os: Hermes restart ended\b")
+RESTART_WAIT = re.compile(r"waiting up to (\d+)s for in-flight turns")
+DRAIN_GRACE = 120                    # Hermes forces its restart at the deadline; a job still open past this is gone
+NOT_DRAINING = {"draining": False, "drain_started_at": None, "drain_deadline_at": None}
+
+
+def drain(home: Path | None = None, now: float | None = None, booted_at: float | None = None,
+          tail: int = 65536) -> dict:
+    """Whether the update's Hermes restart is waiting for the agent to finish (ux#2156).
+
+    Only what the box recorded: the restart job stamps each `hermes gateway restart` before and after, and Hermes
+    prints "waiting up to Ns for in-flight turns + drain" when it waits. An open attempt with that line is
+    draining from its begin stamp until begin + N at the latest. A closed attempt, one from before this boot, one
+    past its deadline (the job was killed) or a log without stamps (an older installer) is not."""
+    try:
+        with open(_home(home) / RESTART_LOG, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - tail))
+            lines = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return dict(NOT_DRAINING)
+    began = budget = None
+    for line in lines:
+        if m := RESTART_BEGIN.match(line):
+            began, budget = _epoch(m.group(1)), None
+        elif RESTART_END.match(line):
+            began = budget = None
+        elif began is not None and (m := RESTART_WAIT.search(line)):
+            budget = int(m.group(1))
+    if began is None or budget is None:
+        return dict(NOT_DRAINING)
+    now = time.time() if now is None else now
+    booted_at = _booted_at() if booted_at is None else booted_at
+    deadline = began + budget
+    if now > deadline + DRAIN_GRACE or (booted_at and began < booted_at):
+        return dict(NOT_DRAINING)
+    return {"draining": True, "drain_started_at": int(began), "drain_deadline_at": int(deadline)}
 
 
 WHEN_IDLE = "update-when-idle.json"

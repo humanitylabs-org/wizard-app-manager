@@ -1416,7 +1416,9 @@ hermes_restart_job() {  # $1 = hermes binary. Hermes >=0.22 refuses a restart (e
   # 30 min), then interrupt deliberately so WizardOS never stays half-linked. Older Hermes restarts at once.
   local hh="HERMES_HOME='${HERMES_HOME:-$HOME/.hermes}'" every="${WIZARD_RESTART_RETRY_SECS:-15}" tries="${WIZARD_RESTART_TRIES:-120}"
   case "$every" in ''|*[!0-9]*) every=15 ;; esac; case "$tries" in ''|*[!0-9]*) tries=120 ;; esac
-  printf '%s' "ok=0; for _ in \$(seq 1 $tries); do $hh '$1' gateway restart && { ok=1; break; }; echo \"\$(date -u +%FT%TZ) Hermes is busy (a chat turn is live); restart retried in ${every}s\"; sleep $every; done; [ \$ok = 1 ] || $hh '$1' gateway restart --yes"
+  # Each attempt is stamped before and after (ux#2156): while one is open, its Hermes line "waiting up to Ns for
+  # in-flight turns" means the update waits for the agent, and `wam updates` reports when it ends at the latest.
+  printf '%s' "rs() { echo \"\$(date -u +%FT%TZ) wizard-os: Hermes restart begins\"; $hh '$1' gateway restart \"\$@\"; c=\$?; echo \"\$(date -u +%FT%TZ) wizard-os: Hermes restart ended (exit \$c)\"; return \$c; }; ok=0; for _ in \$(seq 1 $tries); do rs && { ok=1; break; }; echo \"\$(date -u +%FT%TZ) Hermes is busy (a chat turn is live); restart retried in ${every}s\"; sleep $every; done; [ \$ok = 1 ] || rs --yes"
 }
 hermes_api_watchdog_job() {  # $1 = hermes binary, $2 = Hermes API origin. Evergreen safety net for every pinned release:
   # an install.sh from before the retrying restart tried once, and Hermes >=0.22 refuses while the installing agent's
