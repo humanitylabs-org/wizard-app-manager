@@ -212,3 +212,43 @@ def test_failure_reason_prefers_real_error_and_redacts_credentials(tmp_path, tai
     reason = json.loads(status.read_text())['failure_reason']
     assert reason == expected
     assert 'ghp_' not in reason and 'supersecret' not in reason and 'recorded in' not in reason
+
+
+def _end_reason(tmp_path, text):
+    h = tmp_path / 'wos-reason'; h.mkdir(exist_ok=True)
+    status = h / 'install-status.json'
+    status.write_text('{"state":"running"}')
+    log = h / 'install.log'
+    log.write_text(text)
+    source = (Path(__file__).resolve().parents[1] / 'get.sh').read_text()
+    code = source.split("STATUS_PY='\n", 1)[1].split("\n'\ninstall_status()", 1)[0]
+    subprocess.run([sys.executable, '-c', code, str(status), str(log), 'end', '1'], check=True)
+    return json.loads(status.read_text())['failure_reason']
+
+
+def test_broken_pipe_noise_never_hides_the_local_changes_refusal(tmp_path):
+    """wizard-app-manager#1164: the old refusal line had no hit word, so a later broken-pipe line won."""
+    reason = _end_reason(tmp_path, 'Installing WizardOS 0.3.449\n'
+        '/home/wizard/wizard-app-manager has local changes; a pinned install would run them. '
+        'Commit/stash them, or use WAM_REF for a dev checkout.\n'
+        '/home/wizard/.wizard-os/get.sh: line 161: printf: write error: Broken pipe\n')
+    assert 'has local changes' in reason and 'Broken pipe' not in reason
+
+
+def test_dirty_checkout_refusal_is_the_recorded_reason(box, tmp_path):
+    p, _ = box['run']()
+    assert p.returncode == 0
+    (box['home'] / 'wam/install.sh').write_text('developer work\n')
+    p, _ = box['run']()
+    assert p.returncode == 1
+    log = p.stdout + p.stderr + 'get.sh: line 161: printf: write error: Broken pipe\nRolled back.\n'
+    reason = _end_reason(tmp_path, log)
+    assert reason.startswith('Refusing update: the App Manager on this box (')
+    assert "has local changes, so the update didn't run" in reason
+
+
+def test_gateway_probe_keeps_broken_pipe_out_of_the_log():
+    source = (Path(__file__).resolve().parents[1] / 'get.sh').read_text()
+    probe = source.split('is_gateway_pid() {', 1)[1].split('\n}', 1)[0]
+    assert "printf '%s\\n' \"$argv\" |" not in probe
+    assert probe.count('2>/dev/null |') == 2

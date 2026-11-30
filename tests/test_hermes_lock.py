@@ -45,7 +45,7 @@ def test_app_update_is_paused_before_runtime_access(monkeypatch):
 def test_unpinned_fresh_install_resolves_exact_recipe(monkeypatch):
     monkeypatch.delenv('WIZARD_RELEASE_PINS', raising=False)
     pin = release_pins.resolve('hermes-agent')
-    assert pin['commit'] == 'e8ae558f26bf4b981e0cad60e387386a1ad7b869'
+    assert pin['commit'] == '63df40f03ebbb80040932328835be596f7974c6a'
     assert pin['repo'] == 'oscarhenrycollins/hermes-agent'
     assert release_pins.resolve('unrelated') is None
 
@@ -182,3 +182,79 @@ def test_future_release_image_inputs_cover_workflow_and_policy():
 def test_public_lock_and_packaged_lock_are_identical():
     root = Path(__file__).resolve().parents[1]
     assert (root / 'releases/hermes-lock.json').read_bytes() == (root / 'wam/hermes-lock.json').read_bytes()
+
+
+def _pin_release(box, pin, recipe):
+    path = box['rel'] / '9.9.9.json'
+    release = json.loads(path.read_text())
+    release['hermes'] = copy.deepcopy(pin)
+    release['default_apps']['agent'] = {**release['default_apps']['agent'], **{k: recipe[k] for k in ('app', 'repo', 'commit')}}
+    path.write_text(json.dumps(release))
+
+
+def _prevs(lock):
+    rows = lock['previous']
+    return rows if isinstance(rows, list) else [rows]
+
+
+@pytest.mark.parametrize('which', [0, 1])
+def test_installer_takes_a_release_on_each_replaced_pin(box, which):
+    # wizard-app-store#92 / wizard-app-manager#856: the lock moved For testers first, so For everyone's stable snapshot
+    # (and For testers' latest until the cut) still pin a replaced pin each. A fresh install of either must not fail.
+    lock = json.loads((box['rel'] / 'hermes-lock.json').read_text())
+    prev = _prevs(lock)[which]
+    _pin_release(box, prev['hermes'], prev['agent_recipe'])
+    result, _ = box['run']()
+    assert 'shared exact' not in result.stderr, result.stderr
+    assert (box['home'] / 'install-env').exists(), result.stdout + result.stderr
+
+
+def test_installer_takes_a_release_on_the_new_recipe(box):
+    lock = json.loads((box['rel'] / 'hermes-lock.json').read_text())
+    _pin_release(box, lock['hermes'], lock['agent_recipe'])
+    result, _ = box['run']()
+    assert 'shared exact' not in result.stderr, result.stderr
+    assert (box['home'] / 'install-env').exists(), result.stdout + result.stderr
+
+
+@pytest.mark.parametrize('which', [0, 1])
+def test_installer_refuses_a_mix(box, which):
+    lock = json.loads((box['rel'] / 'hermes-lock.json').read_text())
+    _pin_release(box, _prevs(lock)[which]['hermes'], lock['agent_recipe'])
+    result, _ = box['run']()
+    assert result.returncode != 0 and 'shared exact' in result.stderr
+    assert not (box['home'] / 'install-env').exists()
+
+
+def test_installer_refuses_a_recipe_that_is_neither(box):
+    lock = json.loads((box['rel'] / 'hermes-lock.json').read_text())
+    _pin_release(box, _prevs(lock)[0]['hermes'], {**lock['agent_recipe'], 'commit': 'a' * 40})
+    result, _ = box['run']()
+    assert result.returncode != 0 and 'shared exact' in result.stderr
+    assert not (box['home'] / 'install-env').exists()
+
+
+def test_release_pins_accept_each_replaced_recipe_only_as_a_pair():
+    from wam import hermes_lock
+    lock = hermes_lock.load()
+    for old in _prevs(lock):
+        hermes_lock.check_release({'hermes': old['hermes'], 'default_apps': {'agent': old['agent_recipe']}})
+        with pytest.raises(ValueError, match='frozen'):
+            hermes_lock.check_release({'hermes': old['hermes'], 'default_apps': {'agent': {**old['agent_recipe'], 'commit': 'a' * 40}}})
+
+
+@pytest.mark.parametrize('which', [0, 1])
+def test_a_release_on_a_replaced_recipe_installs_that_recipe(tmp_path, monkeypatch, which):
+    from wam import hermes_lock
+    lock = hermes_lock.load()
+    old = _prevs(lock)[which]
+    pins = tmp_path / 'pins.json'
+    release = {'images': {'wizard-app-manager': {'ref': 'ghcr.io/x/wam', 'digest': 'sha256:' + 'a' * 64},
+                          'wizard-shell': {'ref': 'ghcr.io/x/shell', 'digest': 'sha256:' + 'b' * 64}},
+               'hermes': old['hermes'], 'default_apps': {'agent': {**old['agent_recipe']}}}
+    pins.write_text(json.dumps(release))
+    monkeypatch.setenv('WIZARD_RELEASE_PINS', str(pins))
+    assert release_pins.resolve('hermes-agent')['commit'] == old['agent_recipe']['commit']
+    release['hermes'], release['default_apps']['agent'] = lock['hermes'], {**lock['agent_recipe']}
+    pins.write_text(json.dumps(release))
+    assert release_pins.resolve('hermes-agent')['commit'] == lock['agent_recipe']['commit']

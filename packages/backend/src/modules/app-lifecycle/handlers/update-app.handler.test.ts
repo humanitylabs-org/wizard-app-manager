@@ -142,7 +142,6 @@ test('rejects a second update with different backup options while the first is a
   await waitForQueueResult();
 });
 
-
 // Real UI/controller and batch service paths share the pre-job guard.
 test('Hermes UI updates refuse before repository, status or job access', async () => {
   const { handler, appRepository, statusManager, commandFactory } = await createHandler();
@@ -173,3 +172,18 @@ test('update-all leaves Hermes untouched and still updates unrelated apps', asyn
   expect(commandFactory.execute).toHaveBeenCalledTimes(1);
   expect(commandFactory.execute).toHaveBeenCalledWith(expect.objectContaining({ appUrn: 'files:wizardapps' }), expect.anything());
 });
+
+// wizard-app-manager#1074: the short update is the only one now; an older App Manager that still sends
+// wizardShortDowntime gets the same update command as one that does not.
+test.each([[{ performBackup: true }], [{ performBackup: true, wizardShortDowntime: true }]])(
+  'the update request %o reaches the command as a plain update',
+  async (body) => {
+    const { handler, logger, commandFactory } = await createHandler();
+    const service = Object.assign(Object.create(AppLifecycleService.prototype), { updateAppHandler: handler, logger }) as AppLifecycleService;
+    await new AppLifecycleController(service, mock<AppJobService>()).updateApp('files:wizardapps', body as { performBackup: boolean });
+    await waitForQueueResult();
+    const [event] = commandFactory.execute.mock.calls[0] ?? [];
+    expect(event).toMatchObject({ command: 'update', performBackup: true });
+    expect(event).not.toHaveProperty('shortDowntime');
+  },
+);

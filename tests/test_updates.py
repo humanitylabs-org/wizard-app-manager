@@ -658,3 +658,36 @@ def test_a_host_request_the_mac_never_took_expires(tmp_path, monkeypatch):
     assert updates.host_pending(h, now=asked + 6 * 3600)["when_idle"] is True        # Update when they finish waits
     (h / updates.HOST_REQUEST).write_text(json.dumps({"target": "0.3.243"}))          # no time: as before
     assert updates.host_pending(h, now=asked + 86400)["target"] == "0.3.243"
+
+
+def test_check_for_updates_reads_the_channel_again_now(tmp_path, monkeypatch):
+    """wizard-os#1111: Check for updates skips the ~10 minute pointer cache (at most one fresh read per 15 s)."""
+    updates._checked.clear()
+    clock = [5.0]                       # CI runners start with a small monotonic clock
+    hits = []
+    real = updates.urllib.request.urlopen
+    monkeypatch.setattr(updates.urllib.request, "urlopen",
+                        lambda url, timeout: (url.endswith(("/latest", "/stable")) and hits.append(url)) or real(url, timeout=timeout))
+    monkeypatch.setattr(updates, "_signature_status", lambda *a: None)
+    h = tmp_path / "wos"
+    _pin(h, "0.3.495")
+    (h / "updates.json").write_text(json.dumps({"mode": "ask", "channel": "latest"}))
+    base = _base(tmp_path, "0.3.480")
+    (tmp_path / "rel" / "latest").write_text("0.3.495\n")
+    assert updates.status(h, base)["update_available"] is False
+    (tmp_path / "rel" / "latest").write_text("0.3.499\n")             # a new release on the channel
+    assert updates.status(h, base)["latest"] == "0.3.495"               # the cache still says up to date
+    n = len(hits)
+    st = updates.check(h, base, now=lambda: clock[0])
+    assert st["latest"] == "0.3.499" and st["update_available"] is True and st["installed"] == "0.3.495"
+    assert isinstance(st["checked_at"], int) and abs(st["checked_at"] - time.time()) < 5
+    assert len(hits) > n
+    assert updates.status(h, base)["latest"] == "0.3.499"               # the cache now holds the fresh answer
+    (tmp_path / "rel" / "latest").write_text("0.3.500\n")
+    n = len(hits)
+    clock[0] += 5
+    assert updates.check(h, base, now=lambda: clock[0])["latest"] == "0.3.499" and len(hits) == n   # a quick second tap
+    clock[0] += 15
+    assert updates.check(h, base, now=lambda: clock[0])["latest"] == "0.3.500"
+    assert not (h / "install-status.json").exists()                    # a check never starts an update
+    updates._checked.clear()

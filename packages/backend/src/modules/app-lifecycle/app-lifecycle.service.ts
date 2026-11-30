@@ -98,7 +98,10 @@ export class AppLifecycleService {
   }
 
   public async updateApp(params: { appUrn: AppUrn; performBackup: boolean; hermesPromotion?: string }) {
-    return this.updateAppHandler.execute(params.appUrn, { performBackup: params.performBackup, hermesPromotion: params.hermesPromotion });
+    return this.updateAppHandler.execute(params.appUrn, {
+      performBackup: params.performBackup,
+      hermesPromotion: params.hermesPromotion,
+    });
   }
 
   public async backupApp(params: { appUrn: AppUrn }) {

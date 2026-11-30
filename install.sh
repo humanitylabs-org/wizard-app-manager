@@ -31,6 +31,16 @@ retry_curlrc() {
 
 # Fail before private access, Docker, files or services change. Validation needs no YAML dependency.
 (cd "$HERE" && python3 -m wam.release_pins)
+# Stock Runtipi (wizard-os#822, off by default): WIZARD_STOCK_RUNTIPI=1 installs Runtipi as Runtipi ships it, with the
+# generated Wizard store (wizard-app-store `stock` branch, or WIZARD_STOCK_STORE) as its `wizardapps` store: no App
+# Manager image, no App Index. Recorded in ~/.wizard-os/stock-runtipi.json, so a rerun stays stock; =0 or unset on a
+# box without that file: everything below runs exactly as before.
+STOCK="$(cd "$HERE" && python3 -c 'from wam import stock_runtipi as s; print(1 if s.on() else 0)' 2>/dev/null || echo 0)"
+if [ "$STOCK" = 1 ] && grep -qs 'wizard-app-manager' "$RUNTIPI_ROOT/user-config/tipi-compose.yml"; then
+  echo "WizardOS install stopped: WIZARD_STOCK_RUNTIPI=1 is for new boxes, and this one already runs the App Manager" >&2
+  echo "($RUNTIPI_ROOT/user-config/tipi-compose.yml). Run the command without WIZARD_STOCK_RUNTIPI to update it as it is." >&2
+  exit 1
+fi
 
 # Default private-access provider is native Tailscale. Existing tailnets are preserved; Cloudflare is opt-in.
 if [ "${WIZARD_MODE:-fresh}" = fresh ]; then
@@ -69,7 +79,11 @@ YML
   # `runtipi-cli app stop/start` answered 401 on boxes whose image was older than the CLI. A Wizard image tag names
   # its base (`v4.12.0-wizard.<n>-<sha>`; a release's digest-only image is looked up in WIZARD_RELEASE_PINS); the
   # fallback is the base .github/workflows/image.yml builds today.
-  RUNTIPI_BASE_VERSION="${WIZARD_RUNTIPI_VERSION:-$(cd "$HERE" && python3 -m wam.release_pins --runtipi-base "$IMAGE" 2>/dev/null || true)}"
+  if [ "$STOCK" = 1 ]; then   # stock: the Runtipi release itself, CLI and image alike
+    RUNTIPI_BASE_VERSION="${WIZARD_RUNTIPI_VERSION:-v4.12.0}"
+  else
+    RUNTIPI_BASE_VERSION="${WIZARD_RUNTIPI_VERSION:-$(cd "$HERE" && python3 -m wam.release_pins --runtipi-base "$IMAGE" 2>/dev/null || true)}"
+  fi
   RUNTIPI_BASE_VERSION="${RUNTIPI_BASE_VERSION:-v4.12.0}"
   base_failed() {
     rm -rf "$ENVF" "$SETUP_DIR"
@@ -122,8 +136,18 @@ docker info >/dev/null 2>&1 || DOCKER=(sudo docker)
 mkdir -p "$RUNTIPI_ROOT/app-data/wizard-os" 2>/dev/null || { sudo mkdir -p "$RUNTIPI_ROOT/app-data/wizard-os" && sudo chown "$(id -u):$(id -g)" "$RUNTIPI_ROOT/app-data/wizard-os"; }
 
 # 1) Run the Wizard App Manager image instead of Runtipi's (user-config override; survives Runtipi's own files).
+#    Stock (wizard-os#822): Runtipi's own image stays; only its containers are made sure to run. wam adds the store.
 mkdir -p "$RUNTIPI_ROOT/user-config"
 OVR="$RUNTIPI_ROOT/user-config/tipi-compose.yml"
+if [ "$STOCK" = 1 ]; then
+  [ -f "$OVR" ] || printf 'services: {}\n' > "$OVR"
+  (cd "$RUNTIPI_ROOT" && "${DOCKER[@]}" compose -p runtipi -f docker-compose.yml -f user-config/tipi-compose.yml up -d --no-recreate --wait runtipi-db runtipi-queue)
+  RUNNING_APPS="$("${DOCKER[@]}" exec runtipi-db psql -U tipi -d tipi -Atc "SELECT app_name || ':' || app_store_slug FROM app WHERE status = 'running'" 2>/dev/null || true)"
+  (cd "$RUNTIPI_ROOT" && "${DOCKER[@]}" compose -p runtipi -f docker-compose.yml -f user-config/tipi-compose.yml up -d --no-recreate --no-deps runtipi runtipi-reverse-proxy)
+  mkdir -p "$HOME/.wizard-os"
+  (cd "$HERE" && "$PY" -c 'from wam import stock_runtipi as s; print("stock Runtipi: Wizard store", s.box_store_url()); s.write_marker(store=s.box_store_url())')
+else
+
 [ -f "$OVR" ] && cp "$OVR" "$OVR.bak-$(date -u +%Y%m%dT%H%M%SZ)"
 # Preserve owner settings and Compose tags (!override/!reset), including box-only bindings.
 (cd "$HERE" && "$PY" -m wam.release_pins "$OVR" "$IMAGE")
@@ -155,6 +179,7 @@ fi
 (cd "$RUNTIPI_ROOT" && "${DOCKER[@]}" compose -p runtipi -f docker-compose.yml -f user-config/tipi-compose.yml up -d "${RECREATE[@]}" --no-deps runtipi)
 # The reverse proxy answers the health check below; recreate it only when it is missing (wam#95).
 (cd "$RUNTIPI_ROOT" && "${DOCKER[@]}" compose -p runtipi -f docker-compose.yml -f user-config/tipi-compose.yml up -d --no-recreate --no-deps runtipi-reverse-proxy)
+fi
 
 # 2) wam command + box-only API service
 mkdir -p "$HOME/.local/bin" "$HOME/.config/systemd/user" "$HOME/.wizard-os"
@@ -262,15 +287,16 @@ RESTART_LATER=""
 hermes_restart_job() {  # $1 = hermes binary. Hermes >=0.22 refuses a restart (exit 1) while a chat turn is live, and the
   # installing agent's own turn is usually still live when this fires: retry until the turn ends (15 s steps,
   # 30 min), then interrupt deliberately so WizardOS never stays half-linked. Older Hermes restarts at once.
-  local hh="HERMES_HOME='${HERMES_HOME:-$HOME/.hermes}'" every="${WIZARD_RESTART_RETRY_SECS:-15}" tries="${WIZARD_RESTART_TRIES:-120}"
+  # Each attempt is timestamped and Hermes writes unbuffered, so `wam updates` can tell when its drain ends (draining).
+  local hh="PYTHONUNBUFFERED=1 HERMES_HOME='${HERMES_HOME:-$HOME/.hermes}'" every="${WIZARD_RESTART_RETRY_SECS:-15}" tries="${WIZARD_RESTART_TRIES:-120}"
   case "$every" in ''|*[!0-9]*) every=15 ;; esac; case "$tries" in ''|*[!0-9]*) tries=120 ;; esac
-  printf '%s' "ok=0; for _ in \$(seq 1 $tries); do $hh '$1' gateway restart && { ok=1; break; }; echo \"\$(date -u +%FT%TZ) Hermes is busy (a chat turn is live); restart retried in ${every}s\"; sleep $every; done; [ \$ok = 1 ] || $hh '$1' gateway restart --yes"
+  printf '%s' "ok=0; for _ in \$(seq 1 $tries); do echo \"\$(date -u +%FT%TZ) restarting the Hermes gateway for WizardOS\"; $hh '$1' gateway restart && { ok=1; break; }; echo \"\$(date -u +%FT%TZ) Hermes is busy (a chat turn is live); restart retried in ${every}s\"; sleep $every; done; [ \$ok = 1 ] || $hh '$1' gateway restart --yes"
 }
 schedule_hermes_restart() {  # outside this process tree (its own systemd unit), so it survives the restart it does
   local delay="${WIZARD_RESTART_DELAY:-20}" hermes log="$HOME/.wizard-os/hermes-restart.log" job
   case "$delay" in ''|*[!0-9]*) delay=20 ;; esac
   hermes="${WIZARD_HERMES_BIN:-$(command -v hermes || echo "$HOME/.local/bin/hermes")}"
-  job="sleep 2; echo \"\$(date -u +%FT%TZ) restarting the Hermes gateway for WizardOS\"; $(hermes_restart_job "$hermes"); sleep 20; '$HOME/.local/bin/wizard' doctor"
+  job="sleep 2; $(hermes_restart_job "$hermes"); sleep 20; '$HOME/.local/bin/wizard' doctor"
   local -a run=(systemd-run --user)
   [ "$(id -u)" -eq 0 ] && run=(systemd-run)
   if command -v systemd-run >/dev/null && "${run[@]}" --quiet --collect --unit "wizard-hermes-restart-$(date +%s)" \

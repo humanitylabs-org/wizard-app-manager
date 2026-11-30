@@ -245,8 +245,11 @@ def catalog(home: Path | None = None, fetch=_get) -> list[dict]:
         if not isinstance(m, dict) or m.get("view"):
             continue                                   # a shell view is a way to see the shell, chosen in Settings
         issues = [str(i) for i in (m.get("issues") or []) if isinstance(i, str) and ISSUE.fullmatch(i)][:12]
+        # filed_by: who filed the switch's issue (wizard-ux#2141): a builder-shipped switch sits under wizard/ whoever
+        # asked for it, so this, not the id prefix, is the person Settings and the Tracker name ("by Miguel").
+        filed_by = m.get("filed_by").strip()[:60] if isinstance(m.get("filed_by"), str) else ""
         out.append({"id": tid, "name": str(m.get("name") or tid)[:120], "description": str(m.get("description") or "")[:600],
-                    "author": tid.split("/")[0], "kind": "core", "issues": issues})
+                    "author": tid.split("/")[0], "filed_by": filed_by, "kind": "core", "issues": issues})
     return sorted(out, key=lambda t: (t["name"].lower(), t["id"]))
 
 
@@ -370,7 +373,10 @@ def listing(home: Path | None = None, fetch=_get, pages: Pages | None = None, ap
     apps, status = _app_rows(home, app_rows)
     return {"channel": chan, "channel_name": "For testers" if chan == "latest" else "For everyone", "locked": locked,
             "note": ("Feature switches are for testers: choose For testers in Settings › About & updates."
-                     if locked else ""), "switches": rows + list(apps), "apps": list(status)}
+                     if locked else ""), "switches": rows + list(apps), "apps": list(status),
+            # What this App Manager can do, so the shell only offers what the box supports (#997: the Install
+            # sheet for an app the agent built)
+            "install_agent_builds": True}
 
 
 def is_on(tid: str, home: Path | None = None, pages: Pages | None = None, timeout: float = 10) -> bool:

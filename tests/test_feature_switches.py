@@ -17,7 +17,7 @@ CATALOG = {"tweaks": ["miguel/send-and-go", "wizard/unified-inbox", "miguel/orb-
            "defaults": ["wizard/unified-inbox"]}
 MANIFESTS = {"miguel/send-and-go": {"name": "Send and go", "description": "Close a chat when you send"},
              "miguel/orb-shell": {"name": "Orb", "view": "Orb"},
-             "miguel/snooze-someday": {"name": "One-tap Snooze"}}
+             "miguel/snooze-someday": {"name": "One-tap Snooze", "filed_by": "Jan"}}
 
 
 def fetch(url):
@@ -66,6 +66,8 @@ def test_lists_only_feature_switches_with_their_box_state_on_for_testers(box):
     assert out["channel"] == "latest" and out["channel_name"] == "For testers" and out["locked"] is False
     assert [(t["id"], t["on"]) for t in out["switches"]] == [("miguel/snooze-someday", False), ("miguel/send-and-go", True)]
     assert all(t["author"] == "miguel" for t in out["switches"])   # built-ins and views are not feature switches
+    # who filed each switch's issue, from its manifest (wizard-ux#2141); none named = ""
+    assert [(t["id"], t["filed_by"]) for t in out["switches"]] == [("miguel/snooze-someday", "Jan"), ("miguel/send-and-go", "")]
 
 
 def test_turning_one_on_writes_look_json_with_a_revision_newer_than_every_device_choice(box):

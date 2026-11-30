@@ -775,3 +775,68 @@ test.each(['unavailable', 'missing'] as const)('retains recovery resources when 
     'up --detach --force-recreate --remove-orphans',
   ]);
 });
+
+// wizard-app-manager#1074: one stop per update of a running app with a backup.
+test('the backup stop is the only stop: the new version starts from it, never the old one', async () => {
+  const { command, dockerService, backupManager } = createCommand({ wasRunningBeforeUpdate: true });
+  const order: string[] = [];
+  dockerService.composeApp.mockImplementation(async (_urn, step) => {
+    order.push(step);
+    return { success: true, stdout: '', stderr: '' };
+  });
+  backupManager.backupApp.mockImplementation(async (_urn, _running, _context, options) => {
+    order.push('backup stop');
+    expect(options?.prestage).toBe(true);
+    await options?.restart?.();
+    order.push('archive');
+    return 'test-backup.tar.gz';
+  });
+
+  const result = await command.execute(appUrn, {});
+
+  expect(result).toEqual({ success: true, message: `App ${appUrn} updated successfully` });
+  expect(order).toEqual(['pull', 'backup stop', 'down --remove-orphans', 'up --detach --force-recreate --remove-orphans', 'archive']);
+  expect(backupManager.backupApp).toHaveBeenCalledWith(appUrn, true, undefined, expect.objectContaining({ prestage: true }));
+});
+
+test('a backup that did not start the new version is followed by the usual update', async () => {
+  const { command, dockerService } = createCommand({ wasRunningBeforeUpdate: true });
+
+  const result = await command.execute(appUrn, {});
+
+  expect(result.success).toBe(true);
+  expect(dockerService.composeApp.mock.calls.map(([, step]) => step)).toEqual([
+    'pull',
+    'down --remove-orphans',
+    'up --detach --force-recreate --remove-orphans',
+  ]);
+});
+
+test('a failed archive after the switch puts the previous version back', async () => {
+  const { command, dockerService, backupManager, filesystem } = createCommand({ wasRunningBeforeUpdate: true });
+  backupManager.backupApp.mockImplementation(async (_urn, _running, _context, options) => {
+    await options?.restart?.();
+    throw new Error('archive failed');
+  });
+
+  const result = await command.execute(appUrn, {});
+
+  expect(result).toMatchObject({ success: false, rollbackSucceeded: true });
+  const steps = dockerService.composeApp.mock.calls.map(([, step]) => step);
+  expect(steps).toEqual([
+    'pull',
+    'down --remove-orphans',
+    'up --detach --force-recreate --remove-orphans',
+    'up --detach --force-recreate --remove-orphans',
+  ]);
+  expect(filesystem.copyDirectory).toHaveBeenLastCalledWith('/tmp/runtipi-update-abc/previous-app', '/data/apps/test');
+});
+
+test('a stopped app is backed up as before and not started', async () => {
+  const { command, backupManager, dockerService } = createCommand({ wasRunningBeforeUpdate: false });
+
+  await command.execute(appUrn, {});
+
+  expect(backupManager.backupApp).toHaveBeenCalledWith(appUrn, false, undefined);
+  expect(dockerService.composeApp.mock.calls.map(([, step]) => step)).toEqual(['pull', 'down --remove-orphans']);
+});
