@@ -551,6 +551,9 @@ def status(home: Path | None = None, base: str | None = None, fresh: bool = Fals
             "quick": quick,
             # Updates wait for running work (always since #696; kept for shells that read it).
             "waits_for_work": True,
+            # The WizardOS restart of Hermes is waiting for the agent's running work (drain_started_at and
+            # drain_deadline_at: epoch seconds, from the restart's own wait budget; null when unknown).
+            **agent_drain(home),
             # What the next release touches and what applying it here stops (decides what an update waits for).
             "impact": (imp := _box_impact(impact_of(have, want, base, quick))
                        if newer or retry is not None else None),
@@ -704,6 +707,82 @@ def when_idle_tick(home: Path | None = None, base: str | None = None, runner=sub
     if res.get("started"):
         _stop_when_idle_timer(runner)
     return res
+
+
+RESTART_LOG = "hermes-restart.log"
+# The restart log, written only by the installer's Hermes restart job (install.sh / get.sh hermes_restart_job):
+# the job's own timestamp before each attempt, then what `hermes gateway restart` prints (unbuffered): the wait it
+# announces before it drains the gateway, and how that ends.
+_ATTEMPT = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) restarting the Hermes gateway for WizardOS")
+_DRAIN_START = re.compile(r"restarting gracefully \(PID \d+\) — waiting up to (\d+)s for in-flight turns")
+_DRAIN_END = re.compile(r"service process started \(PID|service restarted \(PID|Graceful restart did not complete")
+DRAIN_FRESH = 120   # the gateway rewrites its draining state every 30 s; older than this is a stale file
+
+
+def _gateway_draining(home: Path | None, now: float) -> bool:
+    """Hermes says it is draining for a restart (gateway_state.json, refreshed every 30 s while it waits)."""
+    from datetime import datetime
+    from . import work
+    hh = work.hermes_home(home)
+    st = _read_status(hh / "gateway_state.json") if hh else None
+    if not isinstance(st, dict) or st.get("gateway_state") != "draining" or st.get("restart_requested") is not True:
+        return False
+    try:
+        at = datetime.fromisoformat(str(st.get("updated_at")).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return False
+    return now - at <= DRAIN_FRESH
+
+
+def _restart_wait(home: Path | None, now: float) -> tuple[float, float] | None:
+    """(started, deadline) of the installer's Hermes restart that is still waiting, from the restart log: the job's
+    timestamp for the attempt plus the wait budget that attempt's `hermes gateway restart` announced (Hermes forces
+    the restart once it runs out). None when the last attempt has ended, has no timestamp (a job from before this),
+    is past its own deadline, or the log can't be read."""
+    from datetime import datetime, timezone
+    path = _home(home) / RESTART_LOG
+    try:
+        with path.open("rb") as f:
+            size = f.seek(0, os.SEEK_END)
+            f.seek(max(0, size - 65536))
+            lines = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return None
+    stamp = wait = None
+    for line in lines:
+        if m := _ATTEMPT.match(line):
+            stamp, wait = m.group(1), None
+        elif m := _DRAIN_START.search(line):
+            wait = (stamp, int(m.group(1))) if stamp else None
+        elif _DRAIN_END.search(line):
+            stamp = wait = None
+    if wait is None:
+        return None
+    started = datetime.strptime(wait[0], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+    deadline = started + wait[1]
+    if now > deadline + DRAIN_FRESH:
+        return None
+    return started, deadline
+
+
+def agent_drain(home: Path | None = None, now: float | None = None) -> dict:
+    """Whether the update's Hermes restart is waiting for the agent to finish (Hermes says it is draining and the
+    installer's restart is the one waiting), when that wait began and when the restart goes ahead at the latest.
+
+    Times come only from the restart's own output; without it `draining` is still reported, with null times."""
+    now = time.time() if now is None else now
+    off = {"draining": False, "drain_started_at": None, "drain_deadline_at": None}
+    try:
+        if not _gateway_draining(home, now):
+            return off
+        wait = _restart_wait(home, now)
+        if wait is None and install_state(home) != "running":
+            return off   # a drain this update didn't ask for (e.g. the owner restarted Hermes)
+    except Exception:   # noqa: BLE001 - a status read must never fail because of this hint
+        return off
+    started, deadline = wait or (None, None)
+    return {"draining": True, "drain_started_at": int(started) if started else None,
+            "drain_deadline_at": int(deadline) if deadline else None}
 
 
 def _waiting_for(home: Path | None, imp: dict | None) -> list[dict]:

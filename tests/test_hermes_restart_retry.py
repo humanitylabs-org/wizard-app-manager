@@ -72,6 +72,18 @@ def test_scheduled_job_uses_the_retrying_restart(script):
     assert "' gateway restart; sleep 20" not in src
 
 
+@pytest.mark.parametrize("script", ["install.sh", "get.sh"])
+def test_each_attempt_is_timestamped_and_hermes_writes_unbuffered(tmp_path, script):
+    """`wam updates` reads the restart log to say until when an update waits for the agent (draining)."""
+    h = tmp_path / "hermes"
+    h.write_text('#!/bin/sh\necho "PYTHONUNBUFFERED=$PYTHONUNBUFFERED $*"\n')
+    h.chmod(0o755)
+    out = subprocess.run(["bash", "-c", _job(script, h, tmp_path)], check=True, capture_output=True,
+                         text=True).stdout.splitlines()
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ restarting the Hermes gateway for WizardOS", out[0])
+    assert out[1] == "PYTHONUNBUFFERED=1 gateway restart"
+
+
 def _watchdog(tmp: Path, hermes: Path, healthy_after: int) -> list[str]:
     """Run get.sh's watchdog job with a fake curl that answers after `healthy_after` health probes."""
     src = (ROOT / "get.sh").read_text()
