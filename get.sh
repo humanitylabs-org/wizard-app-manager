@@ -45,6 +45,12 @@
 # WIZARD_STRICT=1 makes any drift from the release exit non-zero, and refuses unpinned installs (incl. WAM_REF).
 # Release default source pins and core images apply before direct AND dependency installs in either mode.
 set -euo pipefail
+# Read from stdin (`curl … | bash`, `bash -s start < file`): read the rest of the script now and run it from memory, with
+# stdin at /dev/null. Otherwise every step inherits the script as its stdin, and one that reads it (inside install.sh)
+# swallows the rest: the read-back and release.json never ran, and the install still exited 0 (#1188).
+if [ -z "${BASH_SOURCE[0]:-}" ] && [ ! -t 0 ]; then
+  WIZARD_SCRIPT_REST="$(cat)"; exec </dev/null; eval "$WIZARD_SCRIPT_REST"; exit
+fi
 REPO="${WAM_REPO:-https://github.com/humanitylabs-org/wizard-app-manager}"
 # Release metadata is mirrored publicly; the canonical OS/spec repository stays private.
 RELEASE_BASE="${WIZARD_RELEASE_BASE:-https://raw.githubusercontent.com/humanitylabs-org/wizard-app-manager/main/releases}"
@@ -396,7 +402,11 @@ enable_linger() {
 # as_user <user> <mode> [HERMES_HOME]: run this installer again as <user> (a user session bus, no root left over).
 # Never `curl | bash`: a retried curl could run a partial script and then all of it again (#499). Download into a
 # private temporary file, open it, remove it, and hand only the open file to <user>'s bash as stdin. (No `$` may go
-# into the command itself: `sudo -i` leaves `$` for the login shell to expand.)
+# into the command itself: `sudo -i` leaves `$` for the login shell to expand.) That bash runs `source <(cat)`: the whole
+# script is read before any of it runs, and stdin is left at its end. A plain `bash <&3` read the script as it went
+# from the same stdin its commands inherit, so a step that read stdin (inside install.sh) swallowed the rest and the
+# steps after install.sh (read-back, release.json) never ran, with exit 0 (#1188). Not `source /dev/stdin`: that
+# reopens the root-only temporary file as <user> (Permission denied).
 as_user() {
   local u="$1" m="$2" uid t; uid="$(id -u "$u")"
   local -a env; mapfile -t env < <(fwd_env)
@@ -408,7 +418,7 @@ as_user() {
   fi
   exec 3<"$t"; rm -f "$t"
   exec sudo -iu "$u" env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
-    "${env[@]}" WIZARD_GITHUB=0 WIZARD_MODE="$m" ${3:+HERMES_HOME="$3"} bash <&3 3<&-
+    "${env[@]}" WIZARD_GITHUB=0 WIZARD_MODE="$m" ${3:+HERMES_HOME="$3"} bash -c 'source <(cat)' <&3 3<&-
 }
 prepare_server() {  # root only: base packages and Docker (Docker is left alone when it is new enough)
   say "Preparing the server"

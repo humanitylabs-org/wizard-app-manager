@@ -109,3 +109,57 @@ def test_get_sh_as_user_runs_once_and_fails_closed(fake, monkeypatch, tmp_path):
     r = _as_user(fake, tmp_path)
     assert r.returncode != 0 and "returned" not in r.stdout and "Could not download the installer" in r.stderr
     assert _runs(fake) == [] and list(fake["tmp"].iterdir()) == []
+
+
+def test_get_sh_as_user_runs_the_whole_script_when_a_step_reads_stdin(fake, tmp_path):
+    """#1188: the user's bash read the script from the stdin its steps inherit, so a step that read stdin (install.sh)
+    swallowed the rest and the read-back / release.json steps after it never ran, yet the install ended with exit 0."""
+    marker = fake["marker"]
+    Path(os.environ["FAKE_BODY"]).write_text(
+        f'echo "stdin of steps: $(wc -c | tr -d " ")" >> "{marker}"\n'   # a step that reads all of its stdin
+        + "".join(f"# filler line {i}\n" for i in range(2000))
+        + f'echo "after the step" >> "{marker}"\n')
+    r = _as_user(fake, tmp_path)
+    assert r.returncode == 0, r.stderr
+    assert _runs(fake) == ["stdin of steps: 0", "after the step"]
+
+
+def test_get_sh_as_user_never_reopens_the_private_script():
+    """`source /dev/stdin` would reopen the root-only 0600 temporary file as the user (Permission denied); the
+    handover reads the open file through a pipe instead, and its command has no `$` for sudo -i's login shell."""
+    src = (ROOT / "get.sh").read_text()
+    line = next(l for l in src.splitlines() if "<&3 3<&-" in l)
+    assert "bash -c 'source <(cat)' <&3 3<&-" in line and "/dev/stdin" not in line
+
+
+def _stdin_guard():
+    src = (ROOT / "get.sh").read_text()
+    return re.search(r"^if \[ -z \"\$\{BASH_SOURCE\[0\]:-\}\" \] && \[ ! -t 0 \]; then\n.*?^fi\n", src, re.S | re.M).group(0)
+
+
+@pytest.mark.parametrize("how", ["pipe", "file"])
+def test_get_sh_read_from_stdin_runs_to_the_end_when_a_step_reads_stdin(tmp_path, how):
+    """#1188 for direct runs: `curl … | bash` (pipe) and `bash -s start < file` hand the script on stdin too; a step
+    reading stdin must get nothing and the steps after it must still run, with the arguments kept."""
+    marker = tmp_path / "ran"
+    script = tmp_path / "get.sh"
+    script.write_text("set -euo pipefail\n" + _stdin_guard()
+                      + f'echo "args $*" >> "{marker}"\n'
+                      + f'echo "stdin of steps: $(wc -c | tr -d " ")" >> "{marker}"\n'
+                      + "".join(f"# filler line {i}\n" for i in range(3000))
+                      + f'echo "after the step" >> "{marker}"\nexit 3\n')
+    if how == "pipe":
+        r = subprocess.run(f'cat "{script}" | bash -s start', shell=True, capture_output=True, text=True)
+    else:
+        with open(script) as f:
+            r = subprocess.run(["bash", "-s", "start"], stdin=f, capture_output=True, text=True)
+    assert r.returncode == 3, r.stderr                    # the script's own exit status comes back
+    assert marker.read_text().splitlines() == ["args start", "stdin of steps: 0", "after the step"]
+
+
+def test_get_sh_from_a_file_keeps_its_stdin(tmp_path):
+    """`bash get.sh` is not read from stdin: the guard leaves it alone."""
+    script = tmp_path / "get.sh"
+    script.write_text("set -euo pipefail\n" + _stdin_guard() + 'echo "stdin: $(cat)"\n')
+    r = subprocess.run(["bash", str(script)], input="hello", capture_output=True, text=True)
+    assert r.returncode == 0 and r.stdout == "stdin: hello\n", r.stderr
