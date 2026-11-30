@@ -3188,7 +3188,8 @@ class StoreHandler(BaseHTTPRequestHandler):
         """GET: installed vs the channel's release and the owner's mode. POST {"mode": "auto"|"ask"} saves the choice;
         POST {"channel": "stable"|"latest"} saves the channel;
         POST {"action": "apply"} starts the update (the installer's detached rerun). Never forced from a browser:
-        an unpinned box refuses."""
+        an unpinned box refuses. POST {"action": "check"} (Check for updates, wizard-os#1111) reads the channel's
+        release again now instead of the ~10 minute cache and answers the status plus `checked_at`."""
         from . import updates
         if method == "GET":
             return self._json(200, updates.status())
@@ -3201,6 +3202,8 @@ class StoreHandler(BaseHTTPRequestHandler):
                 raise ValueError("expected an object")
         except (ValueError, OSError) as e:
             return self._json(400, {"error": str(e)[:200]})
+        if body == {"action": "check"}:
+            return self._json(200, updates.check())
         if body.get("action") == "apply" and set(body) <= {"action", "anyway", "when_idle"} and \
                 all(isinstance(body.get(k, False), bool) for k in ("anyway", "when_idle")):
             # A Mac's VM: the Mac copies the disk first, then starts it (updates.request_host_apply).
@@ -3221,7 +3224,7 @@ class StoreHandler(BaseHTTPRequestHandler):
         if set(body) == {"channel"} and body["channel"] in updates.CHANNELS:
             return self._json(200, {**updates.set_channel(body["channel"]), **updates.status()})
         return self._json(400, {"error": 'send {"mode": "auto"|"ask"}, {"channel": "stable"|"latest"}, '
-                                         '{"action": "apply"[, "anyway": true | "when_idle": true]} or '
+                                         '{"action": "apply"[, "anyway": true | "when_idle": true]}, {"action": "check"} or '
                                          '{"action": "when_idle_cancel"|"when_idle_quiet"}'})
 
     def do_GET(self):  # noqa: N802
