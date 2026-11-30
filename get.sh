@@ -499,17 +499,40 @@ if mode == "end":
     st["failure_reason"] = None
     if rc:
         try:
+            pick = None
+            # install.sh records exactly why it failed in install-outcome.json (status failed, the `failed` list);
+            # that is the reason when this run wrote it. Its closing advice ("Re-run the same curl command once it
+            # is fixed. Recorded in ...") is not (wizard-os#1171).
+            try:
+                with open(os.path.join(os.path.dirname(path), "install-outcome.json")) as f: out = json.load(f)
+                if (isinstance(out, dict) and out.get("status") == "failed"
+                        and str(out.get("at") or "") >= str(st.get("started_at") or "")):
+                    why = [ansi.sub("", str(s)).strip() for s in out.get("failed") or [] if str(s).strip()]
+                    pick = "; ".join(why) or None
+            except (OSError, ValueError): pass
             with open(log_path, "rb") as f:
                 f.seek(0, os.SEEK_END); f.seek(max(0, f.tell() - 4096))
                 lines = [ansi.sub("", s).strip() for s in f.read().decode("utf-8", "replace").splitlines() if s.strip()]
             # The read-back summary ("-> install-failed; recorded in ...") and report noise are not the
             # cause; prefer the last real error line, and never echo credentials into the status file.
             noise = re.compile(r"^(->|PASS |FAIL |DRIFT |fix:|Wizard ?OS \S+: what runs vs the release|\[wizard-os\] )")
+            # The closing advice and summary heading of install.sh are never the cause either (wizard-os#1171).
+            advice = re.compile(r"(?i)^(re-run the same curl command|wizardos did not finish installing:|wizardos is "
+                                r"installed, but not everything is working:)")
             # A pipe whose reader quit early ("printf: write error: Broken pipe") is never the cause (#1164).
             pipe = re.compile(r"(?i)write error: broken pipe\s*$")
-            errs = [s for s in lines if not noise.match(s) and not pipe.search(s)]
+            errs = [s for s in lines if not noise.match(s) and not advice.match(s) and not pipe.search(s)]
             hits = [s for s in errs if re.search(r"(?i)\b(error|fatal|failed|refus|denied|cannot|not found|abort)", s)]
-            pick = (hits or errs or lines or [None])[-1]
+            # The failure summary of install.sh: one "  - <why>" line per reason, right after its heading.
+            head = max([i for i, s in enumerate(lines) if s.lower().startswith("wizardos did not finish installing:")],
+                       default=None)
+            listed = []
+            if head is not None:
+                for s in lines[head + 1:]:
+                    if not s.startswith("- "): break
+                    listed.append(s[2:].strip())
+            pick = pick or ("; ".join(listed) if listed else None) or (hits or errs or lines or [None])[-1]
+            pick = re.sub(r"^- ", "", pick) if pick else pick
             if pick:
                 pick = re.sub(r"(?i)(\w+://)[^/\s:@]+(:[^/\s@]*)?@", r"\1***@", pick)
                 pick = re.sub(r"(?i)\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})", "***", pick)
