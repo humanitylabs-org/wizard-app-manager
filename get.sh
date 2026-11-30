@@ -45,6 +45,12 @@
 # WIZARD_STRICT=1 makes any drift from the release exit non-zero, and refuses unpinned installs (incl. WAM_REF).
 # Release default source pins and core images apply before direct AND dependency installs in either mode.
 set -euo pipefail
+# Read from stdin (`curl … | bash`, `bash -s start < file`): read the rest of the script now and run it from memory, with
+# stdin at /dev/null. Otherwise every step inherits the script as its stdin, and one that reads it (inside install.sh)
+# swallows the rest: the read-back and release.json never ran, and the install still exited 0 (#1188).
+if [ -z "${BASH_SOURCE[0]:-}" ] && [ ! -t 0 ]; then
+  WIZARD_SCRIPT_REST="$(cat)"; exec </dev/null; eval "$WIZARD_SCRIPT_REST"; exit
+fi
 REPO="${WAM_REPO:-https://github.com/humanitylabs-org/wizard-app-manager}"
 # Release metadata is mirrored publicly; the canonical OS/spec repository stays private.
 RELEASE_BASE="${WIZARD_RELEASE_BASE:-https://raw.githubusercontent.com/humanitylabs-org/wizard-app-manager/main/releases}"
