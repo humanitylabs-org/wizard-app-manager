@@ -2048,6 +2048,7 @@ def release_updates(c: Config, rt: Runtipi, failed: dict, only: set[str] | None 
         return []
     have = installed_ids(rt)
     out = []
+    promotion = None
     for row in (doc.get("default_apps") or {}).values():
         if not row or not row.get("commit") or row.get("app") not in have:
             continue
@@ -2056,9 +2057,12 @@ def release_updates(c: Config, rt: Runtipi, failed: dict, only: set[str] | None 
         app_id = row["app"]
         live = c.runtipi_root / "apps" / STORE / app_id
         if app_id == 'hermes-agent':
-            from .hermes_lock import authorize
+            from . import hermes_promotion
+            # #1185: with wizard/hermes-promotion-updates on, a release pinning the lock's approved promotion moves
+            # Hermes without an operator's WIZARD_HERMES_PROMOTION; otherwise only that explicit opt-in does.
+            promotion = hermes_promotion.due(c, doc)
             try:
-                authorize()
+                hermes_promotion.authorize(promotion)
             except (ValueError, OSError):
                 continue  # independent Hermes pause; unrelated release defaults still update
         try:
@@ -2108,7 +2112,8 @@ def release_updates(c: Config, rt: Runtipi, failed: dict, only: set[str] | None 
                 if form != current:
                     rt_.req("PATCH", f"/app-lifecycle/{urn_}/update-config", form, timeout=120)
                 return []
-            res = app_update(c, app_id, settings=fill)
+            res = (app_update(c, app_id, settings=fill, promotion=promotion) if app_id == 'hermes-agent' and promotion
+                   else app_update(c, app_id, settings=fill))
             if res.get("error"):
                 raise RuntimeError(res["error"])
             expected_status = 'running' if before.get('status') == 'running' or res.get('revived') else 'stopped'
@@ -2144,6 +2149,7 @@ def stock_release_updates(c: Config, rt: Runtipi, failed: dict, only: set[str] |
         except (OSError, ValueError, TypeError, AttributeError):
             return 0
     out = []
+    promotion = None
     for app_id in dict.fromkeys(defaults):
         if app_id not in have or (only is not None and app_id not in only):
             continue
@@ -2152,9 +2158,16 @@ def stock_release_updates(c: Config, rt: Runtipi, failed: dict, only: set[str] |
         if tipi(store_copy) <= tipi(live):
             continue
         if app_id == "hermes-agent":
-            from .hermes_lock import authorize
+            from . import hermes_promotion
+            try:   # #1185: only onto the approved recipe the release pins, never another store copy
+                doc = release_pins.load() or {}
+                agent = (doc.get("default_apps") or {}).get("agent") or {}
+                promotion = (hermes_promotion.due(c, doc) if
+                             (store_copy / ".wizard-commit").read_text().strip() == agent.get("commit") else None)
+            except (OSError, ValueError):
+                promotion = None
             try:
-                authorize()
+                hermes_promotion.authorize(promotion)
             except (ValueError, OSError):
                 continue   # independent Hermes pause
         try:
@@ -2174,7 +2187,8 @@ def stock_release_updates(c: Config, rt: Runtipi, failed: dict, only: set[str] |
                 if form != current:
                     rt_.req("PATCH", f"/app-lifecycle/{urn_}/update-config", form, timeout=120)
                 return []
-            res = app_update(c, app_id, settings=fill)
+            res = (app_update(c, app_id, settings=fill, promotion=promotion) if app_id == "hermes-agent" and promotion
+                   else app_update(c, app_id, settings=fill))
             if res.get("error"):
                 raise RuntimeError(res["error"])
             expected_status = 'running' if before.get('status') == 'running' or res.get('revived') else 'stopped'
@@ -3428,19 +3442,20 @@ def _older_updates(c: "Config", targets: list[str]) -> dict:
 
 
 def app_update(c: "Config", app_id: str, backup: bool = True, timeout: int | None = None, allow_host_access: bool = False,
-               settings=None) -> dict:
+               settings=None, promotion: str | None = None) -> dict:
     """See _app_update. An update of the Agent Service first waits for its
     running chats (the restart gate), then must pass its health check, else the backup it just made is restored."""
     from . import graceful_restart
     urn = app_id if ":" in app_id else f"{app_id}:{STORE}"
+    more = {"promotion": promotion} if promotion else {}
     if not graceful_restart.applies(urn, getattr(c, "home", None), STORE):
-        return _app_update(c, app_id, backup, timeout, allow_host_access, settings)
+        return _app_update(c, app_id, backup, timeout, allow_host_access, settings, **more)
     return graceful_restart.update(c, urn, lambda: _app_update(c, app_id, backup, timeout, allow_host_access,
-                                                                settings), backup=backup)
+                                                                settings, **more), backup=backup)
 
 
 def _app_update(c: "Config", app_id: str, backup: bool = True, timeout: int | None = None, allow_host_access: bool = False,
-                settings=None) -> dict:
+                settings=None, promotion: str | None = None) -> dict:
     """Update one app through the App Manager API (the queued, rolled-back path the web UI uses), not runtipi-cli,
     whose direct queue call can fail and leave the app stopped. A running app is running again afterwards.
 
@@ -3449,9 +3464,9 @@ def _app_update(c: "Config", app_id: str, backup: bool = True, timeout: int | No
     so a refused update never changes saved settings; when it returns what only the owner can give, nothing
     changes and the update stops (SystemExit, first line \"the new version needs ...\")."""
     if app_id.split(':', 1)[0] == 'hermes-agent':
-        from .hermes_lock import authorize
+        from .hermes_promotion import authorize   # `promotion`: an approved one release_updates hands over (#1185)
         try:
-            authorize()
+            authorize(promotion)
         except (ValueError, OSError) as exc:
             raise SystemExit(str(exc)) from None
     rt = c.runtipi()
@@ -3524,7 +3539,7 @@ def _app_update(c: "Config", app_id: str, backup: bool = True, timeout: int | No
     try:
         while True:
             attempts += 1
-            request = rt.update(urn, perform_backup=backup)
+            request = rt.update(urn, perform_backup=backup, **({"promotion": promotion} if promotion else {}))
             time.sleep(3)
             job = update_job(rt, urn, request, timeout)   # #971: the job's own end and reason, when Runtipi has jobs
             if job is not None and job.get("status") not in JOB_ENDED:   # still busy past the wait: never wait twice

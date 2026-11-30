@@ -214,11 +214,12 @@ class Runtipi:
     def install(self, urn: str, form: dict | None = None) -> dict:
         return self.req("POST", f"/app-lifecycle/{urn}/install", form or {}, timeout=120)
 
-    def update(self, urn: str, perform_backup: bool = True) -> dict:
+    def update(self, urn: str, perform_backup: bool = True, promotion: str | None = None) -> dict:
         body = {"performBackup": perform_backup}
         if urn.split(':', 1)[0] == 'hermes-agent':
-            from .hermes_lock import authorize
-            body['hermesPromotion'] = authorize()
+            # `promotion`: the lock's approved promotion release_updates hands over (#1185); else the env opt-in
+            from .hermes_promotion import authorize
+            body['hermesPromotion'] = authorize(promotion)
         return self.req("PATCH", f"/app-lifecycle/{urn}/update", body, timeout=120)
 
     def start(self, urn: str) -> dict:

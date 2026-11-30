@@ -512,7 +512,7 @@ def _retry_target(home: Path | None, run: str | None, have: str | None) -> str |
 def status(home: Path | None = None, base: str | None = None, fresh: bool = False) -> dict:
     """`latest` is what Update moves this box to (its channel's release); `stable` is the promoted release.
     Automatic installs the channel's release too (auto_target): stable on stable, the newest Latest on latest."""
-    from . import hermes_update
+    from . import hermes_update, hermes_promotion
     run = install_state(home)
     chan = channel(home)
     have, want = installed(home), latest(base, fresh=fresh, chan=chan)
@@ -555,7 +555,7 @@ def status(home: Path | None = None, base: str | None = None, fresh: bool = Fals
             # drain_deadline_at: epoch seconds, from the restart's own wait budget; null when unknown).
             **agent_drain(home),
             # What the next release touches and what applying it here stops (decides what an update waits for).
-            "impact": (imp := _box_impact(impact_of(have, want, base, quick))
+            "impact": (imp := _box_impact(hermes_promotion.widen(home, impact_of(have, want, base, quick), want, base))
                        if newer or retry is not None else None),
             # What applying it now would cut off: the owner sees these names before Update now / a heads-up.
             "waiting_for": _waiting_for(home, imp),
