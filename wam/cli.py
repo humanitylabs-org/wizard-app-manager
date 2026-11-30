@@ -2402,6 +2402,18 @@ def doctor(c: Config, fix: bool = False) -> list[tuple[str, bool | None, str]]:
     out.extend(builder_bundle.health(c.home, hh, runtime))
     if not al:
         out.extend(builder_bundle.runtime_health(c))
+    try:   # WAM#1165: the App Manager container itself (every install, start and stop needs it)
+        from . import runtipi_up
+        row = runtipi_up.doctor_row()
+        if row and row[1] is False and fix:
+            res = runtipi_up.start(c.home, c.runtipi_root)
+            row = runtipi_up.doctor_row() or row
+            if not res["ok"]:
+                row = (row[0], False, res["detail"])
+        if row:
+            out.append(row)
+    except Exception as e:  # noqa: BLE001 - a doctor row, never a crash
+        out.append(("App installer (runtipi) is running", None, str(e)[:120]))
     try:
         rt = c.runtipi()
         rt.installed()
@@ -3823,6 +3835,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("bootstrap")
     rc = sub.add_parser("recover", help="start the shell / Agent Service and recorded-running apps whose containers are missing")
     rc.add_argument("--running", action="append", default=[], help="app URN recorded running before this rerun")
+    sub.add_parser("runtipi-start", help="start the App Manager container (runtipi) when it is down (WAM#1165)")
     ho = sub.add_parser("hand-overrides", help="retire box overrides written by hand (also runs on every installer run)")
     ho.add_argument("--dry-run", action="store_true")
     ss = sub.add_parser("shell-split", help="move this box from the wizard-shell bundle to the split Agent Service + shell")
@@ -4098,6 +4111,11 @@ def main(argv: list[str] | None = None) -> int:
                              indent=2))
         elif args.cmd == "recover":
             print(json.dumps(recover(c, args.running), indent=2))
+        elif args.cmd == "runtipi-start":
+            from . import runtipi_up
+            res = runtipi_up.start(c.home, c.runtipi_root)
+            print(json.dumps(res, indent=2))
+            return 0 if res["ok"] else 1
         elif args.cmd == "hand-overrides":
             print(json.dumps(hand_overrides_step(c, c.runtipi(), dry_run=args.dry_run), indent=2))
         elif args.cmd == "shell-split":
@@ -4207,6 +4225,8 @@ def main(argv: list[str] | None = None) -> int:
             start_connections_watch(c)
             from . import agent_builds   # #997: tells the agents' `wam build-link` the shell origin
             agent_builds.start_watch(c)
+            from . import runtipi_up   # WAM#1165: the App Manager container comes back when it went down by itself
+            runtipi_up.start_watch(c)
             srv = ThreadingHTTPServer((c.bind, c.port), Handler)
             print(f"wizard-app-manager API on http://{c.bind}:{c.port} (index {c.index})", flush=True)
             srv.serve_forever()
