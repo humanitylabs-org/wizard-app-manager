@@ -270,6 +270,12 @@ def test_gateway_listener_serves_the_settings_routes_to_the_owner_only(monkeypat
         assert _post(srv, "/_updates", GW, {"mode": "auto"})[0] == 200
         assert _post(srv, "/_updates", {**GW, "Origin": "https://evil.example"}, {"mode": "auto"})[1]["error"] == "wrong origin"
         assert "this Wizard itself" in _post(srv, "/_updates", {**GW, "X-Forwarded-For": "100.64.0.1"}, {"mode": "auto"})[1]["error"]
+        # Check for updates (wizard-os#1111): the same checks; it reads the channel again and installs nothing
+        monkeypatch.setattr(updates, "check", lambda: {"mode": "ask", "update_available": True, "checked_at": 1})
+        monkeypatch.setattr(updates, "apply", lambda **k: (_ for _ in ()).throw(AssertionError("must not install")))
+        assert _post(srv, "/_updates", GW, {"action": "check"}) == (200, {"mode": "ask", "update_available": True, "checked_at": 1})
+        assert _post(srv, "/_updates", {**GW, "Origin": "https://evil.example"}, {"action": "check"})[1]["error"] == "wrong origin"
+        assert _post(srv, "/_updates", GW, {"action": "check", "force": True})[0] == 400
     finally:
         srv.shutdown()
 

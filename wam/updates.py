@@ -563,6 +563,23 @@ def status(home: Path | None = None, base: str | None = None, fresh: bool = Fals
             "signature": _signature_status(home, want, base)}
 
 
+# Check for updates (wizard-os#1111): the owner's tap in Settings reads the channel pointers again instead of the
+# ~10 minute cache. At most one fresh read per CHECK_SECONDS per release base, so repeated taps stay cheap.
+CHECK_SECONDS = 15
+_checked: dict[str, float] = {}
+
+
+def check(home: Path | None = None, base: str | None = None, now=time.monotonic) -> dict:
+    """`status()` with the channel pointers read fresh, plus `checked_at` (epoch seconds). What
+    `POST _updates {"action": "check"}` answers. Never installs anything."""
+    key = (base or os.environ.get("WIZARD_RELEASE_BASE") or RELEASE_BASE).rstrip("/")
+    last = _checked.get(key)
+    fresh = last is None or now() - last >= CHECK_SECONDS
+    if fresh:
+        _checked[key] = now()
+    return {**status(home, base, fresh=fresh), "checked_at": int(time.time())}
+
+
 def _signature_status(home: Path | None, want: str | None, base: str | None) -> dict | None:
     from . import release_sig
     if release_sig.OLD_SETTING in _settings(home):   # the removed switch's stored value (#565): forget it
