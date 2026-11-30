@@ -1414,9 +1414,10 @@ PY
 hermes_restart_job() {  # $1 = hermes binary. Hermes >=0.22 refuses a restart (exit 1) while a chat turn is live, and the
   # installing agent's own turn is usually still live when this fires: retry until the turn ends (15 s steps,
   # 30 min), then interrupt deliberately so WizardOS never stays half-linked. Older Hermes restarts at once.
-  local hh="HERMES_HOME='${HERMES_HOME:-$HOME/.hermes}'" every="${WIZARD_RESTART_RETRY_SECS:-15}" tries="${WIZARD_RESTART_TRIES:-120}"
+  # Each attempt is timestamped and Hermes writes unbuffered, so `wam updates` can tell when its drain ends (draining).
+  local hh="PYTHONUNBUFFERED=1 HERMES_HOME='${HERMES_HOME:-$HOME/.hermes}'" every="${WIZARD_RESTART_RETRY_SECS:-15}" tries="${WIZARD_RESTART_TRIES:-120}"
   case "$every" in ''|*[!0-9]*) every=15 ;; esac; case "$tries" in ''|*[!0-9]*) tries=120 ;; esac
-  printf '%s' "ok=0; for _ in \$(seq 1 $tries); do $hh '$1' gateway restart && { ok=1; break; }; echo \"\$(date -u +%FT%TZ) Hermes is busy (a chat turn is live); restart retried in ${every}s\"; sleep $every; done; [ \$ok = 1 ] || $hh '$1' gateway restart --yes"
+  printf '%s' "ok=0; for _ in \$(seq 1 $tries); do echo \"\$(date -u +%FT%TZ) restarting the Hermes gateway for WizardOS\"; $hh '$1' gateway restart && { ok=1; break; }; echo \"\$(date -u +%FT%TZ) Hermes is busy (a chat turn is live); restart retried in ${every}s\"; sleep $every; done; [ \$ok = 1 ] || $hh '$1' gateway restart --yes"
 }
 hermes_api_watchdog_job() {  # $1 = hermes binary, $2 = Hermes API origin. Evergreen safety net for every pinned release:
   # an install.sh from before the retrying restart tried once, and Hermes >=0.22 refuses while the installing agent's
