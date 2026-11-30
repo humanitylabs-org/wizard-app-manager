@@ -188,7 +188,8 @@ def layout(wizard_home: Path, home: Path, runtipi_root: Path) -> dict:
     container = lambda app: f"{app}_wizardapps-{app}-1"  # noqa: E731  Runtipi's compose project naming
     out = {"mode": "alongside" if alongside else "fresh", "shell_port": shell_port, "agent_port": agent_port,
            "shell_container": container(shell.get("id") or "wizard-ux"),
-           "agent_container": container("wizard-agent-service")}
+           "agent_container": container("wizard-agent-service"),
+           "runtipi_root": str(runtipi_root)}   # WAM#1165: its App installer check reads the runtipi container here
     if alongside:
         origin = str((al.get("agent") or {}).get("origin") or "http://127.0.0.1:8642")
         out["hermes_port"] = _port_of(origin) or 8642
@@ -220,6 +221,7 @@ def environment(lay: dict, host: str, origins: list[str], owner: str, home: Path
         "AGENT_PORT": str(lay["agent_port"]), "AGENT_CONTAINER": lay["agent_container"],
         "HERMES_PORT": str(lay["hermes_port"]), "HERMES_UNIT": lay["hermes_unit"], "HERMES_CONTAINER": lay["hermes_container"],
         "DOCKER_BIN": docker,
+        "RUNTIPI_ROOT": str(lay.get("runtipi_root") or ""),
         "CHATGPT_AUTH_FILE": lay["chatgpt_auth"],
         "GUARDIAN_ACT": "1" if act else "0",
         "PATH": f"{home}/bin:{home}/.local/bin:/usr/local/bin:/usr/bin:/bin",
