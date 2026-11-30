@@ -359,3 +359,53 @@ def test_latest_channel_follows_releases_latest_and_stable_stays_default(box):
     assert p.returncode == 0 and rec["release"] == "9.9.9" and "using stable" in p.stdout
     p, _ = box["run"](WIZARD_CHANNEL="nightly")
     assert p.returncode == 2 and "stable or latest" in p.stderr
+
+
+def _agent_on(box, commit, version="2026.9.24-wizard2"):
+    apps = json.loads(json.dumps(box["apps"]))
+    apps["apps"][2] = {"id": "hermes-agent", "version": version, "commit": commit}
+    return json.dumps(apps)
+
+
+def test_a_hermes_kept_on_a_previous_lock_pin_is_drift_not_a_failed_update(box):
+    """#1180: an update leaves the installed Hermes alone on purpose, so a box on one of the lock's `previous`
+    agent recipes reads back as drift (exit 0), never as a mismatch that fails the update."""
+    lock = json.loads((box["rel"] / "hermes-lock.json").read_text())
+    for prev in lock["previous"]:
+        p, rec = box["run"](APPS_JSON=_agent_on(box, prev["agent_recipe"]["commit"]))
+        assert p.returncode == 0, p.stdout + p.stderr
+        assert rec["status"] == "drift", rec
+        src = next(c for c in rec["checks"] if c["name"] == "default app source agent")
+        assert not src["ok"] and not src["core"] and "kept on purpose" in src["remedy"]
+        assert f"DRIFT  default app source agent: {prev['agent_recipe']['commit']}" in p.stdout
+        assert f"WIZARD_HERMES_PROMOTION={lock['promotion']['id']}" in p.stdout
+    p, rec = box["run"](APPS_JSON=_agent_on(box, lock["previous"][0]["agent_recipe"]["commit"]), WIZARD_STRICT="1")
+    assert p.returncode == 3 and rec["status"] == "drift"
+
+
+def test_a_hermes_on_any_other_commit_still_fails_the_read_back(box):
+    p, rec = box["run"](APPS_JSON=_agent_on(box, "d" * 40))
+    assert p.returncode == 1 and rec["status"] == "mismatch"
+    assert "FAIL  default app source agent: " + "d" * 40 in p.stdout
+
+
+def test_without_the_fetched_lock_the_vendored_lock_decides(box):
+    lock = json.loads((box["rel"] / "hermes-lock.json").read_text())
+    p, _ = box["run"]()
+    assert p.returncode == 0, p.stdout + p.stderr
+    pins = box["home"] / ".wizard-os" / "release-pins.json"
+    (box["home"] / ".wizard-os" / "release-pins.json.lock").unlink()
+    (box["home"] / "wam" / "wam").mkdir(exist_ok=True)
+    (box["home"] / "wam" / "wam" / "hermes-lock.json").write_text(json.dumps(lock))
+    from wam import quick_update
+    script = quick_update.readback_program(REPO / "get.sh")
+    apps = box["home"] / ".wizard-os" / "apps.json"
+    apps.write_text(_agent_on(box, lock["previous"][1]["agent_recipe"]["commit"]) + "\n")
+    record = box["home"] / "rb.json"
+    env = {**os.environ, "HOME": str(box["home"]), "PATH": f"{box['home'].parent / 'bin'}:{os.environ['PATH']}",
+           "RUNTIPI_DIGEST": WAM_DIGEST, "SHELL_DIGEST": SHELL_DIGEST}
+    p = subprocess.run(["python3", "-", str(pins), str(box["home"] / "wam"), "fresh", str(record), "0", "0"],
+                       input=script, capture_output=True, text=True, env=env, timeout=60)
+    rec = json.loads(record.read_text())
+    src = next(c for c in rec["checks"] if c["name"] == "default app source agent")
+    assert not src["core"] and "kept on purpose" in src["remedy"], p.stdout + p.stderr

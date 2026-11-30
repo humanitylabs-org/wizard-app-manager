@@ -1605,6 +1605,21 @@ try:
       apps = {a["id"]: a for a in json.load(open(os.path.expanduser("~/.wizard-os/apps.json"))).get("apps", [])}
   except (OSError, ValueError):
       apps = {}
+  # wizard-app-manager#1180: an update leaves the installed Hermes alone on purpose (hermes-lock `limitations`), so a
+  # box still on one of the lock's `previous` agent recipes is drift, not a failed update. The run fetched the shared
+  # lock next to the pins; the App Manager's vendored copy is the fallback (e.g. quick_update's read-back).
+  kept = {}
+  for lock_path in (pins_path + ".lock", os.path.join(wam_dir, "wam", "hermes-lock.json")):
+      try:
+          lock = json.load(open(lock_path))
+      except (OSError, ValueError):
+          continue
+      prevs = lock.get("previous") if isinstance(lock, dict) else None
+      for p in (prevs if isinstance(prevs, list) else [prevs]):
+          r = (p or {}).get("agent_recipe") if isinstance(p, dict) else None
+          if isinstance(r, dict) and r.get("app") and r.get("commit"):
+              kept[(r["app"], r.get("repo"), r["commit"])] = (lock.get("promotion") or {}).get("id")
+      break
   for slot, d in (rel.get("default_apps") or {}).items():
       if not d or (mode == "alongside" and d.get("alongside")):
           continue
@@ -1613,7 +1628,13 @@ try:
       check(f"default app {slot}", f"{app_id} {d.get('index_version')}",
             f"{app_id} {a.get('version')}" if a else f"{app_id} not installed", False)
       if d.get("commit"):   # stock: the store's commit may differ from the release's; shown as drift, not a failure
-          check(f"default app source {slot}", d["commit"], (a or {}).get("commit") or "not installed", not stock)
+          have = (a or {}).get("commit") or "not installed"
+          on_purpose = have != d["commit"] and (app_id, d.get("repo"), have) in kept
+          check(f"default app source {slot}", d["commit"], have, not stock and not on_purpose)
+          if on_purpose:
+              promo = kept[(app_id, d.get("repo"), have)]
+              checks[-1]["remedy"] = ("kept on purpose: an update never moves an installed Hermes (shared Hermes lock); "
+                                      + (f"WIZARD_HERMES_PROMOTION={promo} moves it" if promo else "a new install moves it"))
 except Exception as e:   # never leave a run without a record
     check("read-back", "completed", f"error: {type(e).__name__}: {e}"[:200], True)
 core_bad = [c for c in checks if c["core"] and not c["ok"]]
