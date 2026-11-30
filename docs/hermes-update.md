@@ -5,7 +5,16 @@ read-only; real host or `hermes-agent` app updates refuse until a reviewed
 promotion exists in `wam/hermes-lock.json` and the operator explicitly sets
 `WIZARD_HERMES_PROMOTION=<approved-id>`. Ordinary OS reruns skip installed Hermes;
 Automatic clears this opt-in. Other Wizard app updates are unchanged. Fresh
-installs consume the locked recipe even without an OS snapshot. Public installer
+installs consume the locked recipe even without an OS snapshot.
+
+With the box switch `wizard/hermes-promotion-updates` on (off by default, For
+testers only; wizard-app-manager#1185), an ordinary WizardOS update (Ask me or
+Automatic) also moves an installed `hermes-agent` app, without the env var, when
+the release pins exactly the lock's Hermes and agent recipe and the lock is an
+approved promotion (`hermes_lock.promoted`). A frozen lock, no promotion, or a
+release on another pin leaves it alone. Such an update counts as touching Hermes
+(`wam updates` `impact`), so it waits for running agent work like any Hermes
+update. Host Hermes installs are not moved by it. Public installer
 metadata in `releases/hermes-lock.json` must be byte-identical to the packaged
 lock. Both vendor wizard-os `releases/hermes-lock.json` and `tools/hermes_lock.py`.
 

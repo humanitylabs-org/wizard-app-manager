@@ -114,3 +114,20 @@ def authorize(doc=None):
     if not p or doc['state'] != 'approved' or os.environ.get('WIZARD_HERMES_PROMOTION') != p['id']:
         raise ValueError('Hermes updates are paused: a reviewed promotion and explicit WIZARD_HERMES_PROMOTION id are required')
     return p['id']
+
+
+def promoted(release, doc=None):
+    """The approved promotion id when `release` pins exactly the lock's Hermes and agent recipe, else None.
+
+    For an ordinary WizardOS update that moves an existing box to the reviewed Hermes without an operator's
+    WIZARD_HERMES_PROMOTION (wizard-app-manager#1185): the gate is still the lock's promotion review. A frozen lock,
+    no promotion, or a release on anything else (a `previous` pin, a mix) gives None.
+    """
+    doc = load() if doc is None else validate(doc)
+    p = doc.get('promotion')
+    if doc['state'] != 'approved' or not isinstance(p, dict) or not isinstance(release, dict):
+        return None
+    agent = (release.get('default_apps') or {}).get('agent')
+    if not isinstance(agent, dict) or not _pins(release, doc['hermes'], doc['agent_recipe']):
+        return None
+    return p['id']
