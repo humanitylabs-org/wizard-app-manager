@@ -284,7 +284,11 @@ def remedy_for(d: dict) -> str | None:
     if d.get("ready") or not missing:
         return None
     if missing == ["running-tailscale-with-serve-access"]:
-        user = os.environ.get("USER") or "$USER"
+        try:
+            import pwd
+            user = pwd.getpwuid(os.getuid()).pw_name
+        except (ImportError, KeyError):
+            user = os.environ.get("USER") or "$USER"
         return ("everything else is in place; the phone takeover link needs this box on a tailnet with Tailscale Serve: "
                 f"`sudo tailscale up` and `sudo tailscale set --operator={user}`, then: wam human-handoff --ensure")
     return "missing " + ", ".join(missing) + "; then: wam human-handoff --ensure"
