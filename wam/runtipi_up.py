@@ -12,7 +12,8 @@ failed. The image now waits for the queue (packages/backend queue.factory.ts); t
   bind mounts and volumes, so nothing is lost. The installer recreates it the same way on every update;
 - `start_watch()` (`wam serve`) starts it by itself when it crashed (exit code not 0, or Docker could not start
   it) and stayed down for a minute. A container someone stopped (exit code 0) is left stopped, and nothing is done
-  while a WizardOS install or update runs (it stops and recreates `runtipi` itself).
+  while a WizardOS install or update runs (it stops and recreates `runtipi` itself). A container Docker keeps
+  restarting (a crash loop) is left to Docker: `wam doctor` names it, since a start can't stop it crashing.
 """
 from __future__ import annotations
 
@@ -77,9 +78,12 @@ def state() -> dict | None:
     st = _inspect(NAME)
     if st is None:
         return None
-    running = bool(st.get("Running")) or st.get("Status") in ("running", "restarting")
-    return {"status": st.get("Status") or "", "running": running, "exit_code": st.get("ExitCode"),
-            "error": (st.get("Error") or "").strip(), "down_s": None if running else _ago(st.get("FinishedAt"))}
+    # `restarting` is Docker's restart policy between two crashes: not serving, and not something a start can fix.
+    restarting = bool(st.get("Restarting")) or st.get("Status") == "restarting"
+    running = bool(st.get("Running")) and not restarting
+    return {"status": "restarting" if restarting else st.get("Status") or "", "running": running,
+            "restarting": restarting, "exit_code": st.get("ExitCode"), "error": (st.get("Error") or "").strip(),
+            "down_s": None if running else _ago(st.get("FinishedAt"))}
 
 
 def crashed(s: dict | None) -> bool:
@@ -131,6 +135,9 @@ def start(home: Path, root: Path, wait_s: float = START_WAIT_S) -> dict:
                     "detail": "there is no runtipi container (rerun the WizardOS installer to create it)"}
         if s["running"]:
             return {"ok": True, "action": "none", "detail": f"runtipi is {s['status']}"}
+        if s.get("restarting"):
+            return {"ok": False, "action": "failed", "detail": "Docker keeps restarting runtipi (it crashes again, exit "
+                    f"code {s['exit_code']}); starting it can't help: `docker logs runtipi` says why"}
         for name in BASE:   # the App Manager waits for both; start them when they are stopped too
             b = _inspect(name)
             if b and not b.get("Running"):
@@ -173,6 +180,10 @@ def doctor_row() -> tuple[str, bool, str] | None:
         return None
     if s["running"]:
         return ("App installer (runtipi) is running", True, s["status"])
+    if s.get("restarting"):
+        return ("App installer (runtipi) is running", False,
+                f"it keeps crashing and Docker keeps restarting it (exit code {s['exit_code']}): every app install, "
+                "start and stop fails; `docker logs runtipi` says why")
     why = f"exit code {s['exit_code']}" + (f", {s['error'][:160]}" if s["error"] else "")
     return ("App installer (runtipi) is running", False,
             f"{s['status']} ({why}): every app install, start and stop fails; `wam runtipi-start` starts it")

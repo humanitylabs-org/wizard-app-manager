@@ -168,3 +168,15 @@ def test_docker_timestamps():
     assert ru._ago("0001-01-01T00:00:00Z") is None
     assert 59 < ru._ago(stamp(60)) < 62
     assert ru._ago("garbage") is None
+
+
+def test_a_crash_loop_is_named_not_reported_running(box):
+    loop = {"Status": "restarting", "Running": True, "Restarting": True, "ExitCode": 1, "Error": "",
+            "FinishedAt": stamp(5)}
+    d, home, root = box(runtipi=loop)
+    name, ok, detail = ru.doctor_row()
+    assert ok is False and "keeps crashing" in detail
+    r = ru.start(home, root)
+    assert not r["ok"] and "docker logs runtipi" in r["detail"]
+    assert [a[0] for a, _ in d.calls if a[0] != "inspect"] == []     # never `docker start` a crash loop
+    assert not ru.crashed(ru.state())                                  # the watch leaves it to Docker
