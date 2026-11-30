@@ -54,9 +54,9 @@ fails, repair with the Wizard installer, not a private checkout. Keep the owner'
    prints elapsed time and memory, and exits non-zero on failure. Look at the screenshots. Worker:
    `wizard-builder/bin/wam verify <source>` (`references/build.md`). **No Docker:** `wam check <source>`, round
    trip on `app/server.py` locally, then step 5 (installing builds it).
-5. **Show it: `wam build-link <source>`** as soon as the app first runs, and again after every change. Pass on its
-   `say` line as is: Wizard runs it beside this chat as a preview until the owner saves it. Never call it saved
-   before he does. Finally ask:
+5. **Show it: `wam build-link <source>`** once the app first runs and after every change. Pass on its `say` line
+   as is: Wizard shows it beside this chat as a preview until the owner saves it (Install, with
+   previews off). Never call it saved before he does. Finally ask:
    "is there a component here other apps could share?"
 6. **Stop rule.** Five failed `wam verify` runs in total ends the loop: stop and report what works, what fails (the
    last receipt) and the one decision or fix needed.
