@@ -40,8 +40,9 @@ def box(tmp_path, monkeypatch):
     state = {'release': release(), 'switch': True, 'calls': []}
     monkeypatch.setattr(release_pins, 'load', lambda: state['release'])
     monkeypatch.setattr(cli, 'installed_ids', lambda rt: {'hermes-agent', 'files'})
-    monkeypatch.setattr(feature_switches, 'is_on',
-                        lambda tid, home=None, **k: state['calls'].append(('switch', tid)) or state['switch'])
+    monkeypatch.setattr(hermes_promotion, 'switch_state',
+                        lambda home=None, timeout=10: state['calls'].append(('switch', hermes_promotion.SWITCH))
+                        or state['switch'])
     package(tmp_path / 'apps' / cli.STORE / 'hermes-agent', OLD['agent_recipe']['commit'],
             OLD['agent_recipe']['index_version'], OLD['agent_recipe']['repo'])
     package(tmp_path / 'apps' / cli.STORE / 'files', 'a' * 40, '0.1.0', 'example/files')
@@ -163,7 +164,7 @@ def status_box(tmp_path, monkeypatch):
     (home / 'apps.json').write_text(json.dumps({'apps': [{'id': 'hermes-agent',
                                                           'commit': OLD['agent_recipe']['commit']}]}))
     st = {'switch': True}
-    monkeypatch.setattr(feature_switches, 'is_on', lambda tid, home=None, **k: st['switch'])
+    monkeypatch.setattr(hermes_promotion, 'switch_state', lambda home=None, timeout=10: st['switch'])
     monkeypatch.setattr(quick_update, 'release_doc', lambda v, base=None, **k: (release(), b'') if v else None)
     st['home'] = home
     return st
@@ -199,3 +200,35 @@ def test_status_waits_for_agent_work_before_a_hermes_move(status_box, monkeypatc
     status_box['switch'] = False
     updates.status(status_box['home'])
     assert seen == ['hermes', 'service']
+
+
+def test_unknown_switch_never_moves_hermes_but_keeps_the_work_gate(box, status_box):
+    box['switch'] = status_box['switch'] = None              # Agent Service / Pages not answering
+    assert cli.release_updates(box['c'], box['rt'], {}) == ['files']
+    assert installed(box) == OLD['agent_recipe']['commit']
+    # Codex P1: the installer may read it later and move Hermes, so the work gate holds already
+    assert hermes_promotion.widen(status_box['home'], dict(SERVICE), '9.9.9', None)['interrupts'] == 'hermes'
+
+
+class FakePages:
+    def __init__(self, doc=None, error=None):
+        self.doc, self.error = doc, error
+
+    def get(self):
+        if self.error:
+            raise self.error
+        return self.doc, None
+
+
+@pytest.mark.parametrize('channel,pages,want', [
+    ('stable', FakePages({'version': 1, 'tweaks': {hermes_promotion.SWITCH: {'on': True, 'at': 1}}}), False),
+    ('latest', FakePages({'version': 1, 'tweaks': {hermes_promotion.SWITCH: {'on': True, 'at': 1}}}), True),
+    ('latest', FakePages({'version': 1}), False),                      # look.json without it (or 404): off
+    ('latest', FakePages(feature_switches.UNREADABLE), None),
+    ('latest', FakePages(error=feature_switches.SwitchError('no service', 503)), None),
+])
+def test_switch_state_reads_off_on_and_unknown(monkeypatch, tmp_path, channel, pages, want):
+    monkeypatch.setattr(feature_switches, '_channel', lambda home: channel)
+    monkeypatch.setattr(feature_switches, '_pages', lambda home, timeout=10: pages)
+    assert hermes_promotion.switch_state(tmp_path) is want
+    assert hermes_promotion.switch_on(tmp_path) is (want is True)

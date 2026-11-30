@@ -11,7 +11,8 @@ with no env var. A frozen lock, no promotion, or a release on any other pin leav
 
 Running work: the update's wait rules (#696, updates.status `impact`/`waiting_for`) come from the release diff. Two
 releases that both pin the new Hermes look like no Hermes change, yet this switch would restart Hermes on a box still
-on the older recipe, so `widen()` counts such an update as touching Hermes: Update now waits, Automatic skips.
+on the older recipe, so `widen()` counts such an update as touching Hermes: Update now waits, Automatic skips. A switch
+that can't be read counts as on there (the installer reads it again and may move Hermes), never for the move itself.
 """
 from __future__ import annotations
 
@@ -23,10 +24,24 @@ SWITCH = "wizard/hermes-promotion-updates"
 APP = "hermes-agent"
 
 
-def switch_on(home: Path | None, timeout: float = 10) -> bool:
-    from . import feature_switches
+def switch_state(home: Path | None, timeout: float = 10) -> bool | None:
+    """True/False when the owner's choice could be read, None when it could not (Agent Service or Pages not
+    answering, look.json unreadable). For everyone (stable) is always False: box switches stay off there."""
+    from . import feature_switches as fs
     try:
-        return feature_switches.is_on(SWITCH, home, timeout=timeout)
+        if fs._channel(home) != "latest":
+            return False
+        doc, _ = fs._pages(home, timeout).get()
+    except (fs.SwitchError, OSError, ValueError):
+        return None
+    if not fs._readable(doc):
+        return None
+    return fs._tweaks(doc).get(SWITCH, {}).get("on") is True
+
+
+def switch_on(home: Path | None, timeout: float = 10) -> bool:
+    try:
+        return switch_state(home, timeout) is True
     except Exception:   # noqa: BLE001 - unreadable = off: never move Hermes on a guess
         return False
 
@@ -91,7 +106,9 @@ def widen(home: Path | None, imp: dict | None, want: str | None, base: str | Non
             return imp
         if have == ((doc.get("default_apps") or {}).get("agent") or {}).get("commit"):
             return imp
-        if not switch_on(home, timeout=2):
+        # Off for sure: the update leaves Hermes alone. Unknown counts as on (Codex P1): the installer reads the
+        # switch again later and may move Hermes, so the work gate must already have held for it.
+        if switch_state(home, timeout=2) is False:
             return imp
     except Exception:   # noqa: BLE001 - a status read must never fail because of this hint
         return imp
