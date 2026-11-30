@@ -4,6 +4,7 @@ The exact Tailscale Serve route exposes this projection, not the manager API.
 No authentication headers supplied by a browser are forwarded to Runtipi.
 """
 import math
+import os
 import shutil
 import time
 
@@ -38,43 +39,49 @@ def read(rt, disk_path=None):
 
 
 # Network load (wizard-ux#2174, Settings › Network and its Home card): the bytes per second this server receives and
-# sends, summed over its real interfaces (loopback, container bridges/veths and VPN tunnels are not counted, so traffic
-# is not counted twice). Read from the host's /proc/net/dev: two counter readings, the rate between them. The last
-# reading is kept in this process; when it is missing or older than a minute, a second one is taken half a second later.
+# sends. Read from the host's /proc/net/dev: two counter readings, the rate between them. The last reading is kept in
+# this process; when it is missing or older than a minute, a second one is taken half a second later. Each packet is
+# counted once: only the physical network cards (those with a /sys/class/net/<name>/device), so a bond, VLAN or bridge
+# on top of them, container veths and VPN tunnels are not added again. A host whose cards show no device (some virtual
+# machines and containers) falls back to every interface except loopback, container and tunnel names.
 NET_DEV = '/proc/net/dev'
+SYS_NET = '/sys/class/net'
 NET_SKIP = ('lo', 'docker', 'veth', 'br-', 'virbr', 'cni', 'flannel', 'tailscale', 'wg', 'zt', 'tun', 'tap', 'vxlan')
 _net_last = {}
 
 
-def _net_bytes(path=NET_DEV):
+def _net_bytes(path=NET_DEV, sys_net=SYS_NET):
     """(received, sent) bytes over the real interfaces since boot, or None when they cannot be read."""
     try:
         lines = open(path, encoding='ascii', errors='replace').read().splitlines()[2:]
     except OSError:
         return None
-    rx = tx = 0
-    seen = False
+    rows = {}
     for line in lines:
         name, sep, rest = line.partition(':')
         name, fields = name.strip(), rest.split()
-        if not sep or not name or name.startswith(NET_SKIP) or len(fields) < 9:
+        if not sep or not name or len(fields) < 9:
             continue
         try:
-            rx, tx, seen = rx + int(fields[0]), tx + int(fields[8]), True
+            rows[name] = (int(fields[0]), int(fields[8]))
         except ValueError:
             continue
-    return (rx, tx) if seen else None
+    cards = [n for n in rows if n != 'lo' and os.path.exists(os.path.join(sys_net, n, 'device'))]
+    use = cards or [n for n in rows if not n.startswith(NET_SKIP)]
+    if not use:
+        return None
+    return sum(rows[n][0] for n in use), sum(rows[n][1] for n in use)
 
 
-def net_load(path=NET_DEV, clock=time.monotonic, nap=time.sleep, gap=0.5):
+def net_load(path=NET_DEV, clock=time.monotonic, nap=time.sleep, gap=0.5, sys_net=SYS_NET):
     """{'netRxBps', 'netTxBps'} (whole bytes per second), or {} when the counters cannot be read."""
-    now, got = clock(), _net_bytes(path)
+    now, got = clock(), _net_bytes(path, sys_net)
     if got is None:
         return {}
     last = _net_last.get(path)
     if not last or not 0 < now - last[0] <= 60 or got[0] < last[1] or got[1] < last[2]:
         nap(gap)
-        last, now, got = (now, *got), clock(), _net_bytes(path)
+        last, now, got = (now, *got), clock(), _net_bytes(path, sys_net)
         if got is None:
             return {}
     _net_last[path] = (now, *got)
