@@ -128,6 +128,19 @@ def test_app_update_takes_only_the_locks_own_promotion(monkeypatch):
     assert reached == [1]
 
 
+def test_runtime_client_sends_the_handed_over_promotion(monkeypatch):
+    from wam.runtipi import Runtipi
+    monkeypatch.delenv('WIZARD_HERMES_PROMOTION', raising=False)
+    client = object.__new__(Runtipi)
+    calls = []
+    monkeypatch.setattr(client, 'req', lambda *a, **kw: calls.append(a))
+    client.update('hermes-agent:wizardapps', promotion=LOCK['promotion']['id'])
+    assert calls[-1][2] == {'performBackup': True, 'hermesPromotion': LOCK['promotion']['id']}
+    with pytest.raises(ValueError, match='paused'):
+        client.update('hermes-agent:wizardapps', promotion='hermes-v9.9.9')
+    assert len(calls) == 1
+
+
 def test_promoted_needs_the_exact_hermes_and_recipe():
     assert hermes_lock.promoted(release(), LOCK) == LOCK['promotion']['id']
     assert hermes_lock.promoted(release(), frozen()) is None

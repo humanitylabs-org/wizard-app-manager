@@ -3539,7 +3539,7 @@ def _app_update(c: "Config", app_id: str, backup: bool = True, timeout: int | No
     try:
         while True:
             attempts += 1
-            request = rt.update(urn, perform_backup=backup)
+            request = rt.update(urn, perform_backup=backup, **({"promotion": promotion} if promotion else {}))
             time.sleep(3)
             job = update_job(rt, urn, request, timeout)   # #971: the job's own end and reason, when Runtipi has jobs
             if job is not None and job.get("status") not in JOB_ENDED:   # still busy past the wait: never wait twice
