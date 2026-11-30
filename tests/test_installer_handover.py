@@ -109,3 +109,25 @@ def test_get_sh_as_user_runs_once_and_fails_closed(fake, monkeypatch, tmp_path):
     r = _as_user(fake, tmp_path)
     assert r.returncode != 0 and "returned" not in r.stdout and "Could not download the installer" in r.stderr
     assert _runs(fake) == [] and list(fake["tmp"].iterdir()) == []
+
+
+def test_get_sh_as_user_runs_the_whole_script_when_a_step_reads_stdin(fake, tmp_path):
+    """#1188: the user's bash read the script from the stdin its steps inherit, so a step that read stdin (install.sh)
+    swallowed the rest and the read-back / release.json steps after it never ran, yet the install ended with exit 0."""
+    marker = fake["marker"]
+    guard = next(l for l in (ROOT / "get.sh").read_text().splitlines(True) if "BASH_SOURCE[0]:-}\" = /dev/stdin" in l)
+    Path(os.environ["FAKE_BODY"]).write_text(
+        guard + f'echo "stdin of steps: $(wc -c | tr -d " ")" >> "{marker}"\n'   # a step that reads all of its stdin
+        + "".join(f"# filler line {i}\n" for i in range(2000))
+        + f'echo "after the step" >> "{marker}"\n')
+    r = _as_user(fake, tmp_path)
+    assert r.returncode == 0, r.stderr
+    assert _runs(fake) == ["stdin of steps: 0", "after the step"]
+
+
+def test_get_sh_reads_nothing_more_from_stdin_once_handed_over():
+    """The handed-over script points stdin at /dev/null before any step runs, so no step gets installer text (#1188)."""
+    src = (ROOT / "get.sh").read_text()
+    guard = 'if [ "${BASH_SOURCE[0]:-}" = /dev/stdin ]; then exec </dev/null; fi'
+    assert guard in src and src.index(guard) < src.index("\nsay() ")
+    assert "bash -c 'source /dev/stdin' <&3" in src and " bash <&3 3<&-" not in src
