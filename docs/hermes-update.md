@@ -16,7 +16,9 @@ the release pins exactly the lock's Hermes and agent recipe and the lock is an
 approved promotion (`hermes_lock.promoted`). A frozen lock, no promotion, or a
 release on another pin leaves it alone. Such an update counts as touching Hermes
 (`wam updates` `impact`), so it waits for running agent work like any Hermes
-update. Host Hermes installs are not moved by it. Public installer
+update. The installer also waits (at most 15 minutes) for agent work it can see
+before it moves Hermes, because the first such update on a box is admitted by
+its older App Manager. Host Hermes installs are not moved by it. Public installer
 metadata in `releases/hermes-lock.json` must be byte-identical to the packaged
 lock. Both vendor wizard-os `releases/hermes-lock.json` and `tools/hermes_lock.py`.
 

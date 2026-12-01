@@ -10,12 +10,16 @@ lock is the undo.
 
 Running work: the update's wait rules (#696, updates.status `impact`/`waiting_for`) come from the release diff. Two
 releases that both pin the new Hermes look like no Hermes change, yet this update restarts Hermes on a box still on
-the older recipe, so `widen()` counts such an update as touching Hermes: Update now waits, Automatic skips.
+the older recipe, so `widen()` counts such an update as touching Hermes: Update now waits, Automatic skips. The
+first such update on a box still runs that check with its older App Manager, which doesn't know this rule (Codex P1),
+so the installer itself also waits, bounded, for agent work it can see before it moves Hermes (`wait_for_work`).
 """
 from __future__ import annotations
 
 import json
+import os
 import sys
+import time
 from pathlib import Path
 
 APP = "hermes-agent"
@@ -37,6 +41,46 @@ def due(c, release: dict | None) -> str | None:
         return None
     print(f"note: Hermes follows the release's approved promotion {pid}", file=sys.stderr)
     return pid
+
+
+WORK_WAIT_S = 15 * 60
+WORK_NAP_S = 20
+
+
+def _agents(item: dict) -> bool:
+    """The agent's own work: its turns and replies, and processes it started. Not the App Manager's jobs (this very
+    update is one) and not a source that couldn't be read."""
+    return item.get("kind") == "agent" or (item.get("kind") == "task" and item.get("stops_at") == "hermes")
+
+
+def wait_for_work(c, pid: str | None, budget: float = WORK_WAIT_S, nap: float = WORK_NAP_S,
+                  sleep=time.sleep, clock=time.monotonic) -> list[dict]:
+    """Before an approved-promotion move the owner didn't ask for by id: wait while the agent works on something a
+    Hermes restart would cut off (chat replies, sub-agents, scheduled runs, its background processes), at most
+    `budget` seconds, then go ahead. Sources that can't be read don't hold it here (a fresh box can't read the
+    engine's state.db; the update's own wait rules already treat them as busy). Returns what still ran."""
+    if not pid or os.environ.get("WIZARD_HERMES_PROMOTION") == pid:
+        return []   # the operator's explicit opt-in: today's behaviour
+    from . import work
+    home = getattr(c, "home", None)
+    end = clock() + budget
+    told = False
+    while True:
+        try:
+            busy = [i for i in work.blocking(work.inventory(home, max_age=0), "hermes") if _agents(i)]
+        except Exception:   # noqa: BLE001 - a work read must never stop the update
+            busy = []
+        if not busy or clock() >= end:
+            if busy:
+                print(f"note: Hermes moves now although the agent still works on "
+                      f"{', '.join(str(i.get('name')) for i in busy[:3])} (waited {int(budget // 60)} min)",
+                      file=sys.stderr)
+            return busy
+        if not told:
+            print(f"note: waiting for the agent to finish {', '.join(str(i.get('name')) for i in busy[:3])} "
+                  f"before Hermes moves (at most {int(budget // 60)} min)", file=sys.stderr)
+            told = True
+        sleep(nap)
 
 
 def authorize(pid: str | None = None) -> str:

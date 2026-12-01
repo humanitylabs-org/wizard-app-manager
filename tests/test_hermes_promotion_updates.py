@@ -6,7 +6,7 @@ import shutil
 from types import SimpleNamespace
 
 import pytest
-from wam import cli, feature_switches, hermes_lock, hermes_promotion, quick_update, release_pins, updates
+from wam import cli, feature_switches, hermes_lock, hermes_promotion, quick_update, release_pins, updates, work
 
 LOCK = hermes_lock.load()
 OLD = LOCK['previous'][0]
@@ -201,3 +201,51 @@ def test_status_waits_for_agent_work_before_a_hermes_move(status_box, monkeypatc
     monkeypatch.setattr(hermes_lock, 'load', lambda path=None: hermes_lock.validate(frozen()))
     updates.status(status_box['home'])
     assert seen == ['hermes', 'service']
+
+
+# --- the installer itself waits for agent work (first hop from an App Manager without widen(), Codex P1) ---------
+
+REPLY = {'kind': 'agent', 'name': 'A sub-agent', 'source': 'state.db', 'stops_at': 'hermes'}
+UNREADABLE = {'kind': 'unknown', 'name': "Couldn't read Hermes state.db", 'source': 'x', 'stops_at': 'hermes'}
+THIS_UPDATE = {'kind': 'task', 'name': 'WizardOS update', 'source': 'installer', 'stops_at': 'service'}
+
+
+class Clock:
+    def __init__(self):
+        self.t, self.naps = 0.0, []
+
+    def __call__(self):
+        return self.t
+
+    def sleep(self, s):
+        self.naps.append(s)
+        self.t += s
+
+
+def test_installer_waits_for_agent_work_before_moving_hermes(box, monkeypatch):
+    seen = iter([[REPLY], [REPLY], []])
+    monkeypatch.setattr(work, 'inventory', lambda home=None, now=None, max_age=10: next(seen, []))
+    clock = Clock()
+    real = hermes_promotion.wait_for_work
+    monkeypatch.setattr(hermes_promotion, 'wait_for_work',
+                        lambda c, pid, **k: real(c, pid, sleep=clock.sleep, clock=clock))
+    assert cli.release_updates(box['c'], box['rt'], {}) == ['hermes-agent', 'files']
+    assert clock.naps == [hermes_promotion.WORK_NAP_S] * 2
+    assert installed(box) == LOCK['agent_recipe']['commit']
+
+
+def test_work_wait_is_bounded_and_ignores_unreadable_sources(monkeypatch):
+    monkeypatch.delenv('WIZARD_HERMES_PROMOTION', raising=False)
+    c = SimpleNamespace(home=None)
+    pid = LOCK['promotion']['id']
+    clock = Clock()
+    monkeypatch.setattr(work, 'inventory', lambda home=None, now=None, max_age=10: [REPLY])
+    assert hermes_promotion.wait_for_work(c, pid, budget=60, nap=20, sleep=clock.sleep, clock=clock) == [REPLY]
+    assert clock.t == 60                                     # goes ahead after the budget
+    clock = Clock()
+    monkeypatch.setattr(work, 'inventory', lambda home=None, now=None, max_age=10: [UNREADABLE, THIS_UPDATE])
+    assert hermes_promotion.wait_for_work(c, pid, sleep=clock.sleep, clock=clock) == [] and clock.naps == []
+    monkeypatch.setattr(work, 'inventory', lambda home=None, now=None, max_age=10: [REPLY])
+    monkeypatch.setenv('WIZARD_HERMES_PROMOTION', pid)      # the operator's explicit opt-in: unchanged, no wait
+    assert hermes_promotion.wait_for_work(c, pid, sleep=clock.sleep, clock=clock) == [] and clock.naps == []
+    assert hermes_promotion.wait_for_work(c, None, sleep=clock.sleep, clock=clock) == []
