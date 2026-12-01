@@ -40,6 +40,14 @@ class RuntipiError(RuntimeError):
     pass
 
 
+class RuntipiBusy(RuntipiError):
+    """409 "This app already has an active job" (the fork's AppJobService.assertIdle): another job (an update, start,
+    backup...) runs on the app right now. Nothing was asked of Runtipi, nothing changed: busy, not a failure (#1218)."""
+
+
+BUSY_MARK = b"already has an active job"
+
+
 class Runtipi:
     def __init__(self, base: str, secret: str, fallback: str | None = None, root: Path | None = None):
         self.base = base.rstrip("/")
@@ -184,7 +192,9 @@ class Runtipi:
             except urllib.error.HTTPError as e:
                 if e.code == 401 and secret is self.secret and self.fallback:
                     continue
-                raise RuntipiError(f"{method} {path} -> {e.code}: {e.read()[:400]!r}") from None
+                ans = e.read()[:400]
+                kind = RuntipiBusy if e.code == 409 and BUSY_MARK in ans else RuntipiError
+                raise kind(f"{method} {path} -> {e.code}: {ans!r}") from None
         return json.loads(raw) if raw else {}
 
     # stores

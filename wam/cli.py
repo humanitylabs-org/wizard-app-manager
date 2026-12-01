@@ -72,7 +72,7 @@ from urllib.parse import parse_qs, quote, urlparse
 import yaml
 
 from . import alongside, index, private, registry, session_mounts, slots, release_pins, update_backups
-from .runtipi import Runtipi, RuntipiError, read_env
+from .runtipi import Runtipi, RuntipiBusy, RuntipiError, read_env
 
 STORE = "wizardapps"
 STORE_NAME = "Wizard Apps"
@@ -3400,6 +3400,49 @@ def update_job(rt, urn: str, request, timeout: float, *, sleep=time.sleep, clock
         sleep(2)
 
 
+def request_update(rt, urn: str, send, from_version, timeout: float, *, sleep=None, clock=None) -> dict:
+    """`send()` (rt.update), but a Runtipi that is busy with another job on this app (409 "already has an active job",
+    #1218) is not a failed update: wait for that job to end (within `timeout`), then
+      - that job was an update that already moved the app off `from_version`: follow it as this update (its
+        requestId comes back, so update_job reads its end; nothing is asked twice);
+      - otherwise: ask once more.
+    Still busy after that: RuntipiBusy. Nothing was changed by this update then, so callers report it as busy,
+    never as a failure, never roll back."""
+    try:
+        return send()
+    except RuntipiBusy as e:
+        first = e
+    print(f"{urn}: Runtipi is busy with another job on it; waiting for that job to end", file=sys.stderr, flush=True)
+    try:
+        job = (rt.req("GET", f"/app-lifecycle/{urn}/job") or {}).get("job")
+    except (RuntipiError, OSError, ValueError, AttributeError):
+        job = None
+    rid = job.get("requestId") if isinstance(job, dict) else None
+    if isinstance(rid, str) and rid and job.get("status") not in JOB_ENDED:
+        job = update_job(rt, urn, {"requestId": rid}, timeout, sleep=sleep or time.sleep,
+                         clock=clock or time.monotonic)
+        if job is not None and job.get("status") not in JOB_ENDED:
+            raise RuntipiBusy(f"Runtipi was still busy with another {job.get('command') or ''} job on {urn} after "
+                              f"{max(1, round(timeout / 60))} min ({job.get('status')}, {job.get('phase')})".replace("  ", " "))
+    elif not isinstance(job, dict):   # no job to follow (or Runtipi forgot it): wait for the app itself to settle
+        try:
+            rt.wait_status(urn, {"running", "stopped", "update_error", "missing"}, timeout)
+        except Exception:  # noqa: BLE001 - asking again below says what Runtipi thinks
+            pass
+    if isinstance(job, dict) and job.get("command") == "update" and job.get("status") == "succeeded" and rid:
+        try:
+            now = ((rt.app(urn) or {}).get("app") or {}).get("version")
+        except (RuntipiError, OSError, ValueError, AttributeError):
+            now = None
+        if now is not None and str(now) != str(from_version):
+            print(f"{urn}: the other job was an update and it finished; using its result", file=sys.stderr, flush=True)
+            return {"requestId": rid, "followed": True}
+    try:
+        return send()
+    except RuntipiBusy as e:
+        raise RuntipiBusy(f"{e} (still busy after waiting for the job before it; first: {first})"[:600]) from None
+
+
 def rename_instead_of_update(c: "Config", app_id: str) -> dict | None:
     """`wam app update <old>` for an app its publisher renamed (wizard.md renamed_from, #832): move it to its new id
     (data, settings, connections; the old app is retired) instead of updating it in place, and finish a move an
@@ -3539,7 +3582,10 @@ def _app_update(c: "Config", app_id: str, backup: bool = True, timeout: int | No
     try:
         while True:
             attempts += 1
-            request = rt.update(urn, perform_backup=backup, **({"promotion": promotion} if promotion else {}))
+            # #1218: Runtipi busy with another job on the app (409) waits for that job instead of failing
+            request = request_update(rt, urn, lambda: rt.update(urn, perform_backup=backup,
+                                                                **({"promotion": promotion} if promotion else {})),
+                                     before.get("version"), timeout)
             time.sleep(3)
             job = update_job(rt, urn, request, timeout)   # #971: the job's own end and reason, when Runtipi has jobs
             if job is not None and job.get("status") not in JOB_ENDED:   # still busy past the wait: never wait twice
@@ -3557,7 +3603,9 @@ def _app_update(c: "Config", app_id: str, backup: bool = True, timeout: int | No
                 continue
             break
     except BaseException as e:
-        if was_running:   # #730: if this left it stopped, the next update or recover starts it again
+        # #730: if this left it stopped, the next update or recover starts it again. Busy (#1218): Runtipi took no
+        # update from us, so nothing was left stopped by it.
+        if was_running and not isinstance(e, RuntipiBusy):
             update_strand.mark(getattr(c, "home", None), urn, f"{type(e).__name__}: {e}")
         if store == STORE:   # the update was never queued (or we lost track of it): back to the installed topology
             network_step(c, rt, restart=False)
