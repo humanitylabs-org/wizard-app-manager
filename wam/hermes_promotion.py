@@ -1,49 +1,28 @@
-"""Ordinary WizardOS updates move an existing box to the approved Hermes (wizard-app-manager#1185).
+"""Ordinary WizardOS updates move an existing box to the approved Hermes (wizard-app-manager#1185, #1210).
 
-Behind the box switch `wizard/hermes-promotion-updates`, off by default (For testers only, like every box switch).
-Off, or unreadable: nothing changes; an installed `hermes-agent` moves only with an operator's explicit
-`WIZARD_HERMES_PROMOTION` (hermes_lock.authorize), as before.
-
-On: when the release an update installs pins exactly the shared lock's Hermes and agent recipe and the lock is an
+When the release an update installs pins exactly the shared lock's Hermes and agent recipe and the lock is an
 approved promotion (hermes_lock.promoted: 7-day age, canary, rollback, James's approval are the lock's own gate),
-`release_updates` moves `hermes-agent` to that recipe like any other release default, Ask me and Automatic alike,
-with no env var. A frozen lock, no promotion, or a release on any other pin leaves Hermes alone.
+`release_updates` moves `hermes-agent` to that recipe like any other release default, Update now and Automatic
+alike, on every channel (For everyone and For testers), with no env var and no switch (James, #1210: the lock's
+approved promotion is his approval). A frozen lock, no promotion, or a release on any other pin leaves Hermes alone;
+then only an operator's explicit `WIZARD_HERMES_PROMOTION` moves it (hermes_lock.authorize), as before. Freezing the
+lock is the undo.
 
 Running work: the update's wait rules (#696, updates.status `impact`/`waiting_for`) come from the release diff. Two
-releases that both pin the new Hermes look like no Hermes change, yet this switch would restart Hermes on a box still
-on the older recipe, so `widen()` counts such an update as touching Hermes: Update now waits, Automatic skips. A switch
-that can't be read counts as on there (the installer reads it again and may move Hermes), never for the move itself.
+releases that both pin the new Hermes look like no Hermes change, yet this update restarts Hermes on a box still on
+the older recipe, so `widen()` counts such an update as touching Hermes: Update now waits, Automatic skips. The
+first such update on a box still runs that check with its older App Manager, which doesn't know this rule (Codex P1),
+so the installer itself also waits, bounded, for agent work it can see before it moves Hermes (`wait_for_work`).
 """
 from __future__ import annotations
 
 import json
+import os
 import sys
+import time
 from pathlib import Path
 
-SWITCH = "wizard/hermes-promotion-updates"
 APP = "hermes-agent"
-
-
-def switch_state(home: Path | None, timeout: float = 10) -> bool | None:
-    """True/False when the owner's choice could be read, None when it could not (Agent Service or Pages not
-    answering, look.json unreadable). For everyone (stable) is always False: box switches stay off there."""
-    from . import feature_switches as fs
-    try:
-        if fs._channel(home) != "latest":
-            return False
-        doc, _ = fs._pages(home, timeout).get()
-    except (fs.SwitchError, OSError, ValueError):
-        return None
-    if not fs._readable(doc):
-        return None
-    return fs._tweaks(doc).get(SWITCH, {}).get("on") is True
-
-
-def switch_on(home: Path | None, timeout: float = 10) -> bool:
-    try:
-        return switch_state(home, timeout) is True
-    except Exception:   # noqa: BLE001 - unreadable = off: never move Hermes on a guess
-        return False
 
 
 def promotion(release: dict | None) -> str | None:
@@ -60,10 +39,48 @@ def due(c, release: dict | None) -> str | None:
     pid = promotion(release)
     if not pid:
         return None
-    if not switch_on(getattr(c, "home", None)):
-        return None
-    print(f"note: {SWITCH} is on: Hermes follows the release's approved promotion {pid}", file=sys.stderr)
+    print(f"note: Hermes follows the release's approved promotion {pid}", file=sys.stderr)
     return pid
+
+
+WORK_WAIT_S = 15 * 60
+WORK_NAP_S = 20
+
+
+def _agents(item: dict) -> bool:
+    """The agent's own work: its turns and replies, and processes it started. Not the App Manager's jobs (this very
+    update is one) and not a source that couldn't be read."""
+    return item.get("kind") == "agent" or (item.get("kind") == "task" and item.get("stops_at") == "hermes")
+
+
+def wait_for_work(c, pid: str | None, budget: float = WORK_WAIT_S, nap: float = WORK_NAP_S,
+                  sleep=time.sleep, clock=time.monotonic) -> list[dict]:
+    """Before an approved-promotion move the owner didn't ask for by id: wait while the agent works on something a
+    Hermes restart would cut off (chat replies, sub-agents, scheduled runs, its background processes), at most
+    `budget` seconds, then go ahead. Sources that can't be read don't hold it here (a fresh box can't read the
+    engine's state.db; the update's own wait rules already treat them as busy). Returns what still ran."""
+    if not pid or os.environ.get("WIZARD_HERMES_PROMOTION") == pid:
+        return []   # the operator's explicit opt-in: today's behaviour
+    from . import work
+    home = getattr(c, "home", None)
+    end = clock() + budget
+    told = False
+    while True:
+        try:
+            busy = [i for i in work.blocking(work.inventory(home, max_age=0), "hermes") if _agents(i)]
+        except Exception:   # noqa: BLE001 - a work read must never stop the update
+            busy = []
+        if not busy or clock() >= end:
+            if busy:
+                print(f"note: Hermes moves now although the agent still works on "
+                      f"{', '.join(str(i.get('name')) for i in busy[:3])} (waited {int(budget // 60)} min)",
+                      file=sys.stderr)
+            return busy
+        if not told:
+            print(f"note: waiting for the agent to finish {', '.join(str(i.get('name')) for i in busy[:3])} "
+                  f"before Hermes moves (at most {int(budget // 60)} min)", file=sys.stderr)
+            told = True
+        sleep(nap)
 
 
 def authorize(pid: str | None = None) -> str:
@@ -92,7 +109,7 @@ def _installed_commit(home: Path | None) -> str | None:
 
 def widen(home: Path | None, imp: dict | None, want: str | None, base: str | None) -> dict | None:
     """`imp` (update_impact.summary) counted as touching Hermes when this update would move this box's installed
-    `hermes-agent` (switch on, target pins the approved promotion, installed recipe differs)."""
+    `hermes-agent` (target pins the approved promotion, installed recipe differs)."""
     from . import quick_update, update_impact
     if not imp or update_impact.rank(imp.get("interrupts")) >= update_impact.rank("hermes"):
         return imp
@@ -105,10 +122,6 @@ def widen(home: Path | None, imp: dict | None, want: str | None, base: str | Non
         if not doc or not promotion(doc):
             return imp
         if have == ((doc.get("default_apps") or {}).get("agent") or {}).get("commit"):
-            return imp
-        # Off for sure: the update leaves Hermes alone. Unknown counts as on (Codex P1): the installer reads the
-        # switch again later and may move Hermes, so the work gate must already have held for it.
-        if switch_state(home, timeout=2) is False:
             return imp
     except Exception:   # noqa: BLE001 - a status read must never fail because of this hint
         return imp

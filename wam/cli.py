@@ -2058,8 +2058,8 @@ def release_updates(c: Config, rt: Runtipi, failed: dict, only: set[str] | None 
         live = c.runtipi_root / "apps" / STORE / app_id
         if app_id == 'hermes-agent':
             from . import hermes_promotion
-            # #1185: with wizard/hermes-promotion-updates on, a release pinning the lock's approved promotion moves
-            # Hermes without an operator's WIZARD_HERMES_PROMOTION; otherwise only that explicit opt-in does.
+            # #1185/#1210: a release pinning the lock's approved promotion moves Hermes on every channel without an
+            # operator's WIZARD_HERMES_PROMOTION; otherwise only that explicit opt-in does.
             promotion = hermes_promotion.due(c, doc)
             try:
                 hermes_promotion.authorize(promotion)
@@ -2088,6 +2088,9 @@ def release_updates(c: Config, rt: Runtipi, failed: dict, only: set[str] | None 
         if commit == row["commit"] and (not row.get("index_version") or
                                           str((meta or {}).get("w", {}).get("version", "")) == row["index_version"]):
             continue
+        if app_id == 'hermes-agent' and promotion:
+            from . import hermes_promotion
+            hermes_promotion.wait_for_work(c, promotion)   # first hop from an App Manager without widen() (Codex P1)
         try:
             print(f"updating {app_id} to the release's source {row['commit'][:12]}", file=sys.stderr)
             # prepares the pinned recipe (and its selection) in the store folder
@@ -2170,6 +2173,8 @@ def stock_release_updates(c: Config, rt: Runtipi, failed: dict, only: set[str] |
                 hermes_promotion.authorize(promotion)
             except (ValueError, OSError):
                 continue   # independent Hermes pause
+        if app_id == "hermes-agent" and promotion:
+            hermes_promotion.wait_for_work(c, promotion)
         try:
             want = (store_copy / ".wizard-commit").read_text().strip()
             print(f"updating {app_id} to the Wizard store's {want[:12]}", file=sys.stderr)
