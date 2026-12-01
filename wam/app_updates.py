@@ -1347,11 +1347,14 @@ def _apply_locked(c, h: Path, only: list[str] | None, *, dry_run: bool, notify: 
                 r["skip"] = None
     else:
         unknown = []
-    if automatic:   # #1215: never stop an app the owner is using, never the same app twice within the hour
-        now = time.time()
-        for r in rows:
-            if not r["skip"]:
-                r["skip"] = wait_reason(c.home, r["id"], now)
+    def gate(rows: list[dict]) -> list[dict]:
+        if automatic:   # #1215: never stop an app the owner is using, never the same app twice within the hour
+            now = time.time()
+            for r in rows:
+                if not r["skip"]:
+                    r["skip"] = wait_reason(c.home, r["id"], now)
+        return rows
+    rows = gate(rows)
     due = [r for r in rows if not r["skip"]]
     if dry_run:
         out = {"dry_run": True, "due": due, "skipped": [r for r in rows if r["skip"]], "unknown": unknown}
@@ -1376,7 +1379,8 @@ def _apply_locked(c, h: Path, only: list[str] | None, *, dry_run: bool, notify: 
     # the new id beside it, left two apps).
     from . import app_rename
     try:
-        moves = (renames(c, rt) if renames else app_rename.rename_due(c, rt, only=list(only) if only else None))
+        moves = (renames(c, rt) if renames else app_rename.rename_due(c, rt, only=list(only) if only else None,
+                                                                       **({"wait": True} if automatic else {})))
     except Exception as e:  # noqa: BLE001 - a rename check never stops the updates
         print(f"WARNING: app renames not checked: {e}", file=sys.stderr)
         moves = []
@@ -1394,8 +1398,8 @@ def _apply_locked(c, h: Path, only: list[str] | None, *, dry_run: bool, notify: 
     due = [r for r in due if r["id"] not in tried]
     if renamed:
         moved = {r["id"] for r in renamed} | tried
-        rows = _unchecked_skip(candidates(rt.installed(), store=cli.STORE, runtipi_root=c.runtipi_root,
-                                          home=c.home), unchecked)
+        rows = gate(_unchecked_skip(candidates(rt.installed(), store=cli.STORE, runtipi_root=c.runtipi_root,
+                                               home=c.home), unchecked))
         if only:   # an update asked for by id still touches only those apps (Codex P1)
             rows = [r for r in rows if r["id"] in only]
             for r in rows:

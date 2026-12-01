@@ -743,3 +743,24 @@ def test_agent_files_under_app_data_go_through_the_app_data_mount(box):
     assert ar._under_runtipi(c, f) == "/app-data/wizardapps/wizard-agent-service/data/wizard-os/agents/a.json"
     assert ar._under_runtipi(c, c.runtipi_root / "state" / "x.json") == "/data/state/x.json"
     assert ar._under_runtipi(c, c.home / "routes.json") is None
+
+
+def test_the_hourly_timer_leaves_a_rename_of_an_app_in_use_for_later(tmp_path, monkeypatch):
+    # #1215 (Codex P2): a rename stops the app too, so the timer's wait gate covers it as well.
+    import os
+    import time
+    from wam import app_updates
+    c = _box(tmp_path, {"cinequeue": {"repo": "humanitylabs-org/cinequeue"}})
+    rt = FakeRT({"cinequeue": {"status": "running"}})
+    recs = {"humanitylabs-org/cinequeue": {"id": "movies", "manifest": {"id": "movies", "renamed_from": ["cinequeue"]}}}
+    fetch = lambda repo: recs[repo]  # noqa: E731
+    monkeypatch.setattr(app_updates, "_release_managed", lambda: set())
+    monkeypatch.setattr(app_updates.time, "localtime", lambda t=None: time.struct_time((2027, 1, 15, 9, 0, 0, 4, 15, 0)))
+    act = c.home / "owner-activity"
+    act.mkdir(parents=True, exist_ok=True)
+    (act / "cinequeue").touch()
+    assert ar.due(c, rt, fetch=fetch, nightly=True, wait=True) == []                  # in use: later
+    assert [d["from"] for d in ar.due(c, rt, fetch=fetch, nightly=True)] == ["cinequeue"]   # Update now: moves
+    old = time.time() - 3600
+    os.utime(act / "cinequeue", (old, old))
+    assert [d["from"] for d in ar.due(c, rt, fetch=fetch, nightly=True, wait=True)] == ["cinequeue"]
