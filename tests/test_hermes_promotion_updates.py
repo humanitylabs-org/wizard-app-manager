@@ -1,5 +1,5 @@
-"""Ordinary WizardOS updates move an existing box to the approved Hermes behind wizard/hermes-promotion-updates
-(wizard-app-manager#1185). No real runtime, Agent Service or network is touched."""
+"""Ordinary WizardOS updates move an existing box to the approved Hermes on every channel, no switch
+(wizard-app-manager#1185, #1210). No real runtime, Agent Service or network is touched."""
 import copy
 import json
 import shutil
@@ -37,12 +37,11 @@ def package(base, commit, version, repo):
 def box(tmp_path, monkeypatch):
     """A box whose hermes-agent runs the older recipe; the release pins the lock's approved one."""
     monkeypatch.delenv('WIZARD_HERMES_PROMOTION', raising=False)
-    state = {'release': release(), 'switch': True, 'calls': []}
+    state = {'release': release(), 'calls': []}
     monkeypatch.setattr(release_pins, 'load', lambda: state['release'])
     monkeypatch.setattr(cli, 'installed_ids', lambda rt: {'hermes-agent', 'files'})
-    monkeypatch.setattr(hermes_promotion, 'switch_state',
-                        lambda home=None, timeout=10: state['calls'].append(('switch', hermes_promotion.SWITCH))
-                        or state['switch'])
+    # #1210: no box switch is read any more; a box that can't reach its Agent Service / Pages still moves
+    monkeypatch.setattr(feature_switches, '_pages', lambda *a, **k: (_ for _ in ()).throw(AssertionError('switch read')))
     package(tmp_path / 'apps' / cli.STORE / 'hermes-agent', OLD['agent_recipe']['commit'],
             OLD['agent_recipe']['index_version'], OLD['agent_recipe']['repo'])
     package(tmp_path / 'apps' / cli.STORE / 'files', 'a' * 40, '0.1.0', 'example/files')
@@ -75,8 +74,10 @@ def installed(box, app='hermes-agent'):
     return (box['root'] / 'apps' / cli.STORE / app / '.wizard-commit').read_text().strip()
 
 
+@pytest.mark.parametrize('channel', ['stable', 'latest'])
 @pytest.mark.parametrize('automatic', [False, True])
-def test_approved_promotion_moves_hermes_without_the_env_var(box, monkeypatch, automatic):
+def test_approved_promotion_moves_hermes_on_every_channel_without_the_env_var(box, monkeypatch, automatic, channel):
+    monkeypatch.setattr(feature_switches, '_channel', lambda home: channel)
     if automatic:   # Automatic runs the installer with the opt-in blanked (updates.apply / quick_update)
         monkeypatch.setenv('WIZARD_HERMES_PROMOTION', '')
     failed = {}
@@ -84,20 +85,20 @@ def test_approved_promotion_moves_hermes_without_the_env_var(box, monkeypatch, a
     assert not failed
     assert installed(box) == LOCK['agent_recipe']['commit']
     assert ('update', 'hermes-agent', LOCK['promotion']['id']) in box['calls']
-    assert ('switch', hermes_promotion.SWITCH) in box['calls']
 
 
-def test_switch_off_keeps_todays_behaviour(box):
-    box['switch'] = False
-    assert cli.release_updates(box['c'], box['rt'], {}) == ['files']
-    assert installed(box) == OLD['agent_recipe']['commit']
-
-
-def test_frozen_lock_leaves_hermes_and_never_asks_the_switch(box, monkeypatch):
+def test_frozen_lock_leaves_hermes(box, monkeypatch):
     monkeypatch.setattr(hermes_lock, 'load', lambda path=None: hermes_lock.validate(frozen()))
     assert cli.release_updates(box['c'], box['rt'], {}) == ['files']
     assert installed(box) == OLD['agent_recipe']['commit']
-    assert ('switch', hermes_promotion.SWITCH) not in box['calls']
+
+
+def test_no_promotion_leaves_hermes(box, monkeypatch):
+    doc = copy.deepcopy(LOCK)
+    doc['promotion'] = None
+    monkeypatch.setattr(hermes_lock, 'load', lambda path=None: doc)
+    assert cli.release_updates(box['c'], box['rt'], {}) == ['files']
+    assert installed(box) == OLD['agent_recipe']['commit']
 
 
 @pytest.mark.parametrize('which', ['previous', 'mix'])
@@ -108,8 +109,7 @@ def test_a_release_not_on_the_approved_pin_leaves_hermes(box, which):
     assert installed(box) == OLD['agent_recipe']['commit']
 
 
-def test_explicit_opt_in_still_works_with_the_switch_off(box, monkeypatch):
-    box['switch'] = False
+def test_explicit_opt_in_still_works(box, monkeypatch):
     monkeypatch.setenv('WIZARD_HERMES_PROMOTION', LOCK['promotion']['id'])
     assert cli.release_updates(box['c'], box['rt'], {}) == ['hermes-agent', 'files']
 
@@ -163,8 +163,8 @@ def status_box(tmp_path, monkeypatch):
     home.mkdir()
     (home / 'apps.json').write_text(json.dumps({'apps': [{'id': 'hermes-agent',
                                                           'commit': OLD['agent_recipe']['commit']}]}))
-    st = {'switch': True}
-    monkeypatch.setattr(hermes_promotion, 'switch_state', lambda home=None, timeout=10: st['switch'])
+    st = {}
+    monkeypatch.setattr(feature_switches, '_pages', lambda *a, **k: (_ for _ in ()).throw(AssertionError('switch read')))
     monkeypatch.setattr(quick_update, 'release_doc', lambda v, base=None, **k: (release(), b'') if v else None)
     st['home'] = home
     return st
@@ -178,10 +178,10 @@ def test_update_that_moves_hermes_waits_like_a_hermes_update(status_box):
     assert out['interrupts'] == 'hermes' and out['impact'] == 'hermes' and 'hermes-agent' in out['parts']
 
 
-def test_wait_rules_unchanged_when_switch_off_or_hermes_current(status_box):
-    status_box['switch'] = False
-    assert hermes_promotion.widen(status_box['home'], dict(SERVICE), '9.9.9', None) == SERVICE
-    status_box['switch'] = True
+def test_wait_rules_unchanged_when_hermes_current_or_not_promoted(status_box, monkeypatch):
+    with monkeypatch.context() as m:
+        m.setattr(hermes_lock, 'load', lambda path=None: hermes_lock.validate(frozen()))
+        assert hermes_promotion.widen(status_box['home'], dict(SERVICE), '9.9.9', None) == SERVICE
     (status_box['home'] / 'apps.json').write_text(json.dumps({'apps': [{'id': 'hermes-agent',
                                                                         'commit': LOCK['agent_recipe']['commit']}]}))
     assert hermes_promotion.widen(status_box['home'], dict(SERVICE), '9.9.9', None) == SERVICE
@@ -196,39 +196,8 @@ def test_status_waits_for_agent_work_before_a_hermes_move(status_box, monkeypatc
     monkeypatch.setattr(updates, 'impact_of', lambda *a, **k: dict(SERVICE))
     seen = []
     monkeypatch.setattr(updates, '_waiting_for', lambda home, imp: seen.append(imp and imp['interrupts']) or [])
+    monkeypatch.setattr(feature_switches, '_channel', lambda home: 'stable')
     updates.status(status_box['home'])
-    status_box['switch'] = False
+    monkeypatch.setattr(hermes_lock, 'load', lambda path=None: hermes_lock.validate(frozen()))
     updates.status(status_box['home'])
     assert seen == ['hermes', 'service']
-
-
-def test_unknown_switch_never_moves_hermes_but_keeps_the_work_gate(box, status_box):
-    box['switch'] = status_box['switch'] = None              # Agent Service / Pages not answering
-    assert cli.release_updates(box['c'], box['rt'], {}) == ['files']
-    assert installed(box) == OLD['agent_recipe']['commit']
-    # Codex P1: the installer may read it later and move Hermes, so the work gate holds already
-    assert hermes_promotion.widen(status_box['home'], dict(SERVICE), '9.9.9', None)['interrupts'] == 'hermes'
-
-
-class FakePages:
-    def __init__(self, doc=None, error=None):
-        self.doc, self.error = doc, error
-
-    def get(self):
-        if self.error:
-            raise self.error
-        return self.doc, None
-
-
-@pytest.mark.parametrize('channel,pages,want', [
-    ('stable', FakePages({'version': 1, 'tweaks': {hermes_promotion.SWITCH: {'on': True, 'at': 1}}}), False),
-    ('latest', FakePages({'version': 1, 'tweaks': {hermes_promotion.SWITCH: {'on': True, 'at': 1}}}), True),
-    ('latest', FakePages({'version': 1}), False),                      # look.json without it (or 404): off
-    ('latest', FakePages(feature_switches.UNREADABLE), None),
-    ('latest', FakePages(error=feature_switches.SwitchError('no service', 503)), None),
-])
-def test_switch_state_reads_off_on_and_unknown(monkeypatch, tmp_path, channel, pages, want):
-    monkeypatch.setattr(feature_switches, '_channel', lambda home: channel)
-    monkeypatch.setattr(feature_switches, '_pages', lambda home, timeout=10: pages)
-    assert hermes_promotion.switch_state(tmp_path) is want
-    assert hermes_promotion.switch_on(tmp_path) is (want is True)

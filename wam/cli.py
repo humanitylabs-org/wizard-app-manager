@@ -2058,8 +2058,8 @@ def release_updates(c: Config, rt: Runtipi, failed: dict, only: set[str] | None 
         live = c.runtipi_root / "apps" / STORE / app_id
         if app_id == 'hermes-agent':
             from . import hermes_promotion
-            # #1185: with wizard/hermes-promotion-updates on, a release pinning the lock's approved promotion moves
-            # Hermes without an operator's WIZARD_HERMES_PROMOTION; otherwise only that explicit opt-in does.
+            # #1185/#1210: a release pinning the lock's approved promotion moves Hermes on every channel without an
+            # operator's WIZARD_HERMES_PROMOTION; otherwise only that explicit opt-in does.
             promotion = hermes_promotion.due(c, doc)
             try:
                 hermes_promotion.authorize(promotion)
