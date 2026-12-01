@@ -3199,4 +3199,5 @@ Channel: on latest only.
 ## stable 0.3.500
 
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1182 (release train). `releases/stable` → 0.3.500; `promotions/0.3.500.json` sha256 `37fe1c78488263335d540a22e04105927d3efea6bc6aa233e06a559e88241bea`.
-Soaked 72h on For testers. Installed upgrade 0.3.483 → 0.3.500 passed: wizard-os docs/acceptance/promote-0.3.500.md.
+Fast-tracked as **feature** after 24h 18m on For testers (2026-11-30T02:12:56Z → 2026-12-01T02:31:36Z), not the 72h soak: Hotfix lane (wizard-os#434): wizard-ux#2133, wizard-ux#2113, wizard-ux#2108, wizard-ux#2110, wizard-ux#2101, wizard-agent-service#745, wizard-ux#2100, wizard-agent-service#744, wizard-ux#2100; no open release-blocker. Full reason in `promotions/0.3.500.json`. Installed upgrade 0.3.483 → 0.3.500 passed: wizard-os docs/acceptance/promote-0.3.500.md.
+Automatic Stable boxes came from 0.3.464, not 0.3.483: this mirror never carried the 0.3.483 Stable (its mirror PR, #1175, stopped and was closed as replaced). Installed upgrade 0.3.464 → 0.3.500 passed afterwards on the same KVM rig: wizard-os docs/acceptance/upgrade-0.3.464-0.3.500.md (corrected in wizard-app-manager#1208; `promotions/0.3.500.json` stays as published).
