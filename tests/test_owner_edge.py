@@ -295,7 +295,7 @@ def test_stopped_app_page_load_says_stopped_without_an_endless_spinner(edge, mon
     assert status == 502 and json.loads(body)["error"]["code"] == "app_unavailable"
 
 
-@pytest.mark.parametrize("state", ["restarting", "starting", "updating", ""])
+@pytest.mark.parametrize("state", ["restarting", "starting", ""])
 def test_an_app_on_its_way_back_still_gets_the_restarting_page(edge, monkeypatch, state):
     monkeypatch.setattr(owner_edge, "BACKEND_RETRY_S", 0.2)
     edge["srv"].app_status = lambda app_id: state
@@ -388,3 +388,18 @@ def test_the_edge_never_relays_a_cr_or_lf_inside_a_header(edge, monkeypatch):
     status, h, body = call(edge, path="/api/status")
     assert status == 200 and body == b'{"ok":true}'
     assert "set-cookie" not in h and "x-bad" not in h and "bad name" not in h
+
+
+@pytest.mark.parametrize("how", ["runtipi", "app-updates run"])
+def test_an_updating_app_says_it_is_updating_and_how_long(edge, monkeypatch, how):
+    # #1215: James got a bare "Messenger is restarting" for the whole update.
+    from wam import app_updates
+    monkeypatch.setattr(owner_edge, "BACKEND_RETRY_S", 0.2)
+    edge["srv"].app_status = lambda app_id: "updating" if how == "runtipi" else "running"
+    monkeypatch.setattr(app_updates, "running", lambda home=None: [{"app": "messenger", "step": "updating"}]
+                        if how != "runtipi" else [])
+    edge["backend"].shutdown(); edge["backend"].server_close()
+    status, h, body = call(edge, path="/", headers=serve_headers(**{"Sec-Fetch-Mode": "navigate", "Accept": "text/html"}))
+    assert status == 503 and h["x-wizard-waiting"] == "1"        # it still reopens by itself
+    assert b"Messenger is updating to its new version" in body and b"usually within a minute" in body
+    assert b"restarting" not in body
