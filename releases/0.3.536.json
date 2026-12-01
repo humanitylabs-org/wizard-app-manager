@@ -47,7 +47,10 @@
       "ref": "ghcr.io/humanitylabs-org/wizard-app-manager:v4.12.0-wizard.1914-0be33215",
       "digest": "sha256:1aa8763e93cf4cd520c1ce0033e8803587f86c96cd4b214c7b28b45fa57ffc6a",
       "built_from": "wizard-app-manager",
-      "architectures": ["amd64", "arm64"],
+      "architectures": [
+        "amd64",
+        "arm64"
+      ],
       "ci_run": "https://github.com/humanitylabs-org/wizard-app-manager/actions/runs/46377267575",
       "source_commit": "0be33215e9a886d08b2fbfac8255331833308b82",
       "image_inputs": [
@@ -66,14 +69,20 @@
       "ref": "ghcr.io/humanitylabs-org/wizard-ux:sha-81f5274ba289097c2cf3725225970d9b7584ee71",
       "digest": "sha256:1af1dc08947044b2c4aaba3ea945cf550ceacd5750700bbb7cf9eda657c90431",
       "built_from": "wizard-ux",
-      "architectures": ["amd64", "arm64"],
+      "architectures": [
+        "amd64",
+        "arm64"
+      ],
       "ci_run": "https://github.com/humanitylabs-org/wizard-ux/actions/runs/46595824218"
     },
     "wizard-agent-service": {
       "ref": "ghcr.io/humanitylabs-org/wizard-agent-service:sha-7f81f3cb71d8b3455bbe445d1261b2dc2b18e2ec",
       "digest": "sha256:12d89df03a0bffd7d24ec666fbc47b220e2b91433faf090901ac5072dcd3360d",
       "built_from": "wizard-agent-service",
-      "architectures": ["amd64", "arm64"],
+      "architectures": [
+        "amd64",
+        "arm64"
+      ],
       "ci_run": "https://github.com/humanitylabs-org/wizard-agent-service/actions/runs/46595842179"
     }
   },

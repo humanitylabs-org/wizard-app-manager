@@ -44,7 +44,6 @@ Cut in wizard-os #257 (merge `d1793589`) and promoted to stable in #258 (merge `
 ## stable 0.3.59 (superseded by 0.3.61)
 
 Promoted under DECISIONS #93 (fast-track, classification **feature**; owner-authorized by Miguel, 26 Oct 2026: "Ship it (not limited to just 2 though)"). Stable 0.3.57 plus any number of Claude subscriptions:
-
 - **Claude app.** claude-connection 3b2d618 → eb434ae (0.2.5; engine `wizard-claude:0.2.5@sha256:4a8f91cfa6abc829d17af533f18d23932a131ca48e2e821e870db0f474a2436f`, wizard-app-store #31).
 - **Shell.** wizard-ux ffa4c636 → 325be039 (#564: #537 + #558 cherry-picked on `release/stable-onboarding`; image `sha256:cd80f6f823cfc2fd74532fbad5d002eebf2b584cdf080ad30a944b97566db06d`, differs only in `core/chat-models.js`).
 - **App Manager.** d926eec → e3f76a68 on `maintenance/stable-0.3.57` (#250 = #249 + #252: alongside host dashboards turn on the account broker and reload after the plugin refresh; image inputs unchanged).
@@ -57,7 +56,6 @@ Promotion JSON SHA256: `6d6a2c84c0151263179607ddaba9dfcd9aedd7c79580a4c37255bf3d
 ## 0.3.60 provenance
 
 Latest 0.3.58 plus the same multi-account Claude change, so Latest never trails Stable:
-
 - **Claude app.** claude-connection eb434ae.
 - **App Manager.** 4879531820cec4680ab19ed0a47ee8f094421c8a on `maintenance/latest-0.3.58` (#251).
 - **Shell.** Wizard UX main a0399680 (#558, includes #537; image `sha256:a4b018a26f62ee42b9a5399a52ba6e5371a5ce3f714a16e576ff183b25611223`). 16 other main UX PRs since e0900880 ride along; they are listed in its `about`.
@@ -825,7 +823,6 @@ Channel: on latest only.
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/477 (promotion). `releases/stable` → 0.3.134 (sha256 `7401bad48670bcbc2e6912e3140dc335fe3b9c564c2bafe6b9d14f610d1a8d78`); `promotions/0.3.134.json` sha256 `b4011ca0744eeda5e122dbebeebe6bb9e6e9fe4f5448702487e00cfabbe15f35`.
 Stable 0.3.102 with only the Troubleshooter pin moved, 3e56f66d -> 9088a254 (wizard-troubleshooter #24–#42). Fast-tracked as **feature** (DECISIONS #93): #36/#38/#42 add owner-approved repair plans with backups and Undo, on by default; the guardian stays report-only (GUARDIAN_ACT=0). Installed upgrade 0.3.102 → 0.3.134 passed on a disposable KVM guest (candidate served from wizard-os 8402c55, sha256 identical to this mirror's `0.3.134.json`): wizard-os docs/acceptance/promote-0.3.134.md.
 Rollback: point `releases/stable` back at 0.3.102 (it already has a valid promotion record) in both repos.
-
 ## 0.3.137 provenance
 
 Canonical: wizard-os releases/0.3.137.json. SHA256: `2cdd1d18cd70917cb7239c7d977a2eeaec093b50dd875c534dd1103fdac76dcb`.
