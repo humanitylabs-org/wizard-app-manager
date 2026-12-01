@@ -38,6 +38,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from .runtipi import RuntipiBusy
+
 MODES = ("auto", "ask")
 DEFAULT_MODE = "auto"
 UNIT = "wizard-app-updates"
@@ -54,6 +56,9 @@ RETRY_DAYS = 7               # a version that failed is tried again after this l
 # the next hourly run, without a bug report; downloads that keep dropping for a day count as a normal failure again.
 DOWNLOAD_RETRY_SECONDS = 45 * 60
 DOWNLOAD_GIVE_UP_SECONDS = 24 * 3600
+# #1218: Runtipi answered "this app already has an active job" (409) and the job was still going after the update's
+# wait: not a failure (no failed mark, rollback, bug report or notice); the app is simply due again next run.
+BUSY_REASON = "busy with another job in the App Manager; tried again on the next run"
 # Moved only by a WizardOS release (updates.py / release_updates), never by this module.
 SYSTEM_APPS = frozenset({"hermes-agent", "wizard-ux", "wizard-agent-service", "wizard-shell"})
 
@@ -869,6 +874,9 @@ def store_update(c, app_id: str, update, *, settle: float = SETTLE_SECONDS, prob
         res = update()
     except SystemExit:
         raise
+    except RuntipiBusy:   # #1218: another job still runs on the app; nothing changed, so no rollback, no failed mark
+        return {"id": app_id, "busy": True, "status": row.get("status"), "version": row.get("version"),
+                "error": f"{name} is busy with another job in the App Manager; try again once it has finished"}
     except Exception as e:  # noqa: BLE001 - it may have half-applied: check and roll back like the nightly run
         res = {"error": f"{type(e).__name__}: {e}"[:300], "status": None}
     res = settle_record(c, rt, urn, app_id, res, before, retry=retry)   # #895
@@ -1082,7 +1090,7 @@ def _release(h: Path, lock) -> None:
     fcntl.flock(lock, fcntl.LOCK_UN)
 
 
-LISTS = ("renamed", "updated", "rolled_back", "failed", "needs_owner", "skipped", "unknown")
+LISTS = ("renamed", "updated", "rolled_back", "failed", "needs_owner", "skipped", "unknown", "busy")
 
 
 def _merge(a: dict, b: dict, ids: list[str] | None) -> dict:
@@ -1312,7 +1320,7 @@ def _apply_locked(c, h: Path, only: list[str] | None, *, dry_run: bool, notify: 
                 out["unknown"] = [x for x in unknown if x not in gone]
                 out["due"] = [r for r in due if r["id"] not in gone]
         return out
-    done, rolled, failed, needs, retrying = [], [], [], [], []
+    done, rolled, failed, needs, retrying, busy = [], [], [], [], [], []
     renamed = []
     # An app its publisher renamed (wizard.md renamed_from) moves to its new id first, verified or rolled
     # back on its own; its update, if any, then runs under the new id on the next run. Asked for by id, an
@@ -1371,6 +1379,12 @@ def _apply_locked(c, h: Path, only: list[str] | None, *, dry_run: bool, notify: 
         except SystemExit as e:   # owner gate, a setting only the owner can give, or not installed: nothing changed
             needs.append({"id": r["id"], "reason": str(e).splitlines()[0][:200]})
             continue
+        except RuntipiBusy as e:   # #1218: another job still runs on the app; this update changed nothing
+            print(f"{r['id']}: busy with another Runtipi job; the next run tries again ({e})"[:400], file=sys.stderr,
+                  flush=True)
+            r["skip"] = "busy:job"
+            busy.append({**r, "reason": BUSY_REASON})
+            continue
         except Exception as e:  # noqa: BLE001 - one app never stops the others
             res = {"error": f"{type(e).__name__}: {e}"[:300], "status": None}
         res = settle_record(c, rt, urn, r["id"], res, before)   # #895: new version in place, record stale
@@ -1418,7 +1432,8 @@ def _apply_locked(c, h: Path, only: list[str] | None, *, dry_run: bool, notify: 
     last = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "renamed": [x["id"] for x in renamed],
             "updated": [d["id"] for d in done], "rolled_back": [x["id"] for x in rolled],
             "failed": [x["id"] for x in failed], "needs_owner": [x["id"] for x in needs],
-            **({"retrying": [x["id"] for x in retrying]} if retrying else {})}
+            **({"retrying": [x["id"] for x in retrying]} if retrying else {}),
+            **({"busy": [x["id"] for x in busy]} if busy else {})}
     told_needs = _state(c.home).get("needs_told") or {}
     fails = _write_failed(c.home, fails_read, fails, last=last)
     repeat = bool(quiet_repeats and needs and not (done or rolled or failed or renamed)
@@ -1442,7 +1457,7 @@ def _apply_locked(c, h: Path, only: list[str] | None, *, dry_run: bool, notify: 
     if notify and msg and not repeat and _notify(c, *msg) and needs:
         _write(c.home, needs_told={"ids": sorted(last["needs_owner"]), "at": time.time()})
     return {"started": True, **({"repo_moved": repo_moved} if repo_moved else {}), "renamed": renamed, "updated": done, "rolled_back": rolled, "failed": failed, "needs_owner": needs,
-            **({"retrying": retrying} if retrying else {}),
+            **({"retrying": retrying} if retrying else {}), **({"busy": busy} if busy else {}),
             "skipped": [r for r in rows if r["skip"]], "unknown": unknown, "message": msg[1] if msg else None,
             **({"reported": reports} if reports else {})}
 
