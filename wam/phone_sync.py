@@ -696,8 +696,9 @@ def ensure_timer(home: Path, runtipi_root: Path, *, unit_dir=None, runner=subpro
 
 
 def timer_tick(home=None, runtipi_root=None, *, unit_dir=None, runner=subprocess.run, now=None, notify=None) -> dict:
-    """The hourly app-update tick (runs on every box, in any update mode): a box that serves a phone feed but has no
-    phone-sync timer gets it set up again, and the owner is told once in Notifications (WAM#1242). Never raises."""
+    """The nightly maintenance run (every box, every update mode) and the hourly app-update tick (Automatic): a box
+    that serves a phone feed but has no phone-sync timer gets it set up again, and the owner is told once in
+    Notifications (WAM#1242). Never raises."""
     try:
         if home is None:
             from . import cli

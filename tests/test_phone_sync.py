@@ -1028,3 +1028,14 @@ def test_app_update_tick_runs_the_phone_timer_check(monkeypatch):
     monkeypatch.setattr(app_updates, 'apply_if_auto', lambda *a, **k: {'started': False})
     assert cli.main(['app-updates', '--apply-if-auto']) == 0
     assert seen == [1]
+
+
+def test_nightly_maintenance_runs_the_phone_timer_check_in_any_mode(monkeypatch, tmp_path):
+    from wam import maintain
+    seen = []
+    monkeypatch.setattr(ps, 'timer_tick', lambda *a, **k: seen.append(1) or {'timer': 'ok'})
+    monkeypatch.setattr(maintain, 'restore_paused', lambda h: False)
+    monkeypatch.setattr(maintain, '_lease', lambda h: (_ for _ in ()).throw(BlockingIOError()))
+    monkeypatch.setattr(maintain, '_record', lambda h, rec: None)
+    assert maintain.run(tmp_path)['state'] == 'busy'      # even when the rest of the run can't start
+    assert seen == [1]
