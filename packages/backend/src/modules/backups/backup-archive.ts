@@ -30,6 +30,10 @@ const exactStats = (stats: fs.BigIntStats): ExactStats => ({
 const sameStats = (a: ExactStats, b: ExactStats) =>
   a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
 type WarmMode = { record: WarmCopy; settledBefore: bigint } | { reuse: WarmCopy };
+// Wizard (wizard-messenger#563): a folder inside the copied data that holds a regular file with this name is a cache the
+// app can rebuild (downloaded media copies, generated thumbnails). It is left out of the backup, so an update does not
+// walk it while the app is stopped. The copied folder itself is never left out, and no app has the file until it opts in.
+export const NO_BACKUP_MARKER = '.wizard-no-backup';
 
 export class BackupArchive {
   constructor(
@@ -273,6 +277,8 @@ export class BackupArchive {
       try {
         const stats = handle ? await handle.stat().catch(() => null) : await fs.promises.lstat(directory).catch(() => null);
         if (!stats?.isDirectory()) return;
+        // A folder left out of the backup is not counted either: a file also linked from in there counts as linked from outside.
+        if (filterSource !== root && (await this.leftOut(readFrom))) return;
 
         const entries = await runFsOperation(() => fs.promises.readdir(readFrom, { withFileTypes: true })).catch(() => []);
         const files: string[] = [];
@@ -402,6 +408,7 @@ export class BackupArchive {
         if (warm && 'record' in warm) return;
         throw new Error('Backup contains unsupported file types');
       }
+      if (child && (await this.leftOut(sourceHandlePath))) return;
 
       await fs.promises.mkdir(destination, { recursive: true });
       const files: fs.Dirent[] = [];
@@ -463,6 +470,16 @@ export class BackupArchive {
     }
   }
 
+  // Wizard (wizard-messenger#563): `directory` (a /proc/self/fd path on Linux, so the folder is the one already opened)
+  // holds the NO_BACKUP_MARKER as a regular file. A symlink or folder of that name does not count.
+  private async leftOut(directory: string): Promise<boolean> {
+    try {
+      return (await fs.promises.lstat(path.join(directory, NO_BACKUP_MARKER))).isFile();
+    } catch {
+      return false;
+    }
+  }
+
   // ENXIO on open means a socket; if it was unlinked right after (rotating agent sockets), there is nothing to copy either.
   private async socketOrGone(source: string): Promise<boolean> {
     try {
@@ -518,6 +535,7 @@ export class BackupArchive {
     filter?: fs.CopyOptions['filter'],
     filterSource = source,
     internalLinks?: Map<string, number>,
+    child = false,
   ): Promise<void> {
     if (filter && !(await filter(filterSource, destination))) {
       return;
@@ -546,6 +564,7 @@ export class BackupArchive {
     if (!stats.isDirectory()) {
       throw new Error('Backup contains unsupported file types');
     }
+    if (child && (await this.leftOut(source))) return;
 
     await fs.promises.mkdir(destination, { recursive: true });
     const entries = await fs.promises.readdir(source, { withFileTypes: true });
@@ -557,7 +576,7 @@ export class BackupArchive {
       const entrySource = path.join(source, entry);
       const entryDestination = path.join(destination, entry);
       const entryFilterSource = path.join(filterSource, entry);
-      await this.copySourceToQuarantineOutsideLinux(entrySource, entryDestination, filter, entryFilterSource, internalLinks);
+      await this.copySourceToQuarantineOutsideLinux(entrySource, entryDestination, filter, entryFilterSource, internalLinks, true);
     }
     await fs.promises.chmod(destination, stats.mode & 0o7777);
   }

@@ -5,7 +5,7 @@ import { FilesystemService } from '@/core/filesystem/filesystem.service';
 import type { LoggerService } from '@/core/logger/logger.service';
 import { describe, expect, it, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
-import { BackupArchive } from '../backup-archive';
+import { BackupArchive, NO_BACKUP_MARKER } from '../backup-archive';
 
 vi.unmock('fs');
 vi.unmock('node:fs');
@@ -373,6 +373,64 @@ describe('BackupArchive Linux filesystem security', () => {
 
       await expect(fs.promises.readFile(path.join(destination, 'data', 'db'), 'utf8')).resolves.toBe('live');
       await expect(fs.promises.access(path.join(destination, 'backups'))).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      await fs.promises.rm(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  // wizard-messenger#563: an app marks a cache it can rebuild with a .wizard-no-backup file; the backup leaves it out.
+  it.runIf(process.platform === 'linux')('leaves folders the app marked as rebuildable out of the warm and the stopped copy', async () => {
+    const rootDir = await fs.promises.mkdtemp('/tmp/runtipi-backup-marked-');
+    const source = path.join(rootDir, 'app-data');
+    const warmDir = path.join(rootDir, 'warm');
+    const destination = path.join(rootDir, 'content', 'app-data');
+    const logger = createLogger();
+    const manager = new BackupArchive(new FilesystemService(logger), logger);
+    try {
+      await writeFile(path.join(source, NO_BACKUP_MARKER), 'a marker on the copied folder itself is ignored');
+      await writeFile(path.join(source, 'data', 'db'), 'live');
+      await writeFile(path.join(source, 'data', 'media-cache', NO_BACKUP_MARKER), 'rebuildable');
+      await writeFile(path.join(source, 'data', 'media-cache', 'photo'), 'cached');
+      await writeFile(path.join(source, 'data', 'media-cache', 'deep', 'thumb'), 'cached');
+      await writeFile(path.join(source, 'data', 'symlinked', 'kept'), 'kept');
+      await fs.promises.symlink(path.join(source, 'data', 'media-cache', NO_BACKUP_MARKER), path.join(source, 'data', 'symlinked', NO_BACKUP_MARKER));
+      await writeFile(path.join(source, 'data', 'folder-named', NO_BACKUP_MARKER, 'x'), 'kept');
+      await writeFile(path.join(source, 'data', 'folder-named', 'kept'), 'kept');
+
+      const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 10_000);
+      const warm = await manager.prestageBackupDirectory(source, warmDir);
+      now.mockRestore();
+      expect(warm && [...warm.files.keys()].some((file) => file.includes('media-cache'))).toBe(false);
+      await expect(fs.promises.access(path.join(warmDir, 'data', 'media-cache'))).rejects.toMatchObject({ code: 'ENOENT' });
+
+      await manager.stageBackupDirectory(source, destination, 'app data', undefined, { warm, move: true });
+
+      const read = (name: string) => fs.promises.readFile(path.join(destination, name), 'utf8');
+      await expect(read('data/db')).resolves.toBe('live');
+      await expect(read(NO_BACKUP_MARKER)).resolves.toContain('ignored');
+      await expect(fs.promises.access(path.join(destination, 'data', 'media-cache'))).rejects.toMatchObject({ code: 'ENOENT' });
+      await expect(read('data/symlinked/kept')).resolves.toBe('kept');
+      await expect(read('data/folder-named/kept')).resolves.toBe('kept');
+      await expect(read(`data/folder-named/${NO_BACKUP_MARKER}/x`)).resolves.toBe('kept');
+    } finally {
+      vi.restoreAllMocks();
+      await fs.promises.rm(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it.runIf(process.platform === 'linux')('refuses a kept file that is also linked from a folder left out of the backup', async () => {
+    const rootDir = await fs.promises.mkdtemp('/tmp/runtipi-backup-marked-');
+    const source = path.join(rootDir, 'source');
+    const logger = createLogger();
+    const manager = new BackupArchive(new FilesystemService(logger), logger);
+    try {
+      await writeFile(path.join(source, 'data', 'db'), 'live');
+      await writeFile(path.join(source, 'cache', NO_BACKUP_MARKER), '');
+      await fs.promises.link(path.join(source, 'data', 'db'), path.join(source, 'cache', 'db'));
+
+      await expect(manager.stageBackupDirectory(source, path.join(rootDir, 'backup', 'app-data'), 'app data')).rejects.toThrow(
+        'Failed to copy app data for backup',
+      );
     } finally {
       await fs.promises.rm(rootDir, { recursive: true, force: true });
     }
