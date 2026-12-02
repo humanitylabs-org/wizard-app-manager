@@ -1605,6 +1605,29 @@ try:
       apps = {a["id"]: a for a in json.load(open(os.path.expanduser("~/.wizard-os/apps.json"))).get("apps", [])}
   except (OSError, ValueError):
       apps = {}
+  # wizard-app-manager#1180: an update moves an installed Hermes only when the release pins exactly the lock's approved
+  # promotion (#1224: hermes_promotion.due -> hermes_lock.promoted) or WIZARD_HERMES_PROMOTION names it
+  # (hermes_lock.authorize). Otherwise (frozen lock, no promotion, a release on another pin) it leaves Hermes alone on
+  # purpose, so a Hermes on another recipe is drift then, not a failed update. The lock that gated the update is the
+  # pinned checkout's own (hermes_lock.load: wam/hermes-lock.json, then releases/); the fetched one is the fallback.
+  lock = {}
+  for lock_path in (os.path.join(wam_dir, "wam", "hermes-lock.json"), os.path.join(wam_dir, "releases", "hermes-lock.json"),
+                    pins_path + ".lock"):
+      try:
+          lock = json.load(open(lock_path))
+          break
+      except (OSError, ValueError):
+          continue
+  lock = lock if isinstance(lock, dict) else {}
+  promo = lock.get("promotion") if isinstance(lock.get("promotion"), dict) else {}
+  approved = bool(promo.get("id")) and lock.get("state") == "approved"
+  def pins_lock():   # hermes_lock._pins(rel, lock hermes, lock agent_recipe)
+      pin, recipe = lock.get("hermes") or {}, lock.get("agent_recipe") or {}
+      agent = (rel.get("default_apps") or {}).get("agent")
+      return isinstance(rel.get("hermes"), dict) and isinstance(agent, dict) and isinstance(pin, dict) \
+          and isinstance(recipe, dict) and all(rel["hermes"].get(k) == pin.get(k) for k in ("tag", "commit", "image")) \
+          and all(agent.get(k) == recipe.get(k) for k in ("app", "repo", "commit"))
+  hermes_moves = approved and (os.environ.get("WIZARD_HERMES_PROMOTION") == promo.get("id") or pins_lock())
   for slot, d in (rel.get("default_apps") or {}).items():
       if not d or (mode == "alongside" and d.get("alongside")):
           continue
@@ -1613,7 +1636,13 @@ try:
       check(f"default app {slot}", f"{app_id} {d.get('index_version')}",
             f"{app_id} {a.get('version')}" if a else f"{app_id} not installed", False)
       if d.get("commit"):   # stock: the store's commit may differ from the release's; shown as drift, not a failure
-          check(f"default app source {slot}", d["commit"], (a or {}).get("commit") or "not installed", not stock)
+          have = (a or {}).get("commit")
+          kept = app_id == "hermes-agent" and bool(have) and have != d["commit"] and not hermes_moves
+          check(f"default app source {slot}", d["commit"], have or "not installed", not stock and not kept)
+          if kept:
+              checks[-1]["remedy"] = ("kept on purpose: an update leaves an installed Hermes alone (shared Hermes lock)"
+                                      + (f"; WIZARD_HERMES_PROMOTION={promo['id']} moves it" if promo.get("id")
+                                         and lock.get("state") == "approved" else ""))
 except Exception as e:   # never leave a run without a record
     check("read-back", "completed", f"error: {type(e).__name__}: {e}"[:200], True)
 core_bad = [c for c in checks if c["core"] and not c["ok"]]
