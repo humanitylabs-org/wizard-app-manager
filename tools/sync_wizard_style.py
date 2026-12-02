@@ -72,7 +72,7 @@ def main():
         committed = subprocess.check_output(['git', '-C', str(args.source), 'show', f'{actual}:{src}'])
         if committed != (args.source / src).read_bytes():
             ap.error(src + ' has uncommitted changes')
-    lock = {'schema': 3, 'component': 'wizard-ui-appearance-v1', 'origin_repo': 'https://github.com/humanitylabs-org/wizard-os', 'revision': actual, 'source_thread': 'wizard_1791807054943_dc70b2bccb22', 'license': 'GPL-3.0-only', 'modified': False, 'files': {}}
+    lock = {'schema': 3, 'component': 'wizard-ui-appearance-v1', 'origin_repo': 'https://github.com/humanitylabs-org/wizard-os', 'revision': actual, 'source_thread': 'wizard_1791807054943_dc70b2bccb22', 'license': 'MIT', 'modified': False, 'files': {}}
     for src, dst in MAPPING.items():
         content = (args.source / src).read_bytes()
         (TEMPLATE / dst).write_bytes(content)

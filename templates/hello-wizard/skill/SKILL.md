@@ -3,7 +3,7 @@ name: hello-wizard
 description: Use when tracking habits or checking this app's tools.
 version: 0.2.0
 author: James DeFleur (defleur-agents), Hermes Agent
-license: GPL-3.0-only
+license: MIT
 platforms: [linux, macos]
 metadata:
   hermes:

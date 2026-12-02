@@ -3,7 +3,7 @@ name: wizard-builder
 description: Use when building, porting or changing apps for WizardOS (wizard.md packages).
 version: 0.3.0
 author: James DeFleur (defleur-agents), Hermes Agent
-license: GPL-3.0-only
+license: MIT
 platforms: [linux, macos]
 metadata:
   hermes:
@@ -61,6 +61,12 @@ fails, report the missing piece and repair with the Wizard installer, not a priv
    Finally ask: "is there a component here other apps could share?"
 6. **Stop rule.** Five failed `wam verify` runs in total ends the loop: stop and report what works, what fails (the
    last receipt) and the one decision or fix needed.
+
+## License: MIT (James, 21 Oct 2026)
+Code we write is MIT: `wam new` gives every app an MIT `LICENSE` (copyright Humanity Labs) and `license: MIT` in
+`wizard.md` and `skill/SKILL.md`. Keep it MIT. Only an app that bundles or links GPL code (copied GPL source, a GPL
+library it imports) takes that license; say in `NOTICE.md` which dependency carries it. Running an upstream GPL
+program in its own container does not make the wrapper GPL.
 
 ## Every app serves Try it switches (Miguel, 11 Nov 2026)
 Every app ships the switch contract from its first PR (wizard-os `docs/APP_SWITCHES.md`): `switches:` in `wizard.md`

@@ -6,7 +6,7 @@ type: service
 category: app
 version: 0.1.0
 summary: A list with groups, one item per line, done and undo, through a screen, documented HTTP API and MCP.
-license: GPL-3.0-only
+license: MIT
 source: https://github.com/humanitylabs-org/wizard-app-manager
 runtime:
   kind: runtipi
