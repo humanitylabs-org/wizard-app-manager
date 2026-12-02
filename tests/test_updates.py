@@ -67,6 +67,29 @@ def test_unpinned_box_never_reports_or_applies_an_update_unless_forced(tmp_path)
     assert updates.apply(h, base, _ok_runner(calls), force=True)["started"] is True and len(calls) == 1
 
 
+def test_follows_main_is_reported_only_for_an_unpinned_box_whose_job_reported_in_recently(tmp_path):
+    """wizard-ux#2296: Settings says "Follows main automatically" instead of showing update controls that do nothing."""
+    h = tmp_path / "wos"; h.mkdir()
+    base = _base(tmp_path, "0.3.16")
+    st = updates.status(h, base)
+    assert st["unpinned"] is True and st["follows_main"] is None          # nothing reports in: updated by hand
+    now = time.time()
+    (h / "follow-main.json").write_text(json.dumps({"ref": "main", "at": now - 3600}))
+    assert updates.status(h, base)["follows_main"] == {"ref": "main", "at": int(now - 3600)}
+    iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 7200))
+    (h / "follow-main.json").write_text(json.dumps({"at": iso}))
+    assert updates.follows_main(h, now)["ref"] == "main"
+    (h / "follow-main.json").write_text(json.dumps({"ref": "main", "at": now - 4 * 86400}))   # stopped reporting
+    assert updates.status(h, base)["follows_main"] is None
+    for bad in ('{"at": true}', '{"at": "soon"}', '{"at": NaN}', '{"at": Infinity}', '[]', 'not json'):
+        (h / "follow-main.json").write_text(bad)
+        assert updates.follows_main(h, now) is None
+    (h / "follow-main.json").write_text(json.dumps({"ref": "main", "at": now}))
+    _pin(h, "0.3.15")                                                       # a pinned box never follows main
+    st = updates.status(h, base)
+    assert st["unpinned"] is False and st["follows_main"] is None and updates.follows_main(h) is None
+
+
 def test_latest_is_cached_about_ten_minutes(tmp_path, monkeypatch):
     clock = [1000.0]
     hits = []
