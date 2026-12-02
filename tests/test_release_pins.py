@@ -398,6 +398,37 @@ def test_an_asked_for_hermes_move_that_did_not_happen_still_fails(box):
     assert f"FAIL  default app source agent: {old}" in p.stdout
 
 
+def _pin_the_lock(box, state=None):
+    """The fixture release pins exactly the lock's Hermes and agent recipe, like every real release does."""
+    lock = json.loads((box["rel"] / "hermes-lock.json").read_text())
+    if state:
+        lock["state"] = state
+        (box["rel"] / "hermes-lock.json").write_text(json.dumps(lock))
+    release = json.loads((box["rel"] / "9.9.9.json").read_text())
+    release["hermes"] = lock["hermes"]
+    (box["rel"] / "9.9.9.json").write_text(json.dumps(release))
+    return lock
+
+
+def test_an_approved_promotion_the_update_should_have_moved_still_fails(box):
+    """#1224: an ordinary update moves Hermes to the lock's approved promotion the release pins, so a box still on
+    an older recipe after it is a failed move, not a Hermes kept on purpose."""
+    lock = _pin_the_lock(box)
+    old = lock["previous"][0]["agent_recipe"]["commit"]
+    p, rec = box["run"](APPS_JSON=_agent_on(box, old))
+    assert p.returncode == 1 and rec["status"] == "mismatch", p.stdout + p.stderr
+    assert f"FAIL  default app source agent: {old}" in p.stdout
+
+
+def test_a_frozen_lock_keeps_hermes_and_the_update_reads_back_as_drift(box):
+    """#1180: with the lock frozen an update leaves Hermes alone even though the release pins the newer recipe."""
+    lock = _pin_the_lock(box, state="frozen")
+    old = lock["previous"][0]["agent_recipe"]["commit"]
+    p, rec = box["run"](APPS_JSON=_agent_on(box, old))
+    assert p.returncode == 0 and rec["status"] == "drift", p.stdout + p.stderr
+    assert f"DRIFT  default app source agent: {old}" in p.stdout
+
+
 def test_a_missing_hermes_still_fails(box):
     apps = json.loads(json.dumps(box["apps"]))
     del apps["apps"][2]

@@ -1605,9 +1605,11 @@ try:
       apps = {a["id"]: a for a in json.load(open(os.path.expanduser("~/.wizard-os/apps.json"))).get("apps", [])}
   except (OSError, ValueError):
       apps = {}
-  # wizard-app-manager#1180: an update leaves an installed Hermes alone on purpose unless WIZARD_HERMES_PROMOTION names
-  # the lock's approved promotion (cli.release_updates -> hermes_lock.authorize skips it otherwise), so a Hermes on any
-  # other recipe is drift then, not a failed update. Same lock as the run fetched; the vendored copy is the fallback.
+  # wizard-app-manager#1180: an update moves an installed Hermes only when the release pins exactly the lock's approved
+  # promotion (#1224: hermes_promotion.due -> hermes_lock.promoted) or WIZARD_HERMES_PROMOTION names it
+  # (hermes_lock.authorize). Otherwise (frozen lock, no promotion, a release on another pin) it leaves Hermes alone on
+  # purpose, so a Hermes on another recipe is drift then, not a failed update. Same lock as the run fetched; the
+  # vendored copy is the fallback.
   lock = {}
   for lock_path in (pins_path + ".lock", os.path.join(wam_dir, "wam", "hermes-lock.json")):
       try:
@@ -1617,8 +1619,14 @@ try:
           continue
   lock = lock if isinstance(lock, dict) else {}
   promo = lock.get("promotion") if isinstance(lock.get("promotion"), dict) else {}
-  hermes_moves = bool(promo.get("id")) and lock.get("state") == "approved" \
-      and os.environ.get("WIZARD_HERMES_PROMOTION") == promo.get("id")
+  approved = bool(promo.get("id")) and lock.get("state") == "approved"
+  def pins_lock():   # hermes_lock._pins(rel, lock hermes, lock agent_recipe)
+      pin, recipe = lock.get("hermes") or {}, lock.get("agent_recipe") or {}
+      agent = (rel.get("default_apps") or {}).get("agent")
+      return isinstance(rel.get("hermes"), dict) and isinstance(agent, dict) and isinstance(pin, dict) \
+          and isinstance(recipe, dict) and all(rel["hermes"].get(k) == pin.get(k) for k in ("tag", "commit", "image")) \
+          and all(agent.get(k) == recipe.get(k) for k in ("app", "repo", "commit"))
+  hermes_moves = approved and (os.environ.get("WIZARD_HERMES_PROMOTION") == promo.get("id") or pins_lock())
   for slot, d in (rel.get("default_apps") or {}).items():
       if not d or (mode == "alongside" and d.get("alongside")):
           continue
