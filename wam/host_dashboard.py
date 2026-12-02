@@ -159,8 +159,11 @@ def _systemctl(*args: str) -> subprocess.CompletedProcess:
 
 
 def ensure(wizard_home: Path, runtipi_root: Path, store: str, installed: set[str], hermes: str | None,
-           hermes_home: str, write_user_env, unit_dir: Path | None = None, apply: bool = True) -> dict:
-    """Run the dashboard and point every consumer app at it. Returns {state, ...}; `changed_apps` need an update."""
+           hermes_home: str, write_user_env, unit_dir: Path | None = None, apply: bool = True,
+           only: set[str] | None = None) -> dict:
+    """Run the dashboard and point every consumer app at it. Returns {state, ...}; `changed_apps` need an update.
+    `only`: point just these apps at it (an install points the app it installs; the owner's other apps keep their
+    app.env byte for byte, chatgpt-connection#22). `wam alongside` still points every consumer."""
     apps = consumers(runtipi_root, store, installed)
     if not apps:
         return {"state": "skipped", "note": "no installed app signs in through the agent's dashboard"}
@@ -195,6 +198,8 @@ def ensure(wizard_home: Path, runtipi_root: Path, store: str, installed: set[str
         applied.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         applied.write_text(env_sha + "\n")
     for app_id, url_vars in apps.items():
+        if only is not None and app_id not in only:
+            continue
         want = {PASSWORD_VAR: creds[PASSWORD_VAR], "HERMES_DASHBOARD_BASIC_AUTH_USERNAME":
                 creds.get("HERMES_DASHBOARD_BASIC_AUTH_USERNAME") or USER, **{v: url for v in url_vars}}
         p = runtipi_root / "user-config" / store / app_id / "app.env"
