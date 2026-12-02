@@ -543,12 +543,23 @@ def test_pointer_offline_caps_ci_release_against_mirrored_feed(mirror):
 H = 3600
 
 
+def _enabled_timer(units):
+    """What `systemctl --user enable` leaves: the unit file plus its timers.target.wants link."""
+    (units / 'timers.target.wants').mkdir(parents=True, exist_ok=True)
+    (units / f'{ps.UNIT}.timer').write_text('x')
+    link = units / 'timers.target.wants' / f'{ps.UNIT}.timer'
+    if not link.is_symlink():
+        link.symlink_to(units / f'{ps.UNIT}.timer')
+
+
 @pytest.fixture
 def owner(mirror, tmp_path, monkeypatch):
     """A box like James's: /reports/wizard-os/ is served from a Hermes home's private owner feed, which already
     serves the shared signed build at versionCode 122 (0.10.58)."""
     monkeypatch.setenv('HERMES_HOME', str(tmp_path / 'hermes'))
     monkeypatch.setattr(Path, 'home', lambda: tmp_path / 'nobody')
+    units = tmp_path / 'nobody/.config/systemd/user'    # the hourly timer is installed (WAM#1242 tests take it away)
+    _enabled_timer(units)
     d = tmp_path / 'hermes' / ps.OWNER_FEED
     d.mkdir(parents=True)
     (d / 'wizard-os-0.10.58.apk').write_bytes(b'old owner bytes')
@@ -686,8 +697,7 @@ def test_doctor_flags_a_mirror_that_stopped_running(owner, tmp_path):
     units = tmp_path / 'units'
     row = ps.doctor_row(owner.home, now=0, unit_dir=units)      # owner feed, no timer: it can never move
     assert row[1] is False and '--ensure-timer' in row[2]
-    units.mkdir()
-    (units / 'wizard-phone-sync.timer').write_text('x')
+    _enabled_timer(units)
     os.utime(units / 'wizard-phone-sync.timer', (0, 0))
     assert ps.doctor_row(owner.home, now=1 * H, unit_dir=units) is None   # just installed: first tick pending
     assert ps.doctor_row(owner.home, now=4 * H, unit_dir=units)[1] is False
@@ -714,7 +724,7 @@ def test_doctor_is_quiet_on_a_box_without_a_phone_feed(mirror, tmp_path, monkeyp
 
 def test_a_feed_held_back_by_the_box_snapshot_gate_is_reported(owner):
     _at(owner, 124, '0.10.60')
-    (owner.home / 'release.json').unlink()      # installed snapshot unknown: the mirror admits nothing
+    (owner.home / 'release.json').write_text(json.dumps({'status': 'pinned', 'release': '0.3.39'}))   # below the minimum
     assert owner.go(0) == 'skipped:min_box_snapshot owner:skipped:no_mirror'
     assert owner.go(1 * H).endswith('behind:mirror,owner')
     assert len(owner.told) == 2 and all('skipped:min_box_snapshot' in m for _, m in owner.told)
@@ -880,3 +890,141 @@ def test_bad_newest_tester_build_falls_back_to_the_one_before(mirror):
     assert run(tester=True, seen=seen) == 'updated:versionCode=79'
     assert (mirror.feed / 'wizard-os-0.10.15.apk').read_bytes() == good
     assert seen['rejected'] == ['0.10.16 (unavailable_or_invalid)'] and seen['tester'] == '0.10.16'
+
+
+# ---- WAM#1242: a box that follows main (no snapshot receipt) still gets phone releases ----
+
+def _tester_on_owner(owner, version='0.10.60', code=124):
+    """Pointer at 0.10.58 (122, what the owner feed serves) and a newer tester build, read like a For testers box."""
+    _at(owner, 122, '0.10.58')
+    run = _tester(owner, version=version, code=code)
+    return lambda now: ps.run(owner.home, owner.root, now=now, notify=lambda t, m: owner.told.append((t, m)) or True,
+                              pointer_url=owner.url, fixture=True, tester=ps.tester_builds_on(owner.home),
+                              releases_url=owner.url.rsplit('/', 1)[0] + '/releases')
+
+
+def test_box_following_main_mirrors_the_tester_build_and_promotes_the_owner_feed(owner):
+    (owner.home / 'release.json').unlink()                      # follows main: no box snapshot receipt
+    (owner.home / 'updates.json').write_text('{"channel": "latest"}')   # For testers
+    assert ps.box_snapshot(owner.home) == ((Path(ps.__file__).parents[1] / 'releases/latest').read_text().strip(), True)
+    go = _tester_on_owner(owner)
+    assert go(0) == 'updated:versionCode=124 tester-newest:0.10.60 owner:updated:versionCode=124'
+    feed = json.loads((owner.owner / 'latest.json').read_text())
+    assert (feed['versionName'], feed['versionCode']) == ('0.10.60', 124)
+    assert (owner.owner / 'wizard-os-0.10.60.apk').read_bytes() == owner.state['tester_apk']
+    assert go(1 * H) == 'unchanged tester-newest:0.10.60 owner:unchanged'
+    assert owner.told == []
+
+
+def test_box_with_an_unpinned_receipt_follows_main_too(mirror):
+    (mirror.home / 'release.json').write_text(json.dumps({'status': 'unpinned', 'reason': 'WAM_REF'}))
+    assert mirror.run() == 'updated:versionCode=78'
+
+
+def test_main_box_is_measured_by_the_release_its_code_carries(mirror, monkeypatch, tmp_path):
+    (mirror.home / 'release.json').unlink()
+    old = tmp_path / 'latest'
+    old.write_text('0.3.39\n')                                  # an old checkout, below the minimum: still refused
+    monkeypatch.setattr(ps, 'CODE_RELEASE', old)
+    assert ps.box_snapshot(mirror.home) == ('0.3.39', True)
+    assert mirror.run() == 'skipped:min_box_snapshot'
+    old.write_text('0.3.40\n')
+    assert mirror.run() == 'updated:versionCode=78'
+    monkeypatch.setattr(ps, 'CODE_RELEASE', tmp_path / 'missing')   # can't tell: main is newer than every snapshot
+    mirror.pointer.update(versionCode=79, versionName='0.10.15', min_box_snapshot='9.0.0')
+    assert ps.box_snapshot(mirror.home) == (None, True)
+    assert mirror.run() == 'updated:versionCode=79'
+
+
+@pytest.mark.parametrize('receipt', [{'status': 'install-failed', 'release': '0.3.500'},
+                                     {'status': 'mismatch', 'release': '0.3.500'}, 'not json'])
+def test_a_snapshot_box_without_a_read_back_release_is_still_refused(mirror, receipt):
+    (mirror.home / 'release.json').write_text(receipt if isinstance(receipt, str) else json.dumps(receipt))
+    assert ps.box_snapshot(mirror.home) == (None, False)
+    assert mirror.run() == 'skipped:min_box_snapshot'
+    assert not mirror.feed.exists()
+
+
+def test_snapshot_box_below_the_minimum_is_still_refused_with_a_tester_build(owner):
+    (owner.home / 'release.json').write_text(json.dumps({'status': 'pinned', 'release': '0.3.39'}))
+    (owner.home / 'updates.json').write_text('{"channel": "latest"}')
+    go = _tester_on_owner(owner)
+    assert go(0) == 'skipped:min_box_snapshot tester-newest:0.10.60 owner:skipped:no_mirror'
+    assert json.loads((owner.owner / 'latest.json').read_text())['versionCode'] == 122
+
+
+def test_snapshot_gate_three_hours_with_the_owner_feed_behind_is_a_stuck_feed(owner):
+    (owner.home / 'release.json').write_text(json.dumps({'status': 'pinned', 'release': '0.3.39'}))
+    _at(owner, 123, '0.10.59')                          # one release ahead of the owner feed (122)
+    for hour in (0, 1, 2):                              # (the empty mirror is told sooner: 123 releases behind)
+        assert 'owner' not in owner.go(hour * H).split('owner:skipped:no_mirror', 1)[1]
+    assert not any('private update feed' in m for _, m in owner.told)
+    assert owner.go(3 * H).endswith('behind:mirror,owner')
+    mine = [m for _, m in owner.told if 'private update feed' in m]
+    assert len(mine) == 1 and '0.10.58' in mine[0] and '0.10.59 is out' in mine[0] and 'skipped:min_box_snapshot' in mine[0]
+    row = ps.doctor_row(owner.home, now=3 * H, unit_dir=owner.home)
+    assert row[1] is False
+
+
+def test_missing_timer_fails_doctor_even_after_runs(owner, tmp_path):
+    units = tmp_path / 'units'
+    owner.go(0)                                          # a run finished (e.g. by hand), but no timer
+    row = ps.doctor_row(owner.home, now=0, unit_dir=units)
+    assert row[1] is False and 'not installed' in row[2] and '--ensure-timer' in row[2]
+    (units / 'wizard-phone-sync.timer').parent.mkdir()
+    (units / 'wizard-phone-sync.timer').write_text('x')               # written but never enabled: still missing
+    assert ps.doctor_row(owner.home, now=0, unit_dir=units)[1] is False
+    _enabled_timer(units)
+    assert ps.doctor_row(owner.home, now=0, unit_dir=units)[1] is True
+
+
+def test_missing_timer_fails_doctor_on_a_mirror_only_box(mirror, tmp_path, monkeypatch):
+    monkeypatch.setattr(ps, 'owner_feed_dirs', lambda home: [])
+    units = tmp_path / 'units'
+    assert ps.doctor_row(mirror.home, now=0, unit_dir=units, runtipi_root=mirror.root) is None   # no feed yet
+    assert mirror.run() == 'updated:versionCode=78'
+    row = ps.doctor_row(mirror.home, now=0, unit_dir=units, runtipi_root=mirror.root)
+    assert row[1] is False and 'not installed' in row[2]
+
+
+def test_hourly_tick_puts_a_missing_timer_back_and_tells_the_owner_once(owner, tmp_path):
+    units, told, calls = tmp_path / 'units', [], []
+    def runner(argv, **k):   # systemctl: `enable` makes the timers.target.wants link
+        calls.append(argv)
+        if 'enable' in argv:
+            _enabled_timer(units)
+        return SimpleNamespace(returncode=0)
+    tell = lambda t, m: told.append((t, m)) or True
+    out = ps.timer_tick(owner.home, owner.root, unit_dir=units, runner=runner, now=0, notify=tell)
+    assert out == {'timer': 'repaired', 'told': True}
+    assert (units / 'wizard-phone-sync.timer').is_file() and ['systemctl', '--user', 'enable', '--now', 'wizard-phone-sync.timer'] in calls
+    assert len(told) == 1 and told[0][0] == 'Phone app updates were not being checked' and 'set up again' in told[0][1]
+    assert ps.timer_tick(owner.home, owner.root, unit_dir=units, runner=runner, notify=tell) == {'timer': 'ok'}
+    assert len(told) == 1 and 'told_timer' not in json.loads((owner.home / ps.STATE).read_text())
+
+
+def test_hourly_tick_tells_once_when_the_timer_cannot_be_set_up(owner, tmp_path):
+    units, told = tmp_path / 'units', []
+    runner = lambda argv, **k: SimpleNamespace(returncode=1)
+    tell = lambda t, m: told.append((t, m)) or True
+    assert ps.timer_tick(owner.home, owner.root, unit_dir=units, runner=runner, notify=tell) == {'timer': 'missing', 'told': True}
+    assert ps.timer_tick(owner.home, owner.root, unit_dir=units, runner=runner, notify=tell) == {'timer': 'missing'}
+    assert len(told) == 1 and '--ensure-timer' in told[0][1]
+
+
+def test_hourly_tick_leaves_a_box_without_a_phone_feed_alone(mirror, tmp_path, monkeypatch):
+    monkeypatch.setattr(ps, 'owner_feed_dirs', lambda home: [])
+    told = []
+    out = ps.timer_tick(mirror.home, mirror.root, unit_dir=tmp_path / 'units', runner=None, notify=lambda *a: told.append(a))
+    assert out == {'timer': 'no_feed'} and told == [] and not (tmp_path / 'units').exists()
+
+
+def test_app_update_tick_runs_the_phone_timer_check(monkeypatch):
+    seen = []
+    monkeypatch.setattr(ps, 'timer_tick', lambda *a, **k: seen.append(1) or {'timer': 'ok'})
+    from wam import app_updates, switch_feedback, human_handoff
+    monkeypatch.setattr(switch_feedback, 'tick', lambda *a, **k: {})
+    monkeypatch.setattr(human_handoff, 'tick', lambda *a, **k: {})
+    monkeypatch.setattr(app_updates, 'apply_if_auto', lambda *a, **k: {'started': False})
+    assert cli.main(['app-updates', '--apply-if-auto']) == 0
+    assert seen == [1]

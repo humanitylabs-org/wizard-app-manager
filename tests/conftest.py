@@ -117,6 +117,16 @@ def _no_real_human_handoff(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_phone_timer(request, monkeypatch):
+    """The hourly tick's phone-sync timer check (WAM#1242) never reads the real box or runs systemctl in tests;
+    tests/test_phone_sync.py tests the module itself."""
+    if request.module.__name__.endswith("test_phone_sync"):
+        return
+    from wam import phone_sync
+    monkeypatch.setattr(phone_sync, "timer_tick", lambda *a, **k: {"timer": "no_feed"})
+
+
+@pytest.fixture(autouse=True)
 def _no_real_private_first_download(monkeypatch):
     """`wam private-first on` starts a detached `wam prefetch --private-first` (WAM#836); a test never does.
     tests/test_recommended.py keeps its own reference to the real function to test it with a fake Popen."""
