@@ -73,6 +73,11 @@ def _no_real_host_dashboard(request, tmp_path, monkeypatch):
     monkeypatch.setattr(session_mounts, "_systemctl", lambda *a: type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})())
     monkeypatch.setattr(session_mounts, "ensure_timer",
                         lambda home, root, on, unit_dir=None: real_timer(home, root, on, unit_dir or units))
+    # Same for the hourly For testers update timer (#1247): temp unit folder, never the real systemctl.
+    from wam import updates as _upd
+    real_tester = _upd.ensure_tester_timer
+    monkeypatch.setattr(_upd, "ensure_tester_timer", lambda home=None, unit_dir=None, systemctl=True:
+                        real_tester(home, unit_dir or units, False))
     # Gateway keys (#387) run after every registry write: never read or write the real runtipi container's files.
     class _NoRuntipiFiles:
         def __init__(self, root):

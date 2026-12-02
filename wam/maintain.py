@@ -8,8 +8,8 @@
 
 One run, in order: (1) backups: `wam backup` keeps its own schedule and lock; this run catches up a missed backup
 and reports whether the last one succeeded and was read back; (2) OS security patches (wam/os_patch.py: any Linux,
-through its own package manager and security channel); (3) the owner's Automatic WizardOS update (stable releases
-only; this timer replaces the separate 03:30 one). Hermes updates stay explicit (`wam hermes update`). History goes
+through its own package manager and security channel); (3) the owner's Automatic WizardOS update (this timer replaces
+the separate 03:30 one; For testers boxes also get an hourly check, wam/updates.py TESTER_UNIT, #1247). Hermes updates stay explicit (`wam hermes update`). History goes
 to ~/.wizard-os/maintenance and Home > Resources > Health.
 
 OS security setting (~/.wizard-os/maintenance.json, kept across reinstalls; the installer never writes it):

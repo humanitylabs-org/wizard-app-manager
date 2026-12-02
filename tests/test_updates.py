@@ -145,7 +145,8 @@ def test_a_box_that_always_automatic_moved_to_auto_stays_automatic_and_ask_me_is
     (h / "updates.json").write_text(json.dumps({"mode": "auto", "channel": "latest"}))   # as #465 left it
     st = updates.status(h, _base(tmp_path, "0.3.8"))
     assert st["mode"] == "auto" and st["chosen"] is True and "always_auto" not in st
-    assert updates.ensure_timer(h, ud, systemctl=False) == {"mode": "auto", "timer": True}
+    # For testers + Automatic: the nightly timer plus the hourly tester timer (#1247)
+    assert updates.ensure_timer(h, ud, systemctl=False) == {"mode": "auto", "timer": True, "testers_hourly": True}
     assert json.loads((h / "updates.json").read_text()) == {"mode": "auto", "channel": "latest"}
     res = updates.set_mode("ask", h, ud, systemctl=False)
     assert res == {"mode": "ask", "chosen": True} and "note" not in res
