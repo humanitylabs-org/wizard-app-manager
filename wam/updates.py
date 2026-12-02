@@ -27,6 +27,9 @@ failure and then runs the full installer anyway. `status()["quick"]` says which 
 An unpinned box (no release in release.json: a developer checkout, WAM_REF, or a box from before releases) is
 "updated by hand": it never reports an update and refuses to apply one unless explicitly forced, so neither the
 Update button nor Automatic can move a developer box onto stable pins.
+Whatever keeps such a box on main by itself (a developer's own follow-main job) reports in by writing
+<home>/follow-main.json {"ref": "main", "at": <epoch seconds or ISO time>} after each run; status() then says
+`follows_main` while that is recent, so Settings can tell the owner what really updates the box (wizard-ux#2296).
 """
 from __future__ import annotations
 
@@ -436,6 +439,31 @@ def _request_age(doc: dict, now: float) -> float | None:
         return None
 
 
+FOLLOW_MAIN = "follow-main.json"
+FOLLOW_MAIN_FRESH = 3 * 86400     # a follow-main job that hasn't reported in for 3 days no longer counts
+
+
+def follows_main(home: Path | None = None, now: float | None = None) -> dict | None:
+    """{ref, at} when an unpinned box's follow-main job reported in recently (FOLLOW_MAIN), else None.
+    Only a box with no installed release can follow main: a pinned box always answers None."""
+    if installed(home) is not None:
+        return None
+    doc = _read_status(_home(home) / FOLLOW_MAIN) or {}
+    at = doc.get("at")
+    if isinstance(at, str):
+        try:
+            at = datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return None
+    if isinstance(at, bool) or not isinstance(at, (int, float)):
+        return None
+    age = (time.time() if now is None else now) - at
+    if age > FOLLOW_MAIN_FRESH or age < -3600:
+        return None
+    ref = doc.get("ref")
+    return {"ref": ref if isinstance(ref, str) and ref else "main", "at": int(at)}
+
+
 def host_pending(home: Path | None = None, now: float | None = None) -> dict | None:
     """The owner's Update now, waiting for the host to copy the disk and start it (request_host_apply)."""
     doc = _read_status(_home(home) / HOST_REQUEST)
@@ -536,6 +564,8 @@ def status(home: Path | None = None, base: str | None = None, fresh: bool = Fals
     return {"mode": mode(home), "chosen": _choice(home) is not None, "channel": chan, "installed": have,
             "latest": want, "stable": stable,
             "update_available": newer or retry is not None, "unpinned": unpinned, "checked": want is not None,
+            # An unpinned box that something keeps on main reported in recently (FOLLOW_MAIN), else None.
+            "follows_main": follows_main(home) if unpinned else None,
             "installing": run == "running",
             # Health is independent of whether a release pointer is reachable/newer (wizard-os#90).
             "interrupted": run == "interrupted",
