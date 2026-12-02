@@ -78,7 +78,7 @@ def installer_script(env: str = "", url: str | None = None) -> str:
             f'curl -fsSL --retry 4 --retry-delay 2 -o "$t" {u} || exit; '
             f'{env}bash -s start < "$t"')
 UNIT = "wizard-os-update"
-TESTER_UNIT = "wizard-os-update-testers"   # every 30 minutes, only on Automatic + For testers (latest) Linux boxes (#1247)
+TESTER_UNIT = "wizard-os-update-testers"   # every 30 min, only Automatic + For testers Linux boxes (#1247)
 VERSION = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+-]{0,40}")
 CACHE_SECONDS = 600           # a shell polling for "Update available" stays cheap (one fetch per ~10 minutes)
 MISS_SECONDS = 60             # an unreachable stable pointer is retried sooner
@@ -899,8 +899,8 @@ def tester_timer_due(home: Path | None = None) -> bool:
 
 
 def ensure_tester_timer(home: Path | None = None, unit_dir: Path | None = None, systemctl: bool = True) -> dict:
-    """Install and enable the half-hourly tester timer while tester_timer_due, remove it otherwise (Ask me, For everyone,
-    a Mac-run box). Writes unit files only when they differ."""
+    """Install and enable the half-hourly tester timer while tester_timer_due, remove it otherwise (Ask me, For
+    everyone, a Mac-run box). Writes unit files only when they differ."""
     ud = unit_dir or Path.home() / ".config/systemd/user"
     files = _tester_timer_files(ud, str(Path.home() / ".local/bin/wam"))
     run = _systemctl(systemctl)
@@ -924,7 +924,7 @@ def ensure_tester_timer(home: Path | None = None, unit_dir: Path | None = None, 
 
 
 def _tester_hold(home: Path) -> str | None:
-    """Why the half-hourly tester tick must not start an update now (the same holds the nightly run checks), else None."""
+    """Why the tester tick must not start an update now (the same holds the nightly run checks), else None."""
     from . import maintain
     try:
         if maintain.restore_paused(home):
