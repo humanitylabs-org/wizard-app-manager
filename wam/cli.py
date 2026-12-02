@@ -520,15 +520,15 @@ def install(c: Config, app_id: str, given: dict[str, str] | None = None, wait: b
         from . import agent_runtime as _ar   # wizard-agent-service#582: keep the runtime helper's socket block
         _ar.sync_app(None, c.runtipi_root, STORE, app_id, wizard_home=c.home)
     from . import store_move
-    moved = None
-    if not missing:
-        # The same app from another App Store (e.g. `wizard-chatgpt:core`): it moves over right before the install
-        # (its port, settings and data), so the owner keeps a sign-in and nothing runs twice (chatgpt-connection#22).
-        try:
-            moved = store_move.plan(rt, app_id, STORE)
-        except store_move.MoveError as e:
-            raise SystemExit(f"{app_id} not installed: {e}") from None
-        form = store_move.form_with(moved, form)
+    # The same app from another App Store (e.g. `wizard-chatgpt:core`): it moves over right before the install (its
+    # port, settings and data), so the owner keeps a sign-in and nothing runs twice (chatgpt-connection#22).
+    try:
+        moved = store_move.plan(rt, app_id, STORE)
+    except store_move.MoveError as e:
+        raise SystemExit(f"{app_id} not installed: {e}") from None
+    form = store_move.form_with(moved, form)
+    if moved:   # a required setting the old copy already has is not missing
+        missing = [m for m in missing if not str(form.get(m.split(" ", 1)[0], "")).strip()]
     if "port" not in form:
         # The recipe's default port may already be taken on this box (e.g. two test apps both default to 8799):
         # Runtipi then fails `compose up` with "port is already allocated". Pick the next free one instead.

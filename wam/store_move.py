@@ -51,7 +51,11 @@ def plan(rt, app_id: str, store: str) -> dict | None:
     rows = copies(rt, app_id, store)
     if not rows:
         return None
-    row = next((r for r in rows if r["status"] == "running"), rows[0])
+    if len(rows) > 1:
+        # Which one holds the owner's data is not ours to guess, and any copy left running would run beside the new one.
+        raise MoveError(f"{app_id} is installed from {len(rows)} other stores ({', '.join(r['urn'] for r in rows)}); "
+                        "remove the ones you don't use first")
+    row = rows[0]
     if row["status"] not in ("running", "stopped"):
         raise MoveError(f"{row['urn']} is {row['status']}; install {app_id} again when it is running or stopped")
     full = (rt.app(row["urn"]) or {}).get("app") or {}
@@ -146,25 +150,29 @@ def form_with(moved: dict | None, form: dict) -> dict:
 
 
 def undo(rt, moved: dict | None) -> None:
-    """The install did not happen: the old copy gets its port back and runs again if it ran before."""
+    """The install did not happen: the old copy gets its port back and runs again if it ran before. Every step is tried
+    on its own, so one that fails (a busy disk, Runtipi restarting) never keeps the old copy stopped."""
     if not moved:
         return
-    try:
-        if moved.get("dst"):
-            # Never leave a copy of a sign-in behind that the old copy goes on renewing: a later install would start
-            # with an already-used refresh token.
-            ar._sh('rm -rf "$1"', moved["dst"] + "/data")
-        if moved.get("generated"):
-            ar._sh('rm -f "$1"', moved["generated"])
-        if moved.get("env"):
-            if moved.get("env_before") is not None:
-                ar.rt_write(moved["env"], moved["env_before"], "600")
-            else:
-                ar._sh('rm -f "$1"', moved["env"])
-        if moved.get("parked") and moved.get("port"):
-            rt.req("PATCH", f"/app-lifecycle/{moved['from']}/update-config",
-                   {**(moved.get("config") or {}), "port": int(moved["port"])}, timeout=120)
-        if moved.get("was") == "running":
-            rt.start(moved["from"])
-    except Exception:  # noqa: BLE001 - best effort; the old copy's data was never touched
-        pass
+
+    def step(fn):
+        try:
+            fn()
+        except Exception:  # noqa: BLE001 - best effort per step; the old copy's own data is never touched
+            pass
+    if moved.get("dst"):
+        # Never leave a copy of a sign-in behind that the old copy goes on renewing: a later install would start
+        # with an already-used refresh token.
+        step(lambda: ar._sh('rm -rf "$1"', moved["dst"] + "/data"))
+    if moved.get("generated"):
+        step(lambda: ar._sh('rm -f "$1"', moved["generated"]))
+    if moved.get("env"):
+        if moved.get("env_before") is not None:
+            step(lambda: ar.rt_write(moved["env"], moved["env_before"], "600"))
+        else:
+            step(lambda: ar._sh('rm -f "$1"', moved["env"]))
+    if moved.get("parked") and moved.get("port"):
+        step(lambda: rt.req("PATCH", f"/app-lifecycle/{moved['from']}/update-config",
+                            {**(moved.get("config") or {}), "port": int(moved["port"])}, timeout=120))
+    if moved.get("was") == "running":
+        step(lambda: rt.start(moved["from"]))
