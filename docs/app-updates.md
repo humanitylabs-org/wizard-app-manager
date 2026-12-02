@@ -9,7 +9,11 @@ reached new installs only; existing boxes (including the publisher's own) kept t
 1. **Check.** Runtipi's own update check: the index store re-reads each installed app's listing, and a new commit is
    always a newer `tipi_version`, so a publisher never has to remember to bump it.
 2. **Update, one app at a time,** through the normal `app_update` path: Runtipi backup of the app's data, recipe and
-   settings first, the same owner gate for new host access, networks reconciled.
+   settings first, the same owner gate for new host access, networks reconciled. A folder in the app's data that holds
+   a regular file named `.wizard-no-backup` is a cache the app can rebuild: Runtipi's backups leave it out (the copy
+   made while the app runs, the stopped copy and the hard-link scan), so an update never walks it while the app is
+   stopped (wizard-messenger#563; `NO_BACKUP_MARKER` in backup-archive.ts). The app's data folder itself is never left
+   out, and a file also linked from such a folder counts as linked from outside (the backup refuses it).
 3. **Verify.** The app is back in the state it was in (running or stopped), its version moved, no container restarts
    and no fewer containers run than before (after a 20 s settle), and its declared `health` URL or MCP endpoint
    answers within 90 s. That last check applies only when the endpoint answered just before the update: an app whose
