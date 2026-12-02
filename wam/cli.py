@@ -583,8 +583,13 @@ def install(c: Config, app_id: str, given: dict[str, str] | None = None, wait: b
         alongside.set_service_active(c.home, True)   # the agent's gateway now lives on the Agent Service
     # A failed install (e.g. an image that can't be pulled) deletes the app record, so "missing" means failed:
     # stop waiting then instead of polling for the full timeout.
-    # A move from another store always waits: a failure must put the old copy back.
-    status = rt.wait_status(urn, {"running", "stopped", "missing"}) if wait or moved else "installing"
+    # A move from another store always waits, as long as the App Manager may take (a slow pull): a failure must put
+    # the old copy back.
+    status = rt.wait_status(urn, {"running", "stopped", "missing"}, *((update_wait_s(c),) if moved else ())) \
+        if wait or moved else "installing"
+    if moved and status not in ("running", "stopped", "missing"):
+        print(f"note: {app_id} is still {status}; {moved['from']} stays stopped and parked. If the install fails, "
+              f"start it again with `wam app start` after giving it back its port", file=sys.stderr)
     if status == "missing":
         network_step(c, rt)   # the App Manager removed it: drop its planned networks, links and override block
         if moved:

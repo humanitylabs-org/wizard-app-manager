@@ -100,6 +100,30 @@ def test_a_failed_copy_puts_the_old_copy_back(box, monkeypatch):
     assert rt.rows["wizard-chatgpt:core"] == {"status": "running", "port": 18801}
 
 
+def test_settings_merge_into_values_the_install_already_wrote(box):
+    pre = box / "user-config" / "wizardapps" / "wizard-chatgpt" / "app.env"
+    pre.parent.mkdir(parents=True)
+    pre.write_text("WIZARD_TRUSTED_HOSTS=box.example.ts.net\nWIZARD_CHATGPT_PASSWORD=new\n")
+    old_env = box / "user-config" / "core" / "wizard-chatgpt" / "app.env"
+    old_env.write_text("WIZARD_CHATGPT_PASSWORD=owner-page-password\nWIZARD_CHATGPT_AGENT_URL=http://127.0.0.1:18801/v1\n")
+    rt = FakeRT({"wizard-chatgpt:core": {"status": "running", "port": 18801}})
+    moved = sm.before_install(rt, "wizard-chatgpt", "wizardapps", free_port=free_port)
+    assert pre.read_text() == ("WIZARD_TRUSTED_HOSTS=box.example.ts.net\nWIZARD_CHATGPT_PASSWORD=new\n"
+                               "WIZARD_CHATGPT_AGENT_URL=http://127.0.0.1:18801/v1\n")
+    sm.undo(rt, moved)
+    assert pre.read_text() == "WIZARD_TRUSTED_HOSTS=box.example.ts.net\nWIZARD_CHATGPT_PASSWORD=new\n"
+
+
+def test_no_parking_port_changes_nothing(box):
+    rt = FakeRT({"wizard-chatgpt:core": {"status": "running", "port": 64500}})
+
+    def none_free(start, avoid=()):
+        raise SystemExit("no free port")
+    with pytest.raises(sm.MoveError):
+        sm.before_install(rt, "wizard-chatgpt", "wizardapps", free_port=none_free)
+    assert rt.rows["wizard-chatgpt:core"] == {"status": "running", "port": 64500} and rt.calls == []
+
+
 def test_nothing_moves_without_another_stores_copy(box):
     rt = FakeRT({"wizard-chatgpt:wizardapps": {"status": "running", "port": 8801}})
     assert sm.before_install(rt, "wizard-chatgpt", "wizardapps", free_port=free_port) is None
@@ -169,6 +193,7 @@ def test_cli_install_asks_for_the_installed_app_only():
     assert "dash = host_dashboard_cmd(c, rt, only={app_id})" in src
     assert "store_move.plan(rt, app_id, STORE)" in src and "store_move.apply(rt, moved, STORE" in src
     assert src.count("store_move.undo(rt, moved)") == 2 and "if wait or moved else" in src
+    assert "*((update_wait_s(c),) if moved else ())" in src   # waits as long as the App Manager may take
     # Nothing touches the old copy before the last step ahead of the install.
     body = src[src.index("def install(c: Config"):src.index("rt.install(urn, form)")]
     assert body.index("store_move.apply(") > body.index("network_step(c, rt, extra={app_id}")

@@ -66,6 +66,11 @@ def apply(rt, moved: dict | None, store: str, *, free_port, log=lambda _m: None)
     if not moved:
         return None
     app_id = moved["app"]
+    port = moved.get("port")
+    try:   # before anything changes: no free port (free_port exits) leaves the old copy as it is
+        park = free_port(int(port) + 1000 if int(port) < 64000 else 20000, avoid={int(port)}) if port else None
+    except BaseException as e:  # noqa: BLE001 - SystemExit from free_port included
+        raise MoveError(f"no free port to park {moved['from']} on ({str(e)[:120]}); nothing was changed") from None
     if moved["was"] == "running":
         # Two running copies of an app that renews a single-use sign-in would each renew it; stop the old one first.
         rt.stop(moved["from"])
@@ -74,9 +79,7 @@ def apply(rt, moved: dict | None, store: str, *, free_port, log=lambda _m: None)
             raise MoveError(f"could not stop {moved['from']}; {app_id} was not installed")
         log(f"{moved['from']} stopped")
     try:
-        port = moved.get("port")
-        if port:
-            park = free_port(int(port) + 1000 if int(port) < 64000 else 20000, avoid={int(port)})
+        if park:
             rt.req("PATCH", f"/app-lifecycle/{moved['from']}/update-config", {**moved["config"], "port": park},
                    timeout=120)
             moved["parked"] = park
@@ -98,13 +101,32 @@ def apply(rt, moved: dict | None, store: str, *, free_port, log=lambda _m: None)
             ar.rt_write(dst["data"] + "/app.env", gen, "600")
             moved["generated"] = dst["data"] + "/app.env"
         env = ar.rt_read(src["user"] + "/app.env") if ar.rt_exists(src["user"] + "/app.env") else None
-        if env is not None and not ar.rt_exists(dst["user"] + "/app.env"):
-            ar.rt_write(dst["user"] + "/app.env", env, "600")
-            moved["env"] = dst["user"] + "/app.env"
-    except Exception as e:
+        if env is not None:
+            # The install may already have written some values here (trusted origins, an inbox token): those win,
+            # every other setting of the old copy is added.
+            have = ar.rt_read(dst["user"] + "/app.env") if ar.rt_exists(dst["user"] + "/app.env") else None
+            merged = merge_env(have, env)
+            if merged != have:
+                moved["env_before"] = have
+                ar.rt_write(dst["user"] + "/app.env", merged, "600")
+                moved["env"] = dst["user"] + "/app.env"
+    except BaseException as e:  # noqa: BLE001 - SystemExit too: the old copy must never be left stopped
         undo(rt, moved)
         raise MoveError(f"{moved['from']} could not be moved ({str(e)[:160]}); it is back as it was") from None
     return moved
+
+
+def merge_env(have: bytes | None, old: bytes) -> bytes | None:
+    """KEY=VALUE lines of `old` whose key `have` lacks, appended to `have` (which keeps every line it has)."""
+    keys = {l.partition(b"=")[0].strip() for l in (have or b"").splitlines() if b"=" in l}
+    add = [l for l in old.splitlines() if b"=" in l and not l.lstrip().startswith(b"#")
+           and l.partition(b"=")[0].strip() not in keys]
+    if not add:
+        return have
+    base = (have or b"")
+    if base and not base.endswith(b"\n"):
+        base += b"\n"
+    return base + b"\n".join(add) + b"\n"
 
 
 def before_install(rt, app_id: str, store: str, *, free_port, log=lambda _m: None) -> dict | None:
@@ -132,9 +154,13 @@ def undo(rt, moved: dict | None) -> None:
             # Never leave a copy of a sign-in behind that the old copy goes on renewing: a later install would start
             # with an already-used refresh token.
             ar._sh('rm -rf "$1"', moved["dst"] + "/data")
-        for carried in (moved.get("generated"), moved.get("env")):
-            if carried:
-                ar._sh('rm -f "$1"', carried)
+        if moved.get("generated"):
+            ar._sh('rm -f "$1"', moved["generated"])
+        if moved.get("env"):
+            if moved.get("env_before") is not None:
+                ar.rt_write(moved["env"], moved["env_before"], "600")
+            else:
+                ar._sh('rm -f "$1"', moved["env"])
         if moved.get("parked") and moved.get("port"):
             rt.req("PATCH", f"/app-lifecycle/{moved['from']}/update-config",
                    {**(moved.get("config") or {}), "port": int(moved["port"])}, timeout=120)
