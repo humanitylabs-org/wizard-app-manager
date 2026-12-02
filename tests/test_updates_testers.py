@@ -1,5 +1,5 @@
 """#1247: a Linux box on For testers (latest) + Automatic installs a new Latest release within the hour, through its
-own hourly timer, instead of only in the nightly maintenance run. For everyone (stable) boxes stay nightly."""
+own half-hourly timer, instead of only in the nightly maintenance run. For everyone (stable) boxes stay nightly."""
 import fcntl
 import json
 import os
@@ -53,20 +53,20 @@ def _tester_timer(ud):
     return ud / f"{updates.TESTER_UNIT}.timer"
 
 
-def test_automatic_for_testers_gets_an_hourly_timer_beside_the_nightly_run(tmp_path):
+def test_automatic_for_testers_gets_a_half_hourly_timer_beside_the_nightly_run(tmp_path):
     h, ud = _box(tmp_path)
     t = _tester_timer(ud).read_text()
-    assert "OnCalendar=*-*-* *:05" in t and "Persistent=true" in t
+    assert "OnCalendar=*-*-* *:05,35" in t and "RandomizedDelaySec=10m" in t and "Persistent=true" in t
     assert "updates --tester-tick" in (ud / f"{updates.TESTER_UNIT}.service").read_text()
     assert updates.ensure_timer(h, ud, systemctl=False) == {
-        "mode": "auto", "timer": False, "nightly": "wizard-os-maintain", "testers_hourly": True}
+        "mode": "auto", "timer": False, "nightly": "wizard-os-maintain", "testers_timer": True}
     # the maintenance timer's own ensure never retires it (it only retires the old 03:30 wizard-os-update timer)
     maintain.ensure_timer(h, ud, systemctl=False)
     assert _tester_timer(ud).exists()
     assert updates.status(h, _mirror(tmp_path, "0.3.26", latest="0.3.28"))["auto_installs"] == "soon"
 
 
-def test_for_everyone_ask_me_and_mac_boxes_have_no_hourly_timer(tmp_path, monkeypatch):
+def test_for_everyone_ask_me_and_mac_boxes_have_no_tester_timer(tmp_path, monkeypatch):
     h, ud = _box(tmp_path)
     updates.set_channel("stable", h, ud, systemctl=False)           # For everyone: nightly only
     assert not _tester_timer(ud).exists()

@@ -18,7 +18,7 @@ installer:
 - a choice, saved in ~/.wizard-os/updates.json: "ask" (the default for every box whose owner never chose:
   nothing runs by itself, the shell shows "Update available") or "auto" (the nightly run applies the channel's
   new release). An explicit choice is always kept; the installer never writes updates.json.
-- For testers + Automatic on a Linux box: an hourly timer (TESTER_UNIT, `wam updates --tester-tick`) installs a new
+- For testers + Automatic on a Linux box: a half-hourly timer (TESTER_UNIT, `wam updates --tester-tick`) installs a new
   Latest release within the hour it is cut, whenever nothing the update would stop is running (#1247). For everyone
   boxes keep only the nightly run; a host-run box (Wizard for Mac) never gets this timer.
 
@@ -78,7 +78,7 @@ def installer_script(env: str = "", url: str | None = None) -> str:
             f'curl -fsSL --retry 4 --retry-delay 2 -o "$t" {u} || exit; '
             f'{env}bash -s start < "$t"')
 UNIT = "wizard-os-update"
-TESTER_UNIT = "wizard-os-update-testers"   # hourly, only on Automatic + For testers (latest) Linux boxes (#1247)
+TESTER_UNIT = "wizard-os-update-testers"   # every 30 minutes, only on Automatic + For testers (latest) Linux boxes (#1247)
 VERSION = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+-]{0,40}")
 CACHE_SECONDS = 600           # a shell polling for "Update available" stays cheap (one fetch per ~10 minutes)
 MISS_SECONDS = 60             # an unreachable stable pointer is retried sooner
@@ -576,7 +576,7 @@ def status(home: Path | None = None, base: str | None = None, fresh: bool = Fals
             "interrupted": run == "interrupted",
             "failed": failed, "failure_reason": reason if failed else None,
             "retry_target": retry, "superseded": superseded,
-            # When Automatic installs here (#1247): "soon" (For testers: the hourly tester tick), "tonight" (For
+            # When Automatic installs here (#1247): "soon" (For testers: the half-hourly tester tick), "tonight" (For
             # everyone: the nightly run) or "host" (the Mac starts it). Settings words its line from this.
             "auto_installs": "host" if by_host() else "soon" if chan == "latest" else "tonight",
             # The host starts Automatic updates (Wizard for Mac, after its disk copy), not this box's own timer.
@@ -885,21 +885,21 @@ def _tester_timer_files(unit_dir: Path, wam: str) -> dict[Path, str]:
             # the installer's detached runner must outlive this oneshot when systemd-run is unavailable
             f"KillMode=process\nExecStart={wam} updates --tester-tick\n"),
         unit_dir / f"{TESTER_UNIT}.timer": (
-            # Every hour (away from the :30 app-update tick): a new Latest release reaches a tester box within the
-            # hour, or the next hour after the work it would stop has finished (#1247).
-            "[Unit]\nDescription=WizardOS update check for testers (hourly)\n\n"
-            "[Timer]\nOnCalendar=*-*-* *:05\nRandomizedDelaySec=15m\nPersistent=true\n\n"
+            # Twice an hour, at most 10 minutes late: a new Latest release reaches an idle tester box within the
+            # hour (at most ~40 minutes), else right after the work it would stop has finished (#1247).
+            "[Unit]\nDescription=WizardOS update check for testers (every 30 minutes)\n\n"
+            "[Timer]\nOnCalendar=*-*-* *:05,35\nRandomizedDelaySec=10m\nPersistent=true\n\n"
             "[Install]\nWantedBy=timers.target\n"),
     }
 
 
 def tester_timer_due(home: Path | None = None) -> bool:
-    """The hourly tester timer belongs on this box: Automatic, For testers (latest) and not host-run (#1247)."""
+    """The half-hourly tester timer belongs on this box: Automatic, For testers (latest) and not host-run (#1247)."""
     return mode(home) == "auto" and channel(home) == "latest" and not by_host()
 
 
 def ensure_tester_timer(home: Path | None = None, unit_dir: Path | None = None, systemctl: bool = True) -> dict:
-    """Install and enable the hourly tester timer while tester_timer_due, remove it otherwise (Ask me, For everyone,
+    """Install and enable the half-hourly tester timer while tester_timer_due, remove it otherwise (Ask me, For everyone,
     a Mac-run box). Writes unit files only when they differ."""
     ud = unit_dir or Path.home() / ".config/systemd/user"
     files = _tester_timer_files(ud, str(Path.home() / ".local/bin/wam"))
@@ -914,17 +914,17 @@ def ensure_tester_timer(home: Path | None = None, unit_dir: Path | None = None, 
         if changed:
             run("daemon-reload")
         run("enable", "--now", f"{TESTER_UNIT}.timer")
-        return {"testers_hourly": True}
+        return {"testers_timer": True}
     if any(p.exists() for p in files):
         run("disable", "--now", f"{TESTER_UNIT}.timer")
         for p in files:
             p.unlink(missing_ok=True)
         run("daemon-reload")
-    return {"testers_hourly": False}
+    return {"testers_timer": False}
 
 
 def _tester_hold(home: Path) -> str | None:
-    """Why the hourly tester tick must not start an update now (the same holds the nightly run checks), else None."""
+    """Why the half-hourly tester tick must not start an update now (the same holds the nightly run checks), else None."""
     from . import maintain
     try:
         if maintain.restore_paused(home):
@@ -942,7 +942,7 @@ def _tester_hold(home: Path) -> str | None:
 
 def tester_tick(home: Path | None = None, base: str | None = None, runner=subprocess.run, unit_dir: Path | None = None,
                 systemctl: bool = True) -> dict:
-    """The hourly tester timer (#1247): the same Automatic decision as the nightly run (apply_if_auto: only the
+    """The half-hourly tester timer (#1247): the same Automatic decision as the nightly run (apply_if_auto: only the
     channel's newer release, waiting for work it would stop, one retry of a failed release), at any hour. A box that
     is no longer Automatic + For testers removes the timer and does nothing."""
     h = _home(home)
@@ -1002,8 +1002,8 @@ def ensure_timer(home: Path | None = None, unit_dir: Path | None = None, systemc
 
 
 def _testers(home, unit_dir, systemctl) -> dict:
-    """ensure_tester_timer for ensure_timer's answer: says `testers_hourly` only when the timer is on."""
-    return {"testers_hourly": True} if ensure_tester_timer(home, unit_dir, systemctl)["testers_hourly"] else {}
+    """ensure_tester_timer for ensure_timer's answer: says `testers_timer` only when the timer is on."""
+    return {"testers_timer": True} if ensure_tester_timer(home, unit_dir, systemctl)["testers_timer"] else {}
 
 
 def set_mode(new: str, home: Path | None = None, unit_dir: Path | None = None, systemctl: bool = True) -> dict:
@@ -1019,7 +1019,7 @@ def set_mode(new: str, home: Path | None = None, unit_dir: Path | None = None, s
 def set_channel(new: str, home: Path | None = None, unit_dir: Path | None = None, systemctl: bool = True) -> dict:
     """Save the owner's channel: stable (tested releases, the default) or latest (every release, for testers).
     Leaves the mode alone; Automatic then installs that channel's releases (#458): For testers within the hour
-    (the hourly tester timer, #1247), For everyone in the nightly run."""
+    (the half-hourly tester timer, #1247), For everyone in the nightly run."""
     if new not in CHANNELS:
         raise SystemExit(f"updates channel must be one of {', '.join(CHANNELS)}")
     _save(home, channel=new)
@@ -1204,7 +1204,7 @@ def auto_target(st: dict, base: str | None = None) -> str | None:
 
 def apply_if_auto(home: Path | None = None, base: str | None = None, runner=subprocess.run, is_busy=None,
                   check: bool = False, anyway: bool = False) -> dict:
-    """The nightly run (and, For testers, the hourly tester tick, #1247): apply only in Automatic, only this box's
+    """The nightly run (and, For testers, the half-hourly tester tick, #1247): apply only in Automatic, only this box's
     channel release (stable: a promoted stable release; latest: the newest Latest release, #458), never on an unpinned
     box, and not while the agent is working (skipped; the next run tries again).
 

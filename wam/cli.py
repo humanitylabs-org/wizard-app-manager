@@ -3984,7 +3984,7 @@ def main(argv: list[str] | None = None) -> int:
     up.add_argument("--when-idle", action="store_true",
                     help="with --apply: if Wizard is working, update as soon as it has finished")
     up.add_argument("--when-idle-tick", action="store_true", help=argparse.SUPPRESS)
-    upg.add_argument("--tester-tick", action="store_true", help=argparse.SUPPRESS)   # the hourly For testers timer (#1247)
+    upg.add_argument("--tester-tick", action="store_true", help=argparse.SUPPRESS)   # the half-hourly For testers timer (#1247)
     upg.add_argument("--quick-apply", metavar="VERSION", help=argparse.SUPPRESS)   # the detached quick-update runner
     up.add_argument("--quick-auto", action="store_true", help=argparse.SUPPRESS)
     au = sub.add_parser("app-updates", help="updates for installed apps: check (default), --apply [ids], --auto "
