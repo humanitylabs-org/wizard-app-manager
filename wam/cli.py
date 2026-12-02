@@ -519,6 +519,19 @@ def install(c: Config, app_id: str, given: dict[str, str] | None = None, wait: b
         _pf.sync_app(c.home, c.runtipi_root, STORE, app_id)
         from . import agent_runtime as _ar   # wizard-agent-service#582: keep the runtime helper's socket block
         _ar.sync_app(None, c.runtipi_root, STORE, app_id, wizard_home=c.home)
+    moved = None
+    if not missing:
+        # The same app from another App Store (e.g. `wizard-chatgpt:core`): stop it and bring its data, settings and
+        # port over, so the owner keeps a sign-in and nothing runs twice (chatgpt-connection#22).
+        from . import store_move
+        try:
+            moved = store_move.before_install(rt, app_id, STORE, free_port=free_port,
+                                              log=lambda m: print(f"{app_id}: {m}", file=sys.stderr))
+        except store_move.MoveError as e:
+            raise SystemExit(f"{app_id} not installed: {e}") from None
+        form = store_move.form_with(moved, form)
+        if moved:
+            print(f"{app_id}: moving from {moved['from']} (stopped; its data stays there too)", file=sys.stderr)
     if "port" not in form:
         # The recipe's default port may already be taken on this box (e.g. two test apps both default to 8799):
         # Runtipi then fails `compose up` with "port is already allocated". Pick the next free one instead.
@@ -558,6 +571,8 @@ def install(c: Config, app_id: str, given: dict[str, str] | None = None, wait: b
         rt.install(urn, form)
     except BaseException:
         network_step(c, rt)   # the install didn't happen: drop the networks/override planned for it
+        if moved:
+            store_move.undo(rt, moved)
         raise
     if role == "service" and alongside.load(c.home):
         alongside.set_service_active(c.home, True)   # the agent's gateway now lives on the Agent Service
@@ -566,6 +581,8 @@ def install(c: Config, app_id: str, given: dict[str, str] | None = None, wait: b
     status = rt.wait_status(urn, {"running", "stopped", "missing"}) if wait else "installing"
     if status == "missing":
         network_step(c, rt)   # the App Manager removed it: drop its planned networks, links and override block
+        if moved:
+            store_move.undo(rt, moved)
         reason = install_failure_reason(urn)
         raise SystemExit(f"{app_id}: install failed" + (f": {reason}" if reason else "") +
                          " (the App Manager removed it; see `docker logs runtipi`)")
@@ -573,7 +590,8 @@ def install(c: Config, app_id: str, given: dict[str, str] | None = None, wait: b
     reg = write_registry(c, rt)
     if status == "running" and alongside.load(c.home) and app_id in host_dashboard_consumers(c, {app_id}):
         try:   # e.g. ChatGPT: its sign-in runs through the agent's dashboard, which alongside lives on the host
-            dash = host_dashboard_cmd(c, rt)
+            # Only the app being installed: other apps' app.env stays as the owner has it (chatgpt-connection#22).
+            dash = host_dashboard_cmd(c, rt, only={app_id})
             if app_id in (dash.get("changed_apps") or []):
                 rt.update(urn, perform_backup=False)   # restart it with the dashboard address and login
                 rt.wait_status(urn, {"running", "stopped", "missing"})
@@ -1544,8 +1562,9 @@ def host_dashboard_consumers(c: Config, ids: set[str]) -> dict[str, list[str]]:
     return host_dashboard.consumers(c.runtipi_root, STORE, ids)
 
 
-def host_dashboard_cmd(c: Config, rt: Runtipi | None = None, apply: bool = True) -> dict:
-    """Alongside: run the host Hermes dashboard for apps that sign in through it (e.g. ChatGPT) and point them at it."""
+def host_dashboard_cmd(c: Config, rt: Runtipi | None = None, apply: bool = True, only: set[str] | None = None) -> dict:
+    """Alongside: run the host Hermes dashboard for apps that sign in through it (e.g. ChatGPT) and point them at it.
+    `only`: point just these apps (see host_dashboard.ensure)."""
     from . import host_dashboard
     al = alongside.load(c.home)
     if not al:
@@ -1553,7 +1572,8 @@ def host_dashboard_cmd(c: Config, rt: Runtipi | None = None, apply: bool = True)
     rt = rt or c.runtipi()
     try:
         return host_dashboard.ensure(c.home, c.runtipi_root, STORE, installed_ids(rt), alongside.hermes_binary(),
-                                     al["agent"]["hermes_home"], write_user_env, apply=apply)
+                                     al["agent"]["hermes_home"], write_user_env, apply=apply,
+                                     **({"only": set(only)} if only is not None else {}))
     except OSError as e:
         return {"state": "error", "error": str(e)[:200]}
 
