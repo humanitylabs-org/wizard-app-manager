@@ -6,7 +6,7 @@ type: service
 category: app
 version: 0.2.0
 summary: Reference app with a daily habit list, documented HTTP API, MCP and editable view source.
-license: GPL-3.0-only
+license: MIT
 source: https://github.com/humanitylabs-org/wizard-app-manager
 runtime:
   kind: runtipi

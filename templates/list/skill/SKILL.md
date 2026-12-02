@@ -3,7 +3,7 @@ name: wizard-list
 description: Use when reading or changing the owner's list in this app.
 version: 0.1.0
 author: Humanity Labs
-license: GPL-3.0-only
+license: MIT
 platforms: [linux, macos]
 metadata:
   hermes:
