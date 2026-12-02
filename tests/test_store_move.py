@@ -79,6 +79,7 @@ def test_another_stores_copy_is_stopped_its_port_parked_and_its_data_carried(box
     assert form["port"] == 18801 and form["WIZARD_CHATGPT_PASSWORD"] == "owner-page-password"
     assert form["HERMES_DASHBOARD_BASIC_AUTH_PASSWORD"] == "x" * 24
     assert ("stop", "files:wizardapps") not in rt.calls
+    assert sm.form_with(moved, {"port": 8796})["port"] == 8796    # an alongside fixed port is kept
 
 
 def test_generated_values_are_carried_and_removed_again_on_undo(box):

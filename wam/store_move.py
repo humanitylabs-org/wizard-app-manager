@@ -144,7 +144,7 @@ def form_with(moved: dict | None, form: dict) -> dict:
         return form
     out = {k: v for k, v in (moved.get("config") or {}).items() if k != "port"}
     out.update({k: v for k, v in form.items() if v not in (None, "") or k not in out})
-    if moved.get("port"):
+    if moved.get("port") and "port" not in form:   # a port the install already fixed (alongside shell/service) stays
         out["port"] = int(moved["port"])
     return out
 
