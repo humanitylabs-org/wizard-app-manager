@@ -9,11 +9,13 @@ renewing it. Now the install moves that copy over first:
      install takes the same port (local callers such as `HERMES_CODEX_BASE_URL=http://127.0.0.1:<port>/v1` keep
      working)
   2. copy its `data/` folder to `app-data/wizardapps/<id>/data` (only when Wizard Apps has none yet; Runtipi's install
-     keeps an existing data folder) and its user-config `app.env` (only when Wizard Apps has none)
+     keeps an existing data folder), its generated `app.env` (random fields, keys) and its user-config `app.env`
+     (each only when Wizard Apps has none)
   3. install from Wizard Apps with the old copy's settings under the new form, on the old port
 
 The old copy stays installed and stopped with its data untouched (Remove it from Runtipi once the new one works). If
-the install fails, the old copy gets its port back and is started again when it was running. Every file under the
+the install fails, the old copy gets its port back and is started again when it was running, and what was carried
+is removed again. A move always waits for the install to finish (`--no-wait` too), so a failure is seen and undone. Every file under the
 Runtipi root is touched as root through the `runtipi` container (app_rename helpers), because Runtipi owns them.
 """
 from __future__ import annotations
@@ -43,10 +45,9 @@ def copies(rt, app_id: str, store: str) -> list[dict]:
     return out
 
 
-def before_install(rt, app_id: str, store: str, *, free_port, log=lambda _m: None) -> dict | None:
-    """Move another store's copy of `app_id` out of the way before Wizard Apps installs it. None when there is none.
-    Returns what the install needs ({from, port, config, was, data, env}); raises MoveError and changes nothing
-    further when the old copy can't be stopped."""
+def plan(rt, app_id: str, store: str) -> dict | None:
+    """Read-only: another store's copy of `app_id` to move ({from, store, was, port, config}), or None. Raises
+    MoveError when that copy is mid-change (installing, updating, ...)."""
     rows = copies(rt, app_id, store)
     if not rows:
         return None
@@ -54,41 +55,61 @@ def before_install(rt, app_id: str, store: str, *, free_port, log=lambda _m: Non
     if row["status"] not in ("running", "stopped"):
         raise MoveError(f"{row['urn']} is {row['status']}; install {app_id} again when it is running or stopped")
     full = (rt.app(row["urn"]) or {}).get("app") or {}
-    config = dict(full.get("config") or {})
-    port = full.get("port") or row["port"]
-    moved = {"from": row["urn"], "was": row["status"], "port": port, "config": config, "parked": None,
-             "data": False, "env": False}
-    if row["status"] == "running":
+    return {"from": row["urn"], "store": row["store"], "app": app_id, "was": row["status"],
+            "port": full.get("port") or row["port"], "config": dict(full.get("config") or {}),
+            "parked": None, "data": False, "env": False, "generated": False, "dst": None}
+
+
+def apply(rt, moved: dict | None, store: str, *, free_port, log=lambda _m: None) -> dict | None:
+    """Right before the install: stop the old copy, park its port, carry its data and settings. On any failure the
+    old copy is put back (undo) and MoveError is raised."""
+    if not moved:
+        return None
+    app_id = moved["app"]
+    if moved["was"] == "running":
         # Two running copies of an app that renews a single-use sign-in would each renew it; stop the old one first.
-        rt.stop(row["urn"])
-        if rt.wait_status(row["urn"], {"stopped", "missing"}, STOP_WAIT) != "stopped":
-            raise MoveError(f"could not stop {row['urn']}; {app_id} was not installed")
-        log(f"{row['urn']} stopped")
+        rt.stop(moved["from"])
+        if rt.wait_status(moved["from"], {"stopped", "missing"}, STOP_WAIT) != "stopped":
+            undo(rt, moved)
+            raise MoveError(f"could not stop {moved['from']}; {app_id} was not installed")
+        log(f"{moved['from']} stopped")
     try:
+        port = moved.get("port")
         if port:
             park = free_port(int(port) + 1000 if int(port) < 64000 else 20000, avoid={int(port)})
-            rt.req("PATCH", f"/app-lifecycle/{row['urn']}/update-config", {**config, "port": park}, timeout=120)
+            rt.req("PATCH", f"/app-lifecycle/{moved['from']}/update-config", {**moved["config"], "port": park},
+                   timeout=120)
             moved["parked"] = park
-            log(f"{row['urn']} port {port} parked on {park}")
-        src, dst = ar._paths(row["store"], app_id), ar._paths(store, app_id)
-        moved["dst"] = dst["data"]
+            log(f"{moved['from']} port {port} parked on {park}")
+        src, dst = ar._paths(moved["store"], app_id), ar._paths(store, app_id)
         if ar.rt_exists(src["data"] + "/data") and not ar.rt_nonempty_dir(dst["data"] + "/data"):
             before = ar.rt_tree_summary(src["data"] + "/data")
             ar._ok(ar._sh('mkdir -p "$1"; [ ! -d "$2" ] || rmdir "$2"', dst["data"], dst["data"] + "/data"),
                    f"prepare {dst['data']}")
+            moved["dst"] = dst["data"]
             ar.rt_copy_tree(src["data"] + "/data", dst["data"] + "/data")
-            if ar.rt_tree_summary(dst["data"] + "/data") != before:
-                raise MoveError(f"the copy of {row['urn']}'s data is incomplete")
             moved["data"] = True
-            log(f"{row['urn']} data copied ({before.get('files')} files)")
+            if ar.rt_tree_summary(dst["data"] + "/data") != before:
+                raise MoveError(f"the copy of {moved['from']}'s data is incomplete")
+            log(f"{moved['from']} data copied ({before.get('files')} files)")
+        # Runtipi keeps generated values (random form fields, keys) only from the app's own generated app.env.
+        gen = ar.rt_read(src["data"] + "/app.env") if ar.rt_exists(src["data"] + "/app.env") else None
+        if gen is not None and not ar.rt_exists(dst["data"] + "/app.env"):
+            ar.rt_write(dst["data"] + "/app.env", gen, "600")
+            moved["generated"] = dst["data"] + "/app.env"
         env = ar.rt_read(src["user"] + "/app.env") if ar.rt_exists(src["user"] + "/app.env") else None
         if env is not None and not ar.rt_exists(dst["user"] + "/app.env"):
             ar.rt_write(dst["user"] + "/app.env", env, "600")
-            moved["env"] = True
-    except Exception:
+            moved["env"] = dst["user"] + "/app.env"
+    except Exception as e:
         undo(rt, moved)
-        raise
+        raise MoveError(f"{moved['from']} could not be moved ({str(e)[:160]}); it is back as it was") from None
     return moved
+
+
+def before_install(rt, app_id: str, store: str, *, free_port, log=lambda _m: None) -> dict | None:
+    """plan + apply in one step."""
+    return apply(rt, plan(rt, app_id, store), store, free_port=free_port, log=log)
 
 
 def form_with(moved: dict | None, form: dict) -> dict:
@@ -107,10 +128,13 @@ def undo(rt, moved: dict | None) -> None:
     if not moved:
         return
     try:
-        if moved.get("data") and moved.get("dst"):
+        if moved.get("dst"):
             # Never leave a copy of a sign-in behind that the old copy goes on renewing: a later install would start
             # with an already-used refresh token.
             ar._sh('rm -rf "$1"', moved["dst"] + "/data")
+        for carried in (moved.get("generated"), moved.get("env")):
+            if carried:
+                ar._sh('rm -f "$1"', carried)
         if moved.get("parked") and moved.get("port"):
             rt.req("PATCH", f"/app-lifecycle/{moved['from']}/update-config",
                    {**(moved.get("config") or {}), "port": int(moved["port"])}, timeout=120)

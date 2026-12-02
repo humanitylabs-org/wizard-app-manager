@@ -81,6 +81,25 @@ def test_another_stores_copy_is_stopped_its_port_parked_and_its_data_carried(box
     assert ("stop", "files:wizardapps") not in rt.calls
 
 
+def test_generated_values_are_carried_and_removed_again_on_undo(box):
+    gen = box / "app-data" / "core" / "wizard-chatgpt" / "app.env"
+    gen.write_text("VAPID_PRIVATE=generated-once\n")
+    rt = FakeRT({"wizard-chatgpt:core": {"status": "running", "port": 18801}})
+    moved = sm.before_install(rt, "wizard-chatgpt", "wizardapps", free_port=free_port)
+    new_gen = box / "app-data" / "wizardapps" / "wizard-chatgpt" / "app.env"
+    assert new_gen.read_text() == "VAPID_PRIVATE=generated-once\n"
+    sm.undo(rt, moved)
+    assert not new_gen.exists() and not (box / "user-config" / "wizardapps" / "wizard-chatgpt" / "app.env").exists()
+
+
+def test_a_failed_copy_puts_the_old_copy_back(box, monkeypatch):
+    rt = FakeRT({"wizard-chatgpt:core": {"status": "running", "port": 18801}})
+    monkeypatch.setattr(ar, "rt_copy_tree", lambda a, b: (_ for _ in ()).throw(RuntimeError("disk full")))
+    with pytest.raises(sm.MoveError):
+        sm.before_install(rt, "wizard-chatgpt", "wizardapps", free_port=free_port)
+    assert rt.rows["wizard-chatgpt:core"] == {"status": "running", "port": 18801}
+
+
 def test_nothing_moves_without_another_stores_copy(box):
     rt = FakeRT({"wizard-chatgpt:wizardapps": {"status": "running", "port": 8801}})
     assert sm.before_install(rt, "wizard-chatgpt", "wizardapps", free_port=free_port) is None
@@ -131,7 +150,7 @@ def test_install_points_only_the_installed_app_at_the_host_dashboard(tmp_path, m
         p.parent.mkdir(parents=True)
         p.write_text(f"{app.upper().replace('-', '_')}_OWN=1\nHERMES_DASHBOARD_BASIC_AUTH_PASSWORD=the-owners-own\n")
         owner_env[app] = p.read_bytes()
-    monkeypatch.setattr(hd, "tailnet_ip", lambda: "100.64.0.7")
+    monkeypatch.setattr(hd, "tailnet_ip", lambda: "192.0.2.7")
     monkeypatch.setattr(hd, "_systemctl", lambda *a: type("R", (), {"returncode": 0})())
     monkeypatch.setattr(hd, "stale_running", lambda *a: False)
     out = hd.ensure(tmp_path / "wos", rt, "wizardapps", {"wizard-chatgpt", "wizard-claude", "wizard-tinfoil"},
@@ -148,4 +167,9 @@ def test_install_points_only_the_installed_app_at_the_host_dashboard(tmp_path, m
 def test_cli_install_asks_for_the_installed_app_only():
     src = Path(cli.__file__).read_text()
     assert "dash = host_dashboard_cmd(c, rt, only={app_id})" in src
-    assert "store_move.before_install(rt, app_id, STORE" in src and src.count("store_move.undo(rt, moved)") == 2
+    assert "store_move.plan(rt, app_id, STORE)" in src and "store_move.apply(rt, moved, STORE" in src
+    assert src.count("store_move.undo(rt, moved)") == 2 and "if wait or moved else" in src
+    # Nothing touches the old copy before the last step ahead of the install.
+    body = src[src.index("def install(c: Config"):src.index("rt.install(urn, form)")]
+    assert body.index("store_move.apply(") > body.index("network_step(c, rt, extra={app_id}")
+    assert body.index("store_move.apply(") > body.index("inbox_tokens.before_start(")

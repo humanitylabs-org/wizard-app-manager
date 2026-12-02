@@ -519,19 +519,16 @@ def install(c: Config, app_id: str, given: dict[str, str] | None = None, wait: b
         _pf.sync_app(c.home, c.runtipi_root, STORE, app_id)
         from . import agent_runtime as _ar   # wizard-agent-service#582: keep the runtime helper's socket block
         _ar.sync_app(None, c.runtipi_root, STORE, app_id, wizard_home=c.home)
+    from . import store_move
     moved = None
     if not missing:
-        # The same app from another App Store (e.g. `wizard-chatgpt:core`): stop it and bring its data, settings and
-        # port over, so the owner keeps a sign-in and nothing runs twice (chatgpt-connection#22).
-        from . import store_move
+        # The same app from another App Store (e.g. `wizard-chatgpt:core`): it moves over right before the install
+        # (its port, settings and data), so the owner keeps a sign-in and nothing runs twice (chatgpt-connection#22).
         try:
-            moved = store_move.before_install(rt, app_id, STORE, free_port=free_port,
-                                              log=lambda m: print(f"{app_id}: {m}", file=sys.stderr))
+            moved = store_move.plan(rt, app_id, STORE)
         except store_move.MoveError as e:
             raise SystemExit(f"{app_id} not installed: {e}") from None
         form = store_move.form_with(moved, form)
-        if moved:
-            print(f"{app_id}: moving from {moved['from']} (stopped; its data stays there too)", file=sys.stderr)
     if "port" not in form:
         # The recipe's default port may already be taken on this box (e.g. two test apps both default to 8799):
         # Runtipi then fails `compose up` with "port is already allocated". Pick the next free one instead.
@@ -567,6 +564,14 @@ def install(c: Config, app_id: str, given: dict[str, str] | None = None, wait: b
                          f"shared network ({'; '.join(net_pre['errors'])[:300]}). Fix that and retry "
                          f"(`wam network reconcile`), or turn isolation off with `wam network off`")
     _keep_back(app_id)   # data an uninstall left aside (#1137) is in place before Runtipi looks for it
+    if moved:
+        try:
+            store_move.apply(rt, moved, STORE, free_port=free_port,
+                             log=lambda m: print(f"{app_id}: {m}", file=sys.stderr))
+        except store_move.MoveError as e:
+            network_step(c, rt)   # nothing was installed: drop the networks/override planned for it
+            raise SystemExit(f"{app_id} not installed: {e}") from None
+        print(f"{app_id}: moving from {moved['from']} (stopped; its data stays there too)", file=sys.stderr)
     try:
         rt.install(urn, form)
     except BaseException:
@@ -578,7 +583,8 @@ def install(c: Config, app_id: str, given: dict[str, str] | None = None, wait: b
         alongside.set_service_active(c.home, True)   # the agent's gateway now lives on the Agent Service
     # A failed install (e.g. an image that can't be pulled) deletes the app record, so "missing" means failed:
     # stop waiting then instead of polling for the full timeout.
-    status = rt.wait_status(urn, {"running", "stopped", "missing"}) if wait else "installing"
+    # A move from another store always waits: a failure must put the old copy back.
+    status = rt.wait_status(urn, {"running", "stopped", "missing"}) if wait or moved else "installing"
     if status == "missing":
         network_step(c, rt)   # the App Manager removed it: drop its planned networks, links and override block
         if moved:
