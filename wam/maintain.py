@@ -567,6 +567,11 @@ def run(home: Path | None = None, runner=subprocess.run, wait: float = 1800, is_
                "reason": "The restore is paused until owner activation or successful undo."}
         _record(h, rec)
         return rec
+    try:   # WAM#1242: the nightly run happens in every update mode; it puts back a missing phone-sync timer
+        from . import phone_sync
+        phone_sync.timer_tick()
+    except Exception:  # noqa: BLE001 - never sinks the nightly run
+        pass
     try:
         with _lease(h):
             from . import quiet_restart as qr

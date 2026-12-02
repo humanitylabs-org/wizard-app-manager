@@ -2523,7 +2523,7 @@ def doctor(c: Config, fix: bool = False) -> list[tuple[str, bool | None, str]]:
         out.append(("Browser boundary (sealed app windows)", None, str(e)[:120]))
     try:   # wizard-ux#1768: a phone update feed that falls behind, or a mirror that stopped running, shows here
         from . import phone_sync
-        row = phone_sync.doctor_row(c.home)
+        row = phone_sync.doctor_row(c.home, runtipi_root=c.runtipi_root)
         if row:
             out.append(row)
     except Exception as e:  # noqa: BLE001 - a doctor row, never a crash
@@ -4085,6 +4085,8 @@ def main(argv: list[str] | None = None) -> int:
             switch_feedback.tick()
             from . import human_handoff     # and keeps Human Handoff in line with its switch (wizard-os#775)
             human_handoff.tick()
+            from . import phone_sync        # and puts back a missing phone-sync timer, telling the owner (WAM#1242)
+            phone_sync.timer_tick()
         res = (au_.set_mode("auto") if args.auto else au_.set_mode("ask") if args.ask
                else au_.hold(args.hold) if args.hold else au_.hold(args.unhold, False) if args.unhold
                else au_.ensure_timer() if args.ensure_timer else au_.apply_if_auto() if args.apply_if_auto
