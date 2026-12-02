@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import calendar
 import json
+import math
 import os
 import re
 import shutil
@@ -455,7 +456,7 @@ def follows_main(home: Path | None = None, now: float | None = None) -> dict | N
             at = datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp()
         except ValueError:
             return None
-    if isinstance(at, bool) or not isinstance(at, (int, float)):
+    if isinstance(at, bool) or not isinstance(at, (int, float)) or not math.isfinite(at):
         return None
     age = (time.time() if now is None else now) - at
     if age > FOLLOW_MAIN_FRESH or age < -3600:

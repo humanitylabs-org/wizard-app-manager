@@ -81,7 +81,7 @@ def test_follows_main_is_reported_only_for_an_unpinned_box_whose_job_reported_in
     assert updates.follows_main(h, now)["ref"] == "main"
     (h / "follow-main.json").write_text(json.dumps({"ref": "main", "at": now - 4 * 86400}))   # stopped reporting
     assert updates.status(h, base)["follows_main"] is None
-    for bad in ('{"at": true}', '{"at": "soon"}', '[]', 'not json'):
+    for bad in ('{"at": true}', '{"at": "soon"}', '{"at": NaN}', '{"at": Infinity}', '[]', 'not json'):
         (h / "follow-main.json").write_text(bad)
         assert updates.follows_main(h, now) is None
     (h / "follow-main.json").write_text(json.dumps({"ref": "main", "at": now}))
