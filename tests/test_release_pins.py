@@ -456,3 +456,33 @@ def test_without_the_fetched_lock_the_vendored_lock_decides(box):
     rec = json.loads(record.read_text())
     src = next(c for c in rec["checks"] if c["name"] == "default app source agent")
     assert not src["core"] and "kept on purpose" in src["remedy"], p.stdout + p.stderr
+
+
+def test_the_lock_that_gated_the_update_decides_not_a_newer_fetched_one(box):
+    """Codex P1: release_updates reads the pinned checkout's wam/hermes-lock.json; during a lock move the fetched
+    lock may differ. The read-back follows the checkout's lock (frozen there = Hermes kept on purpose = drift)."""
+    lock = _pin_the_lock(box)
+    p, _ = box["run"]()
+    assert p.returncode == 0, p.stdout + p.stderr
+    pins = box["home"] / ".wizard-os" / "release-pins.json"
+    from wam import quick_update
+    script = quick_update.readback_program(REPO / "get.sh")
+    (box["home"] / ".wizard-os" / "apps.json").write_text(
+        _agent_on(box, lock["previous"][0]["agent_recipe"]["commit"]) + "\n")
+    env = {**os.environ, "HOME": str(box["home"]), "PATH": f"{box['home'].parent / 'bin'}:{os.environ['PATH']}",
+           "RUNTIPI_DIGEST": WAM_DIGEST, "SHELL_DIGEST": SHELL_DIGEST}
+    env.pop("WIZARD_HERMES_PROMOTION", None)
+    (box["home"] / "wam" / "wam").mkdir(exist_ok=True)
+
+    def source_check(checkout_state):
+        (box["home"] / "wam" / "wam" / "hermes-lock.json").write_text(json.dumps({**lock, "state": checkout_state}))
+        record = box["home"] / "rb.json"
+        p = subprocess.run(["python3", "-", str(pins), str(box["home"] / "wam"), "fresh", str(record), "0", "0"],
+                           input=script, capture_output=True, text=True, env=env, timeout=60)
+        rec = json.loads(record.read_text())
+        return next(c for c in rec["checks"] if c["name"] == "default app source agent"), p
+
+    src, p = source_check("frozen")          # fetched lock approved, checkout's lock frozen: kept on purpose
+    assert not src["core"] and "kept on purpose" in src["remedy"], p.stdout + p.stderr
+    src, p = source_check("approved")        # the checkout's lock moved Hermes: still on the old recipe = failed
+    assert src["core"] and not src["ok"], p.stdout + p.stderr

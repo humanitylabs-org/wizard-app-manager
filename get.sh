@@ -1608,10 +1608,11 @@ try:
   # wizard-app-manager#1180: an update moves an installed Hermes only when the release pins exactly the lock's approved
   # promotion (#1224: hermes_promotion.due -> hermes_lock.promoted) or WIZARD_HERMES_PROMOTION names it
   # (hermes_lock.authorize). Otherwise (frozen lock, no promotion, a release on another pin) it leaves Hermes alone on
-  # purpose, so a Hermes on another recipe is drift then, not a failed update. Same lock as the run fetched; the
-  # vendored copy is the fallback.
+  # purpose, so a Hermes on another recipe is drift then, not a failed update. The lock that gated the update is the
+  # pinned checkout's own (hermes_lock.load: wam/hermes-lock.json, then releases/); the fetched one is the fallback.
   lock = {}
-  for lock_path in (pins_path + ".lock", os.path.join(wam_dir, "wam", "hermes-lock.json")):
+  for lock_path in (os.path.join(wam_dir, "wam", "hermes-lock.json"), os.path.join(wam_dir, "releases", "hermes-lock.json"),
+                    pins_path + ".lock"):
       try:
           lock = json.load(open(lock_path))
           break
