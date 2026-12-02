@@ -47,7 +47,7 @@ fails, report the missing piece and repair with the Wizard installer, not a priv
    `wizard-sheet.js` and `/wizard-os-home/core/app-client.js` (the `WizardApp` client). App styles go in `styles.css`
    with kit variables only, never literal colours. The window is the page: no `max-width` on the frame, `.wz-grid` for
    columns. Every view action uses the documented API; expose the same job through narrow MCP tools and the app's
-   `skill/SKILL.md`. Keep user text as data. After source edits run `wam package-inline <source>`.
+   `skill/SKILL.md`. Keep the MIT license (`references/port.md`). Keep user text as data. After source edits run `wam package-inline <source>`.
 4. **`wam verify <source>`.** One fixed command: builds the container, starts it on loopback, runs the API round trip
    (create, list, update, restart the container, read back; built in for `--kind list`, from `verify.json` otherwise),
    checks MCP lists tools, runs `wam check`, and saves one phone-width screenshot per skin. It cleans up after itself,
@@ -61,12 +61,6 @@ fails, report the missing piece and repair with the Wizard installer, not a priv
    Finally ask: "is there a component here other apps could share?"
 6. **Stop rule.** Five failed `wam verify` runs in total ends the loop: stop and report what works, what fails (the
    last receipt) and the one decision or fix needed.
-
-## License: MIT (James, 21 Oct 2026)
-Code we write is MIT: `wam new` gives every app an MIT `LICENSE` (copyright Humanity Labs) and `license: MIT` in
-`wizard.md` and `skill/SKILL.md`. Keep it MIT. Only an app that bundles or links GPL code (copied GPL source, a GPL
-library it imports) takes that license; say in `NOTICE.md` which dependency carries it. Running an upstream GPL
-program in its own container does not make the wrapper GPL.
 
 ## Every app serves Try it switches (Miguel, 11 Nov 2026)
 Every app ships the switch contract from its first PR (wizard-os `docs/APP_SWITCHES.md`): `switches:` in `wizard.md`
