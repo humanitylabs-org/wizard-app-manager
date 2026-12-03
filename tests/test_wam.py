@@ -921,9 +921,13 @@ def test_install_stops_waiting_when_the_app_manager_drops_a_failed_install(monke
     monkeypatch.setattr(cli, "build_form", lambda *a, **k: ({}, []))
     monkeypatch.setattr(cli, "alongside_role", lambda rec, i: None)
     monkeypatch.setattr(cli, "install_failure_reason", lambda urn: "pull access denied")
+    rewrites = []
+    monkeypatch.setattr(cli, "write_registry", lambda c, rt=None: rewrites.append(waits[:]) or {"apps": []})
     with pytest.raises(SystemExit, match="install failed: pull access denied"):
         cli.install(cli.Config(), "x")
     assert "missing" in waits[0]
+    # #1275: apps.json is rewritten after the failure, so a mid-install snapshot ("installing") never outlives the app.
+    assert rewrites and rewrites[-1] == waits
 
 
 def test_free_port_skips_a_taken_port():
