@@ -596,3 +596,45 @@ def test_uninstall_prunes_the_preview_marker(previews, monkeypatch):
     # a later install of the same id from the Store is an ordinary app
     box.installed.add("galaxy-calc")
     assert ab.previews(box.c) == {}
+
+
+def test_the_same_build_again_is_current_only_for_its_own_chats_preview(previews, monkeypatch):
+    box = previews
+    ss.execute(box.c, "galaxy-calc", ss.resolve(box.c, "galaxy-calc", _psel(box)))
+    assert ab.current(box.c, ss.resolve(box.c, "galaxy-calc", _psel(box))) is True
+    other = ss.resolve(box.c, "galaxy-calc", _psel(box, session="wizard_2_chat"))
+    assert ab.current(box.c, other) is False                 # another chat: execute() moves it, never a bare 200
+    ss.execute(box.c, "galaxy-calc", other)
+    assert ab.previews(box.c)["galaxy-calc"]["session"] == "wizard_2_chat"
+    assert [k for k, _, _ in box.calls] == ["install"]        # the same build: nothing reinstalled
+    ab.save_preview(box.c, "galaxy-calc")
+    again = ss.resolve(box.c, "galaxy-calc", _psel(box, session="wizard_2_chat"))
+    assert ab.current(box.c, again) is False                 # saved: the preview is refused, not "already current"
+    with pytest.raises(ValueError, match="already in your Apps"):
+        ss.execute(box.c, "galaxy-calc", again)
+    srv = _serve(box, monkeypatch)
+    si._jobs.pop("galaxy-calc", None)
+    try:
+        code, got = _call(srv, "POST", "/galaxy-calc", _psel(box, session="wizard_2_chat"))
+        assert code == 202 and "already" not in str(got.get("note"))
+        assert "already in your Apps" in _wait(srv, "galaxy-calc").get("error", "")
+    finally:
+        srv.shutdown()
+        si._jobs.pop("galaxy-calc", None)
+    assert ab.previews(box.c) == {}
+
+
+def test_a_save_during_a_preview_update_is_not_undone(previews, monkeypatch):
+    box = previews
+    ss.execute(box.c, "galaxy-calc", ss.resolve(box.c, "galaxy-calc", _psel(box)))
+    (box.src / "web" / "styles.css").write_text((box.src / "web" / "styles.css").read_text() + "\n/* v2 */\n")
+    sel2 = ss.resolve(box.c, "galaxy-calc", _psel(box))
+    update = cli.app_update
+
+    def saved_while_updating(c_, app, **kw):
+        ab.save_preview(box.c, app)                          # the owner taps Save while the update runs
+        return update(c_, app, **kw)
+    monkeypatch.setattr(cli, "app_update", saved_while_updating)
+    ss.execute(box.c, "galaxy-calc", sel2)
+    assert [k for k, _, _ in box.calls] == ["install", "update"]
+    assert ab.previews(box.c) == {} and json.loads((box.c.home / ab.PREVIEWS).read_text()) == {}

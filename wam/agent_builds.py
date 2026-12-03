@@ -330,14 +330,21 @@ def _write_previews(c, data: dict) -> None:
     tmp.replace(p)
 
 
-def mark_preview(c, app_id: str, session: str, sha256: str) -> None:
+def mark_preview(c, app_id: str, session: str, sha256: str, *, still_marked: bool = False) -> bool:
+    """Mark the app as a preview of `session`. `still_marked`: only while its marker is still there, so an owner's Save
+    made while a preview update ran is never undone when that update finishes (wizard-ux#2310)."""
     with _previews_lock:
         try:
             data = json.loads(_previews_path(c).read_text())
         except (OSError, ValueError):
             data = {}
+        if not isinstance(data, dict):
+            data = {}
+        if still_marked and app_id not in data:
+            return False
         data[app_id] = {"session": session, "sha256": sha256, "at": int(time.time())}
         _write_previews(c, data)
+    return True
 
 
 def save_preview(c, app_id: str) -> dict:
@@ -382,6 +389,10 @@ def current(c, selection: dict) -> bool:
     """An update to exactly the build that is installed: nothing to do (`already current`)."""
     from . import cli
     have = installed(c, selection["build"])
+    if selection["operation"] == "preview":   # only this chat's own running preview of exactly this build (wizard-ux#2310):
+        pv = previews(c).get(selection["build"])   # a saved app is refused and another chat's preview moves, in execute()
+        if not pv or pv.get("session") != selection.get("session"):
+            return False
     return bool(selection["operation"] in ("update", "preview") and have and have.get("sha256") == selection["sha256"]
                 and selection["build"] in cli.installed_ids(c.runtipi()))
 
@@ -443,9 +454,10 @@ def execute(c, app_id: str, selection: dict) -> dict:
     if operation == "preview":
         if app_id in ids and app_id not in previews(c):
             raise ValueError("this app is already in your Apps; ask your agent for a new link to update it")
-        result = execute(c, app_id, {**selection, "operation": "update" if app_id in ids else "install"})
+        was_preview = app_id in ids
+        result = execute(c, app_id, {**selection, "operation": "update" if was_preview else "install"})
         if app_id in cli.installed_ids(c.runtipi()) and not (isinstance(result, dict) and result.get("error")):
-            mark_preview(c, app_id, selection["session"], selection["sha256"])
+            mark_preview(c, app_id, selection["session"], selection["sha256"], still_marked=was_preview)
         return result
     if operation == "install" and app_id in ids:
         raise ValueError("already installed; ask your agent for a new link to update it")
