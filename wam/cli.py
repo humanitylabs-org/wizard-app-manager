@@ -2558,6 +2558,13 @@ def doctor(c: Config, fix: bool = False) -> list[tuple[str, bool | None, str]]:
             out.append(("Browser boundary (sealed app windows)", None, f"off: {h['why']}"))
     except Exception as e:  # noqa: BLE001 - a doctor row, never a crash
         out.append(("Browser boundary (sealed app windows)", None, str(e)[:120]))
+    try:   # WAM#1278: no box Tailscale = apps and the Store don't open (through another machine's Serve: shell only)
+        from . import own_address
+        row = own_address.doctor_row(c.home)
+        if row:
+            out.append(row)
+    except Exception as e:  # noqa: BLE001 - a doctor row, never a crash
+        out.append((own_address.ROW, None, str(e)[:120]))
     try:   # wizard-ux#1768: a phone update feed that falls behind, or a mirror that stopped running, shows here
         from . import phone_sync
         row = phone_sync.doctor_row(c.home, runtipi_root=c.runtipi_root)

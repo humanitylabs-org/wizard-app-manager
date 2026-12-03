@@ -61,6 +61,10 @@ def _no_real_host_dashboard(request, tmp_path, monkeypatch):
     if request.module.__name__.rsplit(".", 1)[-1] != "test_runtipi_up":
         monkeypatch.setattr(runtipi_up, "_inspect", lambda name: None)
         monkeypatch.setattr(runtipi_up, "start_watch", lambda c, every=60.0: None)
+    # WAM#1278: `wam doctor` asks the real Tailscale where apps open; tests of that row inject a tailnet.
+    from wam import own_address
+    if request.module.__name__.rsplit(".", 1)[-1] != "test_own_address":
+        monkeypatch.setattr(own_address, "doctor_row", lambda *a, **k: None)
     units = tmp_path / "_systemd_user"
     real_disable, real_ensure = hd.disable, hd.ensure
     # Never read the real box's containers: a test that needs running-container state injects it.
