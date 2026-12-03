@@ -24,7 +24,7 @@ def test_another_machines_address_without_box_tailscale_fails_plainly(tmp_path):
     _settings(tmp_path, base_url=OTHER)
     name, ok, detail = oa.doctor_row(tmp_path, tailnet=DOWN, gateway=False)
     assert name == oa.ROW and ok is False
-    assert "no Tailscale of its own" in detail and OTHER in detail and "not supported" in detail
+    assert "no Tailscale of its own" in detail and OTHER in detail and "not supported" in detail and "shell only" in detail
     assert "sudo tailscale up" in detail and "wam store-data" in detail
 
 
@@ -39,6 +39,15 @@ def test_box_not_signed_in_yet_is_a_warning_not_a_failure(tmp_path):
     assert ok is None and "not on Tailscale yet" in detail and "wizard contact" in detail
     _settings(tmp_path, base_url="http://localhost:8796")
     assert oa.doctor_row(tmp_path, tailnet=lambda: {"state": "missing", "host": ""}, gateway=False)[1] is None
+
+
+def test_a_paired_box_that_dropped_off_keeps_its_own_address(tmp_path):
+    # Codex P2: logged out, Tailscale reports no name; the box's last published name (links.json) is still its own.
+    _settings(tmp_path, base_url="https://box.example.ts.net:8796")
+    (tmp_path / "links.json").write_text(json.dumps({"state": "Running", "host": "box.example.ts.net", "links": []}))
+    assert oa.doctor_row(tmp_path, tailnet=DOWN, gateway=False)[1] is None
+    _settings(tmp_path, base_url=OTHER)
+    assert oa.doctor_row(tmp_path, tailnet=DOWN, gateway=False)[1] is False
 
 
 def test_box_with_its_own_tailscale_sees_no_row(tmp_path):
@@ -72,4 +81,4 @@ def test_links_note_says_what_opens_until_tailscale(tmp_path, monkeypatch):
     res = links.publish({"apps": []}, tmp_path, set(), apply=False)
     note = links.describe(res)
     assert "Tailscale isn't connected yet" in note and "App Store can't load" in note
-    assert "another machine" in note and "sudo tailscale up" in note
+    assert "another machine" in note and "sudo tailscale up" in note and "wam store-data" in note
