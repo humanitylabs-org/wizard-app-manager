@@ -2009,7 +2009,7 @@ _BOUNDARY_QUIET = False   # set while `wam bootstrap` runs: it checks every app 
 BOUNDARY_ON_NOTE = ("Apps now open in a sealed window",
                     "Your Wizard now opens each app in its own sealed window, so an app can't act as you anywhere else "
                     "in Wizard. Every app on this Wizard was checked and opens in it. If an app ever looks blank, tell "
-                    "your Wizard and it can open apps the old way again.")
+                    "your Wizard and it can switch the sealed windows off, so apps open the old way again.")
 
 
 def _boundary_core(c: Config) -> set:
@@ -2102,7 +2102,7 @@ def boundary_after_app(c: Config, app_id: str, verb: str = "installed") -> dict 
     app_updates._notify(c, f"{b['name']} may open blank",
                         f"{b['name']} was {verb}, but its page doesn't load inside Wizard's sealed app windows, so it "
                         "may open as a blank window until its maker fixes it. If you need it meanwhile, tell your "
-                        "Wizard and it can open apps the old way again.")
+                        "Wizard and it can switch the sealed windows off, so apps open the old way again.")
     return {"opens_blank": True, "why": b["why"], "way_back": "wam browser-boundary off"}
 
 
