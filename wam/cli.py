@@ -1839,7 +1839,7 @@ def _bootstrap(c: Config) -> dict:
             del failed[app_id]
         except (SystemExit, RuntimeError, RuntipiError, index.IndexError_) as e:
             failed[app_id] = str(e)[:200]
-    fresh = fresh_install_apps(c, rt, before)   # WAM#1279: after the defaults (Tinfoil reads the agent's login)
+    fresh = fresh_install_apps(c, rt, before, done)   # WAM#1279: after the defaults (Tinfoil reads the agent's login)
     hand = hand_overrides_step(c, rt)   # before the release moves apps: they start without the hand edits (#805)
     updated = release_updates(c, rt, failed)
     relink_fresh_agent(c, rt)
@@ -1868,12 +1868,16 @@ def _bootstrap(c: Config) -> dict:
     return out
 
 
-def fresh_install_apps(c: Config, rt, before) -> dict | None:
+def fresh_install_apps(c: Config, rt, before, done=()) -> dict | None:
     """WAM#1279: a new box also gets defaults.json `fresh_install` apps (Tinfoil) from the App Store, once, so Welcome
     finds them installed (wam/fresh_apps.py). Its failures are notes, never a failed or degraded install: Welcome and
-    the Store still install them on a tap. Never fails the installer."""
+    the Store still install them on a tap. Never fails the installer.
+    `before` unknown (the first inventory failed): what is installed now minus what this run installed (`done`)."""
     from . import fresh_apps
     try:
+        if before is None:
+            before = _installed_or_none(rt)
+            before = None if before is None else before - set(done)
         defaults = slots.load_defaults()
         core = {d.get("app") for s, d in defaults.items() if s in (alongside.SHELL_SLOT, alongside.SERVICE_SLOT)}
         core.add(alongside.LEGACY_BUNDLE)

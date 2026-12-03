@@ -81,6 +81,16 @@ def test_a_failed_tinfoil_install_never_fails_the_install_and_is_tried_again(mon
     assert calls == ["humanitylabs-org/wizard-tinfoil"] and "wizard-tinfoil" in installed
 
 
+def test_a_failed_first_inventory_still_finds_the_new_box(monkeypatch, tmp_path):
+    """Codex P2: Runtipi didn't answer the inventory before the installs; what this run installed doesn't count."""
+    installed = set()
+    real = cli._installed_or_none
+    first = []
+    monkeypatch.setattr(cli, "_installed_or_none", lambda rt: None if not first and not first.append(1) else real(rt))
+    out, calls = boot(monkeypatch, tmp_path, installed)
+    assert calls[-1] == "humanitylabs-org/wizard-tinfoil" and "wizard-tinfoil" in installed
+
+
 def test_already_installed_counts_as_done(monkeypatch, tmp_path):
     installed = set()
     home = tmp_path
