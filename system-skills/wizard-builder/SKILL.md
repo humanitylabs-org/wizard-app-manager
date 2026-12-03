@@ -22,7 +22,7 @@ Owner-facing words: an app with a screen is an **app**; a screenless app agents 
 ## Prerequisites
 In `terminal`: `export PATH="${WIZARD_BUILDER_ROOT:-$HOME/.wizard-os/builder}/current/bin:$PATH"; wam builder-bundle doctor`.
 This works in the stock container terminal and over the VM's SSH terminal; do not change the owner's terminal backend.
-`wam verify` needs Docker (step 4); Chromium is optional. If doctor
+`wam verify` needs Docker; Chromium is optional. If doctor
 fails, repair with the Wizard installer, not a private checkout. Keep the owner's apps intact.
 
 ## Choose the lightest level
@@ -62,7 +62,7 @@ fails, repair with the Wizard installer, not a private checkout. Keep the owner'
    last receipt) and the one decision or fix needed.
 
 ## The final reply is the outcome (Jan, 26 Nov 2026)
-At most four lines: what the app does and how it looks, the `say` line, any owner-only decision. Never mention tests,
+At most four lines: what the app does, the `say` line, any owner-only decision. Never mention tests,
 checks, paths, `wam`, Docker or screenshots; never ask him for box-side steps.
 
 ## Every app serves Try it switches (Miguel, 11 Nov 2026)
