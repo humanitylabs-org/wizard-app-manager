@@ -1839,6 +1839,7 @@ def _bootstrap(c: Config) -> dict:
             del failed[app_id]
         except (SystemExit, RuntimeError, RuntipiError, index.IndexError_) as e:
             failed[app_id] = str(e)[:200]
+    fresh = fresh_install_apps(c, rt, before)   # WAM#1279: after the defaults (Tinfoil reads the agent's login)
     hand = hand_overrides_step(c, rt)   # before the release moves apps: they start without the hand edits (#805)
     updated = release_updates(c, rt, failed)
     relink_fresh_agent(c, rt)
@@ -1858,11 +1859,31 @@ def _bootstrap(c: Config) -> dict:
     out = {"installed": done, "updated": updated, "failed": failed, "spots": slots.table(reg), "networks": _net_brief(net)}
     if hand:
         out["hand_overrides"] = hand
+    if fresh:
+        out["fresh_install_apps"] = fresh
     if mode:
         out["connection_mode"] = mode
     if boundary:
         out["browser_boundary"] = boundary
     return out
+
+
+def fresh_install_apps(c: Config, rt, before) -> dict | None:
+    """WAM#1279: a new box also gets defaults.json `fresh_install` apps (Tinfoil) from the App Store, once, so Welcome
+    finds them installed (wam/fresh_apps.py). Its failures are notes, never a failed or degraded install: Welcome and
+    the Store still install them on a tap. Never fails the installer."""
+    from . import fresh_apps
+    try:
+        defaults = slots.load_defaults()
+        core = {d.get("app") for s, d in defaults.items() if s in (alongside.SHELL_SLOT, alongside.SERVICE_SLOT)}
+        core.add(alongside.LEGACY_BUNDLE)
+        shipped = {(v or {}).get("app") for v in defaults.values()}
+        return fresh_apps.run(c.home, before, core - {None}, shipped - {None},
+                              lambda ref: install(c, ref), lambda: installed_ids(rt))
+    except Exception as e:  # noqa: BLE001
+        print(f"note: fresh-install apps not checked ({str(e)[:160]}); the next installer run tries again",
+              file=sys.stderr)
+        return None
 
 
 def settle_browser_boundary(c: Config, rt) -> dict | None:

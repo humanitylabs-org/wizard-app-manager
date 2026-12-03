@@ -4,6 +4,12 @@
     "about": "Capabilities (not system spots) that a consumer reads from every installed provider at once, like a multi spot: a front end that `uses:` one is linked to each provider's network, not only the owner's active one, and several providers are not a collision. Health reads every wearable connector this way.",
     "ids": ["health-data"]
   },
+  "fresh_install": {
+    "about": "App Store apps a new box gets once at install time, after its defaults (`wam bootstrap`, wam/fresh_apps.py, WAM#1279). Ordinary apps, not spots: they update like any installed app and the owner may uninstall them (never put back). Tinfoil is here so Welcome's private AI Yes opens its sign-in at once.",
+    "apps": [
+      {"app": "wizard-tinfoil", "repo": "humanitylabs-org/wizard-tinfoil"}
+    ]
+  },
   "private_first_prefetch": {
     "about": "Apps whose images are cached in the background once a box records private first (WIZARD_PRIVATE_FIRST=1 / `wam private-first on`, WAM#836), because Welcome offers them first. Never installed or started here; Welcome's Connect still installs them.",
     "apps": [
