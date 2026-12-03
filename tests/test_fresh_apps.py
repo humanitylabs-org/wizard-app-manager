@@ -150,15 +150,15 @@ def user_env(c):
 
 def test_tinfoil_gets_the_wizard_address_once_the_box_is_signed_in(tmp_path, monkeypatch):
     c, state, restarted = tinfoil_box(tmp_path, monkeypatch)
-    assert cli.trust_fresh_apps(c, rt=object()) == {}   # not signed in yet: nothing to give, nothing restarted
+    assert cli.address_fresh_apps(c, rt=object()) == []   # not signed in yet: nothing to give, nothing restarted
     assert restarted == [] and user_env(c).get("WIZARD_TRUSTED_HOSTS", "") == ""
     state["host"] = HOST   # the owner opens the sign-in link, then runs the install command again
-    assert cli.trust_fresh_apps(c, rt=object()) == {"wizard-tinfoil": "recreated"}
+    assert cli.address_fresh_apps(c, rt=object()) == ["wizard-tinfoil"]
     env = user_env(c)
     assert env["WIZARD_TRUSTED_HOSTS"].split(",") == [f"{HOST}:8796", f"{HOST}:18804", HOST]
     assert env["WIZARD_TRUSTED_ORIGINS"].split(",") == [f"https://{HOST}:8796", f"https://{HOST}:18804"]
     assert env["WIZARD_OWNER_LOGINS"] == "owner@example.com"
-    assert cli.trust_fresh_apps(c, rt=object()) == {} and restarted == ["wizard-tinfoil"]   # once, not every run
+    assert cli.address_fresh_apps(c, rt=object()) == [] and restarted == ["wizard-tinfoil"]   # once, not every run
 
 
 def test_the_installer_rerun_and_wam_links_both_give_it(tmp_path, monkeypatch):
@@ -175,10 +175,10 @@ def test_the_installer_rerun_and_wam_links_both_give_it(tmp_path, monkeypatch):
     # bootstrap: the fresh-install step runs the same check on every installer run
     c2, state2, restarted2 = tinfoil_box(tmp_path / "b", monkeypatch, tailnet=HOST)
     out = cli.fresh_install_apps(c2, object(), {"wizard-ux", "wizard-tinfoil"})
-    assert restarted2 == ["wizard-tinfoil"] and out == {"trusted": {"wizard-tinfoil": "recreated"}}
+    assert restarted2 == ["wizard-tinfoil"] and out == {"address_given": ["wizard-tinfoil"]}
 
 
 def test_apps_the_owner_installed_themselves_are_not_touched(tmp_path, monkeypatch):
     c, state, restarted = tinfoil_box(tmp_path, monkeypatch, tailnet=HOST)
     (c.home / fresh_apps.STATE).write_text(json.dumps({"new_box": False, "due": [], "done": []}))
-    assert cli.trust_fresh_apps(c, rt=object()) == {} and restarted == [] and user_env(c) == {}
+    assert cli.address_fresh_apps(c, rt=object()) == [] and restarted == [] and user_env(c) == {}

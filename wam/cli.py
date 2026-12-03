@@ -1888,27 +1888,27 @@ def fresh_install_apps(c: Config, rt, before, done=()) -> dict | None:
         print(f"note: fresh-install apps not checked ({str(e)[:160]}); the next installer run tries again",
               file=sys.stderr)
         return None
-    trusted = trust_fresh_apps(c, rt)
-    if trusted:
-        out = {**(out or {}), "trusted": trusted}
+    given = address_fresh_apps(c, rt)
+    if given:
+        out = {**(out or {}), "address_given": given}
     return out
 
 
-def trust_fresh_apps(c: Config, rt=None) -> dict:
+def address_fresh_apps(c: Config, rt=None) -> list[str]:
     """WAM#1279: the installer installs Tinfoil before the owner signs the box in to Tailscale, so it got no Wizard
     address to trust (WIZARD_TRUSTED_HOSTS empty) and its sign-in page in Welcome answered "Untrusted host.". Every
     installer run and `wam links` (both run once the box is signed in) give the installed fresh-install apps the
     hosts and owner login a Store install would give them now, and restart only an app that changed. Only adds hosts
     (keep_trusted_hosts), writes an owner login only where none is set. Never fails the caller.
-    Returns app id -> recreated | not running ... | error ..., for the apps that changed."""
+    Returns the ids of the apps that changed (only ids: their env holds secrets, never echo it)."""
     from . import fresh_apps
     try:
         if not fresh_apps.done(c.home):
-            return {}
+            return []
         rt = rt or c.runtipi()
         ids = sorted(fresh_apps.done(c.home) & set(installed_ids(rt)))
     except Exception:  # noqa: BLE001 - nothing to read: nothing to change
-        return {}
+        return []
     changed = []
     for app_id in ids:
         try:
@@ -1920,7 +1920,9 @@ def trust_fresh_apps(c: Config, rt=None) -> dict:
             continue
         if wrote or owner:
             changed.append(app_id)
-    return recreate_apps(c, rt, changed) if changed else {}
+    if changed:
+        recreate_apps(c, rt, changed)   # a stopped app picks it up on its next start
+    return changed
 
 
 def settle_browser_boundary(c: Config, rt) -> dict | None:
@@ -4422,9 +4424,10 @@ def main(argv: list[str] | None = None) -> int:
                 # otherwise a fresh Agent Service still receives loopback URLs.
                 write_registry(c)
                 # WAM#1279: an app the installer put on the box before the tailnet sign-in trusts its address now
-                trusted = trust_fresh_apps(c)
-                if trusted:
-                    print(f"note: Wizard's address given to {', '.join(trusted)}", file=sys.stderr)
+                given = address_fresh_apps(c)
+                if given:
+                    print(f"note: Wizard's address given to {len(given)} app(s) installed before the sign-in",
+                          file=sys.stderr)
             print(json.dumps(res, indent=2) if args.json else links.describe(res))
             return 0 if not res["errors"] else 1
         elif args.cmd == "serve":
