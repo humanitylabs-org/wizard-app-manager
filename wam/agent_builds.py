@@ -286,7 +286,9 @@ def _previews_path(c) -> Path:
 
 
 def previews(c) -> dict:
-    """{app id: {"session", "sha256", "at"}} for the previews that are still installed."""
+    """{app id: {"session", "sha256", "at"}} for the previews that still run: the installed copy is that same agent build
+    (its `.wizard-source` names the recorded sha256). A marker left by a removed preview never claims a later Store or
+    other install of the same id (wizard-ux#2310)."""
     from . import cli
     try:
         data = json.loads(_previews_path(c).read_text())
@@ -295,7 +297,29 @@ def previews(c) -> dict:
     if not isinstance(data, dict):
         return {}
     ids = set(cli.installed_ids(c.runtipi()))
-    return {k: v for k, v in data.items() if ID.fullmatch(str(k)) and isinstance(v, dict) and k in ids}
+    out = {}
+    for k, v in data.items():
+        if not (ID.fullmatch(str(k)) and isinstance(v, dict) and k in ids):
+            continue
+        have = installed(c, k)
+        if have and have.get("sha256") == v.get("sha256"):
+            out[k] = v
+    return out
+
+
+def drop_preview(c, app_id: str) -> None:
+    """Forget a preview's marker (the app was removed, or installed as an ordinary app). Never raises."""
+    try:
+        with _previews_lock:
+            try:
+                data = json.loads(_previews_path(c).read_text())
+            except (OSError, ValueError):
+                return
+            if isinstance(data, dict) and app_id in data:
+                data.pop(app_id)
+                _write_previews(c, data)
+    except OSError:
+        pass
 
 
 def _write_previews(c, data: dict) -> None:
@@ -441,7 +465,9 @@ def execute(c, app_id: str, selection: dict) -> dict:
         raise
     if operation == "install":
         try:
-            return cli.install(c, app_id, _record=record)
+            result = cli.install(c, app_id, _record=record)
+            drop_preview(c, app_id)   # an ordinary install: a removed preview's old marker never claims it
+            return result
         except BaseException:
             if app_id not in cli.installed_ids(c.runtipi()):
                 shutil.rmtree(folder, ignore_errors=True)   # nothing installed: leave no recipe behind

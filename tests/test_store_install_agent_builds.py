@@ -490,3 +490,109 @@ def test_saving_something_that_is_not_a_preview_is_refused(previews):
     with pytest.raises(ab.BuildError) as e:
         ab.save_preview(box.c, "galaxy-calc")
     assert e.value.code == 404
+
+
+# --- wizard-ux#2310: the gateway admits the preview routes; a removed preview leaves no marker -------------------
+
+def test_gateway_admits_only_the_two_preview_routes():
+    assert si.gateway_path_ok("_previews") and si.gateway_path_ok("/_previews/")
+    assert si.gateway_path_ok("_previews/galaxy-calc/save")
+    for bad in ("_previews/galaxy-calc", "_previews/galaxy-calc/save/x", "_previews/../x/save", "_previews/Bad_ID/save",
+                "_previews/galaxy-calc/remove", "_previewsX", "_previews//save"):
+        assert not si.gateway_path_ok(bad), bad
+
+
+def _gateway_serve(box, monkeypatch):
+    from http.server import ThreadingHTTPServer
+    proof = "p" * 48
+    box.c.home.chmod(0o755)   # the proof is read only from a home nobody else can write
+    f = box.c.home / si.GATEWAY_PROOF_FILE
+    f.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    f.write_text(proof + "\n")
+    f.chmod(0o600)
+    (box.c.home / "settings.json").write_text(json.dumps({"network": {"base_url": "https://box.example.ts.net:8444"}}))
+    monkeypatch.setattr(cli.alongside, "load", lambda home: {})
+    monkeypatch.setattr(si, "owner_login", lambda: "owner@test")
+    monkeypatch.setattr(si, "own_ips", lambda: {"192.0.2.1"})
+    monkeypatch.setattr(si, "peer_uid", lambda *a: pytest.fail("the gateway listener never uses the peer gate"))
+    monkeypatch.setattr(cli.GatewayStoreHandler, "cfg", box.c, raising=False)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), cli.GatewayStoreHandler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, {"X-Wizard-Store-Proof": proof}
+
+
+def test_the_previews_routes_answer_through_the_gateway_listener(previews, monkeypatch):
+    box = previews
+    ss.execute(box.c, "galaxy-calc", ss.resolve(box.c, "galaxy-calc", _psel(box)))
+    srv, proof = _gateway_serve(box, monkeypatch)
+    try:
+        code, got = _call(srv, "GET", "/_previews", headers=proof)
+        assert code == 200 and got["previews"]["galaxy-calc"]["session"] == "wizard_1_chat"
+        assert _call(srv, "POST", "/_previews/galaxy-calc/save", {}, headers=proof) == (200, {"app": "galaxy-calc", "state": "saved"})
+        assert _call(srv, "GET", "/_previews", headers=proof) == (200, {"previews": {}})
+        assert _call(srv, "GET", "/_previews")[0] == 403                     # no gateway proof: refused as before
+        assert _call(srv, "POST", "/_previews/galaxy-calc/x", {}, headers=proof)[0] == 404
+    finally:
+        srv.shutdown()
+    assert "galaxy-calc" in box.installed
+
+
+def test_previews_off_the_gateway_answers_404_too(box, monkeypatch):
+    srv, proof = _gateway_serve(box, monkeypatch)
+    try:
+        assert _call(srv, "GET", "/_previews", headers=proof)[0] == 404
+        assert _call(srv, "POST", "/_previews/galaxy-calc/save", {}, headers=proof)[0] == 404
+    finally:
+        srv.shutdown()
+
+
+def _remove_by_hand(box, app="galaxy-calc"):
+    """Runtipi (or its own UI) removed the app: no installed copy left, the App Manager never asked."""
+    box.installed.discard(app)
+    shutil.rmtree(box.root / "apps" / "wizardapps" / app, ignore_errors=True)
+
+
+def test_a_store_install_after_a_removed_preview_is_not_a_preview(previews):
+    box = previews
+    ss.execute(box.c, "galaxy-calc", ss.resolve(box.c, "galaxy-calc", _psel(box)))
+    assert "galaxy-calc" in ab.previews(box.c)
+    _remove_by_hand(box)
+    # the same app id comes back from the Store: an ordinary app, no agent-build record
+    store_copy = box.root / "apps" / "wizardapps" / "galaxy-calc"
+    store_copy.mkdir(parents=True)
+    (store_copy / ".wizard-source").write_text(json.dumps({"source": "standard", "repo": "org/galaxy-calc"}))
+    box.installed.add("galaxy-calc")
+    assert ab.previews(box.c) == {}
+    assert ab.describe(box.c, "galaxy-calc").get("preview") is None
+
+
+def test_a_normal_install_of_the_same_build_after_a_removed_preview_is_not_a_preview(previews):
+    box = previews
+    ss.execute(box.c, "galaxy-calc", ss.resolve(box.c, "galaxy-calc", _psel(box)))
+    _remove_by_hand(box)
+    ss.execute(box.c, "galaxy-calc", ss.resolve(box.c, "galaxy-calc", _sel(box)))   # Install from the owner's link
+    assert "galaxy-calc" in box.installed and ab.previews(box.c) == {}
+    assert "galaxy-calc" not in json.loads((box.c.home / ab.PREVIEWS).read_text())
+
+
+def test_another_build_of_the_same_id_is_not_the_old_preview(previews):
+    box = previews
+    ss.execute(box.c, "galaxy-calc", ss.resolve(box.c, "galaxy-calc", _psel(box)))
+    rec = box.root / "apps" / "wizardapps" / "galaxy-calc" / ".wizard-source"
+    rec.write_text(json.dumps({**json.loads(rec.read_text()), "sha256": "f" * 64}))   # not the recorded build
+    assert ab.previews(box.c) == {}
+
+
+def test_uninstall_prunes_the_preview_marker(previews, monkeypatch):
+    box = previews
+    ss.execute(box.c, "galaxy-calc", ss.resolve(box.c, "galaxy-calc", _psel(box)))
+    rt = SimpleNamespace(uninstall=lambda urn: _remove_by_hand(box), wait_status=lambda urn, want, timeout=0: "missing")
+    box.c.runtipi = lambda: rt
+    monkeypatch.setattr(cli, "network_step", lambda c_, rt_: {})
+    monkeypatch.setattr(cli, "_net_brief", lambda net: {})
+    monkeypatch.setattr(cli, "write_registry", lambda c_, rt_=None: {"apps": []})
+    assert cli.uninstall(box.c, "galaxy-calc", force=True)["removed"] is True
+    assert json.loads((box.c.home / ab.PREVIEWS).read_text()) == {}
+    # a later install of the same id from the Store is an ordinary app
+    box.installed.add("galaxy-calc")
+    assert ab.previews(box.c) == {}

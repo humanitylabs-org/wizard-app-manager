@@ -262,14 +262,22 @@ GATEWAY_CONTROL = ("_updates", "_main-compare", "_connections", "_disk", "_featu
 
 def gateway_path_ok(path: str) -> bool:
     """The gateway listener answers a plain app id and the Settings/Tracker routes (Updates, About's main compare,
-    Connections, the disk encryption line, feature switches, app updates and Start of a stopped app),
+    Connections, the disk encryption line, feature switches, app updates, Start of a stopped app, the agent build read
+    and its previews' list and Save),
     nothing else: removal, host-access and view reverts stay on the root-peer :7791 listener."""
     p = path.strip("/")
     return (bool(ID.fullmatch(p)) or p in (*GATEWAY_CONTROL[:2], "_disk", "_feature-switches", "_switch-feedback", "_app-updates",
                                          "_backup-health")
             or p == "_connections" or p.startswith("_connections/")
             or (p.startswith("_start/") and bool(ID.fullmatch(p.removeprefix("_start/"))))
-            or (p.startswith("_builds/") and bool(ID.fullmatch(p.removeprefix("_builds/")))))   # #997, read-only
+            or (p.startswith("_builds/") and bool(ID.fullmatch(p.removeprefix("_builds/"))))   # #997, read-only
+            or p == "_previews" or _preview_save(p))   # agent-build previews (wizard-ux#2310): the list and Save
+
+
+def _preview_save(p: str) -> bool:
+    """`_previews/<app id>/save`, nothing else under `_previews/`."""
+    parts = p.split("/")
+    return len(parts) == 3 and parts[0] == "_previews" and parts[2] == "save" and bool(ID.fullmatch(parts[1]))
 
 
 def gateway_proof_ok(headers, home) -> bool:

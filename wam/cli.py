@@ -1717,6 +1717,13 @@ def uninstall(c: Config, app_id: str, force: bool = False, delete_data: bool = F
         _keep_step(keep_data.drop_retained, app_id)
     elif _keep_step(keep_data.waiting, app_id, quiet=True):
         data = "kept aside"
+    try:   # a removed agent-build preview leaves no marker (wizard-ux#2310); unsure whether it is gone: keep it
+        gone = app_id not in installed_ids(rt)
+    except Exception:  # noqa: BLE001
+        gone = False
+    if gone:
+        from . import agent_builds
+        agent_builds.drop_preview(c, app_id)
     net = network_step(c, rt)   # its links go away; its override block is removed so a reinstall starts clean
     reg = write_registry(c, rt)
     return {"id": app_id, "removed": True, "data": data, "installed": [a["id"] for a in reg["apps"]],
