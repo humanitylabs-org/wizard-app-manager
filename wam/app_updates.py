@@ -12,7 +12,9 @@ app installed from the Wizard App Index stayed on the version it was installed a
   declared health URL or MCP endpoint answers. Anything else is rolled back from the backup the update just made,
   and that version is not retried until the publisher ships a newer one;
 - a systemd user timer (wizard-app-updates.timer) runs apply every hour when the app-update mode is "auto"
-  (wizard-os#613), so a release reaches the box within about an hour;
+  (wizard-os#613), so a release reaches the box within about an hour; it leaves an app the owner is using for a later
+  run (owner-activity from the owner edge, except 02:00-05:00 box time) and never updates one app twice within the
+  hour (#1215);
 - the owner is told what changed through the Notifications app when it is installed.
 
 The app-update mode is separate from the WizardOS update mode (updates.py): system releases default to Ask me
@@ -38,6 +40,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from .runtipi import RuntipiBusy
+
 MODES = ("auto", "ask")
 DEFAULT_MODE = "auto"
 UNIT = "wizard-app-updates"
@@ -54,6 +58,16 @@ RETRY_DAYS = 7               # a version that failed is tried again after this l
 # the next hourly run, without a bug report; downloads that keep dropping for a day count as a normal failure again.
 DOWNLOAD_RETRY_SECONDS = 45 * 60
 DOWNLOAD_GIVE_UP_SECONDS = 24 * 3600
+# #1215: the hourly timer never stops an app the owner is using: one whose owner edge saw the owner (a page load, a
+# write, a declared `activity` path; <wizard-os>/owner-activity/<id>) within IN_USE_SECONDS waits for a later run,
+# unless it is the overnight window (box time). An app updated less than REPEAT_SECONDS ago also waits, so a publisher
+# shipping several versions in an hour costs one stop; the later run takes the newest version.
+IN_USE_SECONDS = 10 * 60
+OVERNIGHT_HOURS = range(2, 5)
+REPEAT_SECONDS = 3600
+# #1218: Runtipi answered "this app already has an active job" (409) and the job was still going after the update's
+# wait: not a failure (no failed mark, rollback, bug report or notice); the app is simply due again next run.
+BUSY_REASON = "busy with another job in the App Manager; tried again on the next run"
 # Moved only by a WizardOS release (updates.py / release_updates), never by this module.
 SYSTEM_APPS = frozenset({"hermes-agent", "wizard-ux", "wizard-agent-service", "wizard-shell"})
 
@@ -869,6 +883,9 @@ def store_update(c, app_id: str, update, *, settle: float = SETTLE_SECONDS, prob
         res = update()
     except SystemExit:
         raise
+    except RuntipiBusy:   # #1218: another job still runs on the app; nothing changed, so no rollback, no failed mark
+        return {"id": app_id, "busy": True, "status": row.get("status"), "version": row.get("version"),
+                "error": f"{name} is busy with another job in the App Manager; try again once it has finished"}
     except Exception as e:  # noqa: BLE001 - it may have half-applied: check and roll back like the nightly run
         res = {"error": f"{type(e).__name__}: {e}"[:300], "status": None}
     res = settle_record(c, rt, urn, app_id, res, before, retry=retry)   # #895
@@ -876,6 +893,7 @@ def store_update(c, app_id: str, update, *, settle: float = SETTLE_SECONDS, prob
                      containers=containers, probe=probe, endpoint=endpoint)
     if problem is None:
         _clear_failed(c.home, app_id)
+        _note_updated(c.home, [app_id])
         return res
     what = f"{name} {to_name or 'update'} " + ("keeps crashing" if "restarting" in problem else "did not work")
     if res.get("stale_record"):   # #895: the new version runs; restoring the backup would throw away its data
@@ -1009,13 +1027,53 @@ def _summary(done: list, rolled: list, failed: list, needs: list, renamed: list 
     return title, " ".join(parts), "high" if failed else "default"
 
 
+def owner_active_at(home: Path | None, app_id: str) -> float | None:
+    """When the owner edge last saw the owner use this app (owner_edge.Handler._activity), or None."""
+    try:
+        return (_home(home) / "owner-activity" / app_id).stat().st_mtime
+    except (OSError, ValueError):
+        return None
+
+
+def _updated_at(home: Path | None) -> dict:
+    u = _state(home).get("updated_at")
+    return {k: v for k, v in u.items() if isinstance(v, (int, float)) and not isinstance(v, bool)} \
+        if isinstance(u, dict) else {}
+
+
+def _note_updated(home: Path | None, ids: list[str], now: float | None = None) -> None:
+    """Remember when each app was last updated (#1215: the timer leaves it alone for REPEAT_SECONDS). Never fails."""
+    now = time.time() if now is None else now
+    try:
+        with _StateLock(home) as lk:
+            keep = {k: v for k, v in _updated_at(lk.h).items() if now - v < 86400}
+            _write_unlocked(lk.h, {"updated_at": {**keep, **{i: int(now) for i in ids}}})
+    except OSError:
+        pass
+
+
+def wait_reason(home: Path | None, app_id: str, now: float | None = None) -> str | None:
+    """Why the hourly timer leaves a due app for a later run (#1215): "recent" (updated within the hour) or "in-use"
+    (the owner used it in the last IN_USE_SECONDS, outside the overnight window); None when it may update now."""
+    now = time.time() if now is None else now
+    at = _updated_at(home).get(app_id)
+    if at is not None and 0 <= now - at < REPEAT_SECONDS:
+        return "recent"
+    seen = owner_active_at(home, app_id)
+    if seen is not None and now - seen < IN_USE_SECONDS and time.localtime(now).tm_hour not in OVERNIGHT_HOURS:
+        return "in-use"
+    return None
+
+
 def apply(c=None, *, only: list[str] | None = None, dry_run: bool = False, notify: bool = True, renames=None,
-          reporter=None, moves=None, quiet_repeats: bool = False, queue: bool = True) -> dict:
+          reporter=None, moves=None, quiet_repeats: bool = False, queue: bool = True, automatic: bool = False) -> dict:
     """Update every due app (or `only` those), one at a time, verifying each and rolling back failures.
     `quiet_repeats` (the hourly timer): a notice that would only repeat a "Waiting for you" already delivered in the
     last day is not sent again, so an app waiting for the owner's OK reminds once a day, not every hour.
     While another app-updates run is going, the request is queued for that run (#764) unless `queue` is False (the
-    timer: its next tick comes anyway); the run takes queued requests after its own apps, under the same lock."""
+    timer: its next tick comes anyway); the run takes queued requests after its own apps, under the same lock.
+    `automatic` (the timer, #1215): apps in use or updated within the hour wait (`wait_reason`); queued requests
+    (the owner's Update now) never do."""
     from . import cli
     c = c or cli.Config()
     h = _home(c.home)
@@ -1044,7 +1102,7 @@ def apply(c=None, *, only: list[str] | None = None, dry_run: bool = False, notif
         _clear_running(h)   # a run killed mid-update left its app behind (#733)
         kw = {"dry_run": dry_run, "notify": notify, "renames": renames, "reporter": reporter, "moves": moves,
               "quiet_repeats": quiet_repeats}
-        out = _apply_locked(c, h, only, **kw)
+        out = _apply_locked(c, h, only, automatic=automatic, **kw)
         if dry_run or out.get("skipped") == "installing":
             return out   # queued requests wait for the next run (a WizardOS update is going)
         while True:
@@ -1082,7 +1140,7 @@ def _release(h: Path, lock) -> None:
     fcntl.flock(lock, fcntl.LOCK_UN)
 
 
-LISTS = ("renamed", "updated", "rolled_back", "failed", "needs_owner", "skipped", "unknown")
+LISTS = ("renamed", "updated", "rolled_back", "failed", "needs_owner", "skipped", "unknown", "busy")
 
 
 def _merge(a: dict, b: dict, ids: list[str] | None) -> dict:
@@ -1268,7 +1326,7 @@ def _unchecked_skip(rows: list[dict], unchecked: list[str]) -> list[dict]:
 
 
 def _apply_locked(c, h: Path, only: list[str] | None, *, dry_run: bool, notify: bool, renames, reporter, moves,
-                  quiet_repeats: bool) -> dict:
+                  quiet_repeats: bool, automatic: bool = False) -> dict:
     """apply() once its lock is held: one pass over `only` (or every due app)."""
     from . import cli, updates
     if updates.installing(c.home):
@@ -1297,6 +1355,14 @@ def _apply_locked(c, h: Path, only: list[str] | None, *, dry_run: bool, notify: 
                 r["skip"] = None
     else:
         unknown = []
+    def gate(rows: list[dict]) -> list[dict]:
+        if automatic:   # #1215: never stop an app the owner is using, never the same app twice within the hour
+            now = time.time()
+            for r in rows:
+                if not r["skip"]:
+                    r["skip"] = wait_reason(c.home, r["id"], now)
+        return rows
+    rows = gate(rows)
     due = [r for r in rows if not r["skip"]]
     if dry_run:
         out = {"dry_run": True, "due": due, "skipped": [r for r in rows if r["skip"]], "unknown": unknown}
@@ -1312,7 +1378,7 @@ def _apply_locked(c, h: Path, only: list[str] | None, *, dry_run: bool, notify: 
                 out["unknown"] = [x for x in unknown if x not in gone]
                 out["due"] = [r for r in due if r["id"] not in gone]
         return out
-    done, rolled, failed, needs, retrying = [], [], [], [], []
+    done, rolled, failed, needs, retrying, busy = [], [], [], [], [], []
     renamed = []
     # An app its publisher renamed (wizard.md renamed_from) moves to its new id first, verified or rolled
     # back on its own; its update, if any, then runs under the new id on the next run. Asked for by id, an
@@ -1321,7 +1387,8 @@ def _apply_locked(c, h: Path, only: list[str] | None, *, dry_run: bool, notify: 
     # the new id beside it, left two apps).
     from . import app_rename
     try:
-        moves = (renames(c, rt) if renames else app_rename.rename_due(c, rt, only=list(only) if only else None))
+        moves = (renames(c, rt) if renames else app_rename.rename_due(c, rt, only=list(only) if only else None,
+                                                                       **({"wait": True} if automatic else {})))
     except Exception as e:  # noqa: BLE001 - a rename check never stops the updates
         print(f"WARNING: app renames not checked: {e}", file=sys.stderr)
         moves = []
@@ -1339,8 +1406,8 @@ def _apply_locked(c, h: Path, only: list[str] | None, *, dry_run: bool, notify: 
     due = [r for r in due if r["id"] not in tried]
     if renamed:
         moved = {r["id"] for r in renamed} | tried
-        rows = _unchecked_skip(candidates(rt.installed(), store=cli.STORE, runtipi_root=c.runtipi_root,
-                                          home=c.home), unchecked)
+        rows = gate(_unchecked_skip(candidates(rt.installed(), store=cli.STORE, runtipi_root=c.runtipi_root,
+                                               home=c.home), unchecked))
         if only:   # an update asked for by id still touches only those apps (Codex P1)
             rows = [r for r in rows if r["id"] in only]
             for r in rows:
@@ -1370,6 +1437,12 @@ def _apply_locked(c, h: Path, only: list[str] | None, *, dry_run: bool, notify: 
             res = cli.app_update(c, r["id"], settings=settings)
         except SystemExit as e:   # owner gate, a setting only the owner can give, or not installed: nothing changed
             needs.append({"id": r["id"], "reason": str(e).splitlines()[0][:200]})
+            continue
+        except RuntipiBusy as e:   # #1218: another job still runs on the app; this update changed nothing
+            print(f"{r['id']}: busy with another Runtipi job; the next run tries again ({e})"[:400], file=sys.stderr,
+                  flush=True)
+            r["skip"] = "busy:job"
+            busy.append({**r, "reason": BUSY_REASON})
             continue
         except Exception as e:  # noqa: BLE001 - one app never stops the others
             res = {"error": f"{type(e).__name__}: {e}"[:300], "status": None}
@@ -1418,9 +1491,12 @@ def _apply_locked(c, h: Path, only: list[str] | None, *, dry_run: bool, notify: 
     last = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "renamed": [x["id"] for x in renamed],
             "updated": [d["id"] for d in done], "rolled_back": [x["id"] for x in rolled],
             "failed": [x["id"] for x in failed], "needs_owner": [x["id"] for x in needs],
-            **({"retrying": [x["id"] for x in retrying]} if retrying else {})}
+            **({"retrying": [x["id"] for x in retrying]} if retrying else {}),
+            **({"busy": [x["id"] for x in busy]} if busy else {})}
     told_needs = _state(c.home).get("needs_told") or {}
     fails = _write_failed(c.home, fails_read, fails, last=last)
+    if done:
+        _note_updated(c.home, [d["id"] for d in done])
     repeat = bool(quiet_repeats and needs and not (done or rolled or failed or renamed)
                   and sorted(last["needs_owner"]) == told_needs.get("ids")
                   and time.time() - float(told_needs.get("at") or 0) < NEEDS_REMIND_SECONDS)
@@ -1442,7 +1518,7 @@ def _apply_locked(c, h: Path, only: list[str] | None, *, dry_run: bool, notify: 
     if notify and msg and not repeat and _notify(c, *msg) and needs:
         _write(c.home, needs_told={"ids": sorted(last["needs_owner"]), "at": time.time()})
     return {"started": True, **({"repo_moved": repo_moved} if repo_moved else {}), "renamed": renamed, "updated": done, "rolled_back": rolled, "failed": failed, "needs_owner": needs,
-            **({"retrying": retrying} if retrying else {}),
+            **({"retrying": retrying} if retrying else {}), **({"busy": busy} if busy else {}),
             "skipped": [r for r in rows if r["skip"]], "unknown": unknown, "message": msg[1] if msg else None,
             **({"reported": reports} if reports else {})}
 
@@ -1457,7 +1533,7 @@ def apply_if_auto(c=None, is_busy=None) -> dict:
     _forget_nightly(c.home)
     if (is_busy or (lambda: updates.busy(updates.service_origin(c.home))))():
         return {"started": False, "skipped": "busy", "note": "a chat run is active; trying again next hour"}
-    return apply(c, quiet_repeats=True, queue=False)
+    return apply(c, quiet_repeats=True, queue=False, automatic=True)
 
 
 def _forget_nightly(home: Path | None) -> None:

@@ -18,6 +18,9 @@ installer:
 - a choice, saved in ~/.wizard-os/updates.json: "ask" (the default for every box whose owner never chose:
   nothing runs by itself, the shell shows "Update available") or "auto" (the nightly run applies the channel's
   new release). An explicit choice is always kept; the installer never writes updates.json.
+- For testers + Automatic on a Linux box: a half-hourly timer (TESTER_UNIT, `wam updates --tester-tick`) installs a new
+  Latest release within the hour it is cut, whenever nothing the update would stop is running (#1247). For everyone
+  boxes keep only the nightly run; a host-run box (Wizard for Mac) never gets this timer.
 
 Applying = the documented agent-safe detached rerun (`os.sh | bash -s start`). The one exception is a release that
 moves ONLY the Wizard UX shell's pins on an alongside box that read back cleanly: wam/quick_update.py swaps that one
@@ -27,11 +30,15 @@ failure and then runs the full installer anyway. `status()["quick"]` says which 
 An unpinned box (no release in release.json: a developer checkout, WAM_REF, or a box from before releases) is
 "updated by hand": it never reports an update and refuses to apply one unless explicitly forced, so neither the
 Update button nor Automatic can move a developer box onto stable pins.
+Whatever keeps such a box on main by itself (a developer's own follow-main job) reports in by writing
+<home>/follow-main.json {"ref": "main", "at": <epoch seconds or ISO time>} after each run; status() then says
+`follows_main` while that is recent, so Settings can tell the owner what really updates the box (wizard-ux#2296).
 """
 from __future__ import annotations
 
 import calendar
 import json
+import math
 import os
 import re
 import shutil
@@ -71,6 +78,7 @@ def installer_script(env: str = "", url: str | None = None) -> str:
             f'curl -fsSL --retry 4 --retry-delay 2 -o "$t" {u} || exit; '
             f'{env}bash -s start < "$t"')
 UNIT = "wizard-os-update"
+TESTER_UNIT = "wizard-os-update-testers"   # every 30 min, only Automatic + For testers Linux boxes (#1247)
 VERSION = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+-]{0,40}")
 CACHE_SECONDS = 600           # a shell polling for "Update available" stays cheap (one fetch per ~10 minutes)
 MISS_SECONDS = 60             # an unreachable stable pointer is retried sooner
@@ -436,6 +444,31 @@ def _request_age(doc: dict, now: float) -> float | None:
         return None
 
 
+FOLLOW_MAIN = "follow-main.json"
+FOLLOW_MAIN_FRESH = 3 * 86400     # a follow-main job that hasn't reported in for 3 days no longer counts
+
+
+def follows_main(home: Path | None = None, now: float | None = None) -> dict | None:
+    """{ref, at} when an unpinned box's follow-main job reported in recently (FOLLOW_MAIN), else None.
+    Only a box with no installed release can follow main: a pinned box always answers None."""
+    if installed(home) is not None:
+        return None
+    doc = _read_status(_home(home) / FOLLOW_MAIN) or {}
+    at = doc.get("at")
+    if isinstance(at, str):
+        try:
+            at = datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return None
+    if isinstance(at, bool) or not isinstance(at, (int, float)) or not math.isfinite(at):
+        return None
+    age = (time.time() if now is None else now) - at
+    if age > FOLLOW_MAIN_FRESH or age < -3600:
+        return None
+    ref = doc.get("ref")
+    return {"ref": ref if isinstance(ref, str) and ref else "main", "at": int(at)}
+
+
 def host_pending(home: Path | None = None, now: float | None = None) -> dict | None:
     """The owner's Update now, waiting for the host to copy the disk and start it (request_host_apply)."""
     doc = _read_status(_home(home) / HOST_REQUEST)
@@ -512,7 +545,7 @@ def _retry_target(home: Path | None, run: str | None, have: str | None) -> str |
 def status(home: Path | None = None, base: str | None = None, fresh: bool = False) -> dict:
     """`latest` is what Update moves this box to (its channel's release); `stable` is the promoted release.
     Automatic installs the channel's release too (auto_target): stable on stable, the newest Latest on latest."""
-    from . import hermes_update
+    from . import hermes_update, hermes_promotion
     run = install_state(home)
     chan = channel(home)
     have, want = installed(home), latest(base, fresh=fresh, chan=chan)
@@ -536,11 +569,16 @@ def status(home: Path | None = None, base: str | None = None, fresh: bool = Fals
     return {"mode": mode(home), "chosen": _choice(home) is not None, "channel": chan, "installed": have,
             "latest": want, "stable": stable,
             "update_available": newer or retry is not None, "unpinned": unpinned, "checked": want is not None,
+            # An unpinned box that something keeps on main reported in recently (FOLLOW_MAIN), else None.
+            "follows_main": follows_main(home) if unpinned else None,
             "installing": run == "running",
             # Health is independent of whether a release pointer is reachable/newer (wizard-os#90).
             "interrupted": run == "interrupted",
             "failed": failed, "failure_reason": reason if failed else None,
             "retry_target": retry, "superseded": superseded,
+            # When Automatic installs here (#1247): "soon" (For testers: the half-hourly tester tick), "tonight" (For
+            # everyone: the nightly run) or "host" (the Mac starts it). Settings words its line from this.
+            "auto_installs": "host" if by_host() else "soon" if chan == "latest" else "tonight",
             # The host starts Automatic updates (Wizard for Mac, after its disk copy), not this box's own timer.
             "by_host": by_host(), "host_pending": host_pending(home), "host_headsup": host_headsup(home),
             # How the last install read back: "pinned" (exactly the release) or "drift" (installed, but something
@@ -551,8 +589,11 @@ def status(home: Path | None = None, base: str | None = None, fresh: bool = Fals
             "quick": quick,
             # Updates wait for running work (always since #696; kept for shells that read it).
             "waits_for_work": True,
+            # The WizardOS restart of Hermes is waiting for the agent's running work (drain_started_at and
+            # drain_deadline_at: epoch seconds, from the restart's own wait budget; null when unknown).
+            **agent_drain(home),
             # What the next release touches and what applying it here stops (decides what an update waits for).
-            "impact": (imp := _box_impact(impact_of(have, want, base, quick))
+            "impact": (imp := _box_impact(hermes_promotion.widen(home, impact_of(have, want, base, quick), want, base))
                        if newer or retry is not None else None),
             # What applying it now would cut off: the owner sees these names before Update now / a heads-up.
             "waiting_for": _waiting_for(home, imp),
@@ -706,6 +747,82 @@ def when_idle_tick(home: Path | None = None, base: str | None = None, runner=sub
     return res
 
 
+RESTART_LOG = "hermes-restart.log"
+# The restart log, written only by the installer's Hermes restart job (install.sh / get.sh hermes_restart_job):
+# the job's own timestamp before each attempt, then what `hermes gateway restart` prints (unbuffered): the wait it
+# announces before it drains the gateway, and how that ends.
+_ATTEMPT = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) restarting the Hermes gateway for WizardOS")
+_DRAIN_START = re.compile(r"restarting gracefully \(PID \d+\) — waiting up to (\d+)s for in-flight turns")
+_DRAIN_END = re.compile(r"service process started \(PID|service restarted \(PID|Graceful restart did not complete")
+DRAIN_FRESH = 120   # the gateway rewrites its draining state every 30 s; older than this is a stale file
+
+
+def _gateway_draining(home: Path | None, now: float) -> bool:
+    """Hermes says it is draining for a restart (gateway_state.json, refreshed every 30 s while it waits)."""
+    from datetime import datetime
+    from . import work
+    hh = work.hermes_home(home)
+    st = _read_status(hh / "gateway_state.json") if hh else None
+    if not isinstance(st, dict) or st.get("gateway_state") != "draining" or st.get("restart_requested") is not True:
+        return False
+    try:
+        at = datetime.fromisoformat(str(st.get("updated_at")).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return False
+    return now - at <= DRAIN_FRESH
+
+
+def _restart_wait(home: Path | None, now: float) -> tuple[float, float] | None:
+    """(started, deadline) of the installer's Hermes restart that is still waiting, from the restart log: the job's
+    timestamp for the attempt plus the wait budget that attempt's `hermes gateway restart` announced (Hermes forces
+    the restart once it runs out). None when the last attempt has ended, has no timestamp (a job from before this),
+    is past its own deadline, or the log can't be read."""
+    from datetime import datetime, timezone
+    path = _home(home) / RESTART_LOG
+    try:
+        with path.open("rb") as f:
+            size = f.seek(0, os.SEEK_END)
+            f.seek(max(0, size - 65536))
+            lines = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return None
+    stamp = wait = None
+    for line in lines:
+        if m := _ATTEMPT.match(line):
+            stamp, wait = m.group(1), None
+        elif m := _DRAIN_START.search(line):
+            wait = (stamp, int(m.group(1))) if stamp else None
+        elif _DRAIN_END.search(line):
+            stamp = wait = None
+    if wait is None:
+        return None
+    started = datetime.strptime(wait[0], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+    deadline = started + wait[1]
+    if now > deadline + DRAIN_FRESH:
+        return None
+    return started, deadline
+
+
+def agent_drain(home: Path | None = None, now: float | None = None) -> dict:
+    """Whether the update's Hermes restart is waiting for the agent to finish (Hermes says it is draining and the
+    installer's restart is the one waiting), when that wait began and when the restart goes ahead at the latest.
+
+    Times come only from the restart's own output; without it `draining` is still reported, with null times."""
+    now = time.time() if now is None else now
+    off = {"draining": False, "drain_started_at": None, "drain_deadline_at": None}
+    try:
+        if not _gateway_draining(home, now):
+            return off
+        wait = _restart_wait(home, now)
+        if wait is None and install_state(home) != "running":
+            return off   # a drain this update didn't ask for (e.g. the owner restarted Hermes)
+    except Exception:   # noqa: BLE001 - a status read must never fail because of this hint
+        return off
+    started, deadline = wait or (None, None)
+    return {"draining": True, "drain_started_at": int(started) if started else None,
+            "drain_deadline_at": int(deadline) if deadline else None}
+
+
 def _waiting_for(home: Path | None, imp: dict | None) -> list[dict]:
     if not imp:
         return []
@@ -760,6 +877,85 @@ def _systemctl(enabled: bool):
     return lambda *a: subprocess.run(["systemctl", "--user", *a], capture_output=True, timeout=60)
 
 
+def _tester_timer_files(unit_dir: Path, wam: str) -> dict[Path, str]:
+    return {
+        unit_dir / f"{TESTER_UNIT}.service": (
+            "[Unit]\nDescription=WizardOS automatic update for testers (owner setting: Automatic, For testers)\n\n"
+            "[Service]\nType=oneshot\nEnvironment=PATH=%h/.local/bin:%h/bin:/usr/local/bin:/usr/bin:/bin\n"
+            # the installer's detached runner must outlive this oneshot when systemd-run is unavailable
+            f"KillMode=process\nExecStart={wam} updates --tester-tick\n"),
+        unit_dir / f"{TESTER_UNIT}.timer": (
+            # Twice an hour, at most 10 minutes late: a new Latest release reaches an idle tester box within the
+            # hour (at most ~40 minutes), else right after the work it would stop has finished (#1247).
+            "[Unit]\nDescription=WizardOS update check for testers (every 30 minutes)\n\n"
+            "[Timer]\nOnCalendar=*-*-* *:05,35\nRandomizedDelaySec=10m\nPersistent=true\n\n"
+            "[Install]\nWantedBy=timers.target\n"),
+    }
+
+
+def tester_timer_due(home: Path | None = None) -> bool:
+    """The half-hourly tester timer belongs on this box: Automatic, For testers (latest) and not host-run (#1247)."""
+    return mode(home) == "auto" and channel(home) == "latest" and not by_host()
+
+
+def ensure_tester_timer(home: Path | None = None, unit_dir: Path | None = None, systemctl: bool = True) -> dict:
+    """Install and enable the half-hourly tester timer while tester_timer_due, remove it otherwise (Ask me, For
+    everyone, a Mac-run box). Writes unit files only when they differ."""
+    ud = unit_dir or Path.home() / ".config/systemd/user"
+    files = _tester_timer_files(ud, str(Path.home() / ".local/bin/wam"))
+    run = _systemctl(systemctl)
+    if tester_timer_due(home):
+        ud.mkdir(parents=True, exist_ok=True)
+        changed = False
+        for p, text in files.items():
+            if not p.exists() or p.read_text() != text:
+                p.write_text(text)
+                changed = True
+        if changed:
+            run("daemon-reload")
+        run("enable", "--now", f"{TESTER_UNIT}.timer")
+        return {"testers_timer": True}
+    if any(p.exists() for p in files):
+        run("disable", "--now", f"{TESTER_UNIT}.timer")
+        for p in files:
+            p.unlink(missing_ok=True)
+        run("daemon-reload")
+    return {"testers_timer": False}
+
+
+def _tester_hold(home: Path) -> str | None:
+    """Why the tester tick must not start an update now (the same holds the nightly run checks), else None."""
+    from . import maintain
+    try:
+        if maintain.restore_paused(home):
+            return "the restored copy stays paused until the owner activates it"
+        if maintain._load(maintain._dir(home) / "reboot.json").get("state") in ("intent", "scheduled"):
+            return "a reboot is pending"
+        with maintain._lease(home):   # the nightly maintenance run, a Hermes or app update, or an install is busy
+            pass
+    except BlockingIOError:
+        return "maintenance, an app update or an install is running"
+    except OSError as exc:
+        return f"could not check maintenance: {exc}"[:200]
+    return None
+
+
+def tester_tick(home: Path | None = None, base: str | None = None, runner=subprocess.run, unit_dir: Path | None = None,
+                systemctl: bool = True) -> dict:
+    """The half-hourly tester timer (#1247): the same Automatic decision as the nightly run (apply_if_auto: only the
+    channel's newer release, waiting for work it would stop, one retry of a failed release), at any hour. A box that
+    is no longer Automatic + For testers removes the timer and does nothing."""
+    h = _home(home)
+    if not tester_timer_due(h):
+        return {"mode": mode(h), "channel": channel(h), "started": False, "skipped": "not-testers",
+                **ensure_tester_timer(h, unit_dir, systemctl)}
+    hold = _tester_hold(h)
+    if hold:
+        return {"mode": "auto", "channel": "latest", "started": False, "skipped": "deferred",
+                "note": f"{hold}; trying again next hour"}
+    return apply_if_auto(h, base, runner)
+
+
 def ensure_timer(home: Path | None = None, unit_dir: Path | None = None, systemctl: bool = True) -> dict:
     """Make the nightly timer match the mode (Automatic: installed and enabled; Ask me: removed).
 
@@ -776,6 +972,7 @@ def ensure_timer(home: Path | None = None, unit_dir: Path | None = None, systemc
             p.unlink(missing_ok=True)
         run("daemon-reload")
         out = {"mode": m, "timer": False, "nightly": "host"}
+        ensure_tester_timer(home, unit_dir, systemctl)   # removes it: the host starts updates
         if unit_dir is None:
             from . import app_updates
             out.update(app_updates.ensure_timer(home, None, systemctl))
@@ -786,7 +983,7 @@ def ensure_timer(home: Path | None = None, unit_dir: Path | None = None, systemc
             for p in files:
                 p.unlink(missing_ok=True)
             run("daemon-reload")
-        return {"mode": m, "timer": False, "nightly": "wizard-os-maintain"}
+        return {"mode": m, "timer": False, "nightly": "wizard-os-maintain", **_testers(home, unit_dir, systemctl)}
     if m == "auto":
         ud.mkdir(parents=True, exist_ok=True)
         for p, text in files.items():
@@ -797,11 +994,16 @@ def ensure_timer(home: Path | None = None, unit_dir: Path | None = None, systemc
         for p in files:
             p.unlink(missing_ok=True)
         run("daemon-reload")
-    out = {"mode": m, "timer": m == "auto"}
+    out = {"mode": m, "timer": m == "auto", **_testers(home, unit_dir, systemctl)}
     if unit_dir is None:   # the installer's call also sets up app updates (their own mode, default Automatic)
         from . import app_updates
         out.update(app_updates.ensure_timer(home, None, systemctl))
     return out
+
+
+def _testers(home, unit_dir, systemctl) -> dict:
+    """ensure_tester_timer for ensure_timer's answer: says `testers_timer` only when the timer is on."""
+    return {"testers_timer": True} if ensure_tester_timer(home, unit_dir, systemctl)["testers_timer"] else {}
 
 
 def set_mode(new: str, home: Path | None = None, unit_dir: Path | None = None, systemctl: bool = True) -> dict:
@@ -814,12 +1016,14 @@ def set_mode(new: str, home: Path | None = None, unit_dir: Path | None = None, s
     return {"mode": new, "chosen": True}
 
 
-def set_channel(new: str, home: Path | None = None) -> dict:
+def set_channel(new: str, home: Path | None = None, unit_dir: Path | None = None, systemctl: bool = True) -> dict:
     """Save the owner's channel: stable (tested releases, the default) or latest (every release, for testers).
-    Leaves the mode alone; Automatic then installs that channel's releases (#458)."""
+    Leaves the mode alone; Automatic then installs that channel's releases (#458): For testers within the hour
+    (the half-hourly tester timer, #1247), For everyone in the nightly run."""
     if new not in CHANNELS:
         raise SystemExit(f"updates channel must be one of {', '.join(CHANNELS)}")
     _save(home, channel=new)
+    ensure_tester_timer(home, unit_dir, systemctl)
     return {"channel": new}
 
 
@@ -1000,9 +1204,9 @@ def auto_target(st: dict, base: str | None = None) -> str | None:
 
 def apply_if_auto(home: Path | None = None, base: str | None = None, runner=subprocess.run, is_busy=None,
                   check: bool = False, anyway: bool = False) -> dict:
-    """The nightly timer: apply only in Automatic, only this box's channel release (stable: a promoted stable
-    release; latest: the newest Latest release, #458), never on an unpinned box, and not while the agent is working
-    (skipped; the next nightly window tries again).
+    """The nightly run (and, For testers, the half-hourly tester tick, #1247): apply only in Automatic, only this box's
+    channel release (stable: a promoted stable release; latest: the newest Latest release, #458), never on an unpinned
+    box, and not while the agent is working (skipped; the next run tries again).
 
     `check`: the same decision without starting anything; `due` is True when this call would start the update now.
     A host that saves a disk copy first (HOST_UPDATES) asks this before it stops the box for that copy.

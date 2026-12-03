@@ -267,6 +267,39 @@ def tester_pointer_urls(opener, url, fixture, limit=TESTER_CANDIDATES):
     return [(version, link) for _, version, link in best[:limit]]
 
 
+# The newest WizardOS release this App Manager's own code carries (the mirror beside `wam/`). A box that follows
+# main instead of a pinned box snapshot has no release.json, so this is the box snapshot it is at least as new as.
+CODE_RELEASE = Path(__file__).resolve().parents[1] / 'releases' / 'latest'
+
+
+def box_snapshot(home):
+    """(version, follows_main) the `min_box_snapshot` gate compares with (WAM#1242).
+
+    A pinned box: its read-back release (updates.installed). A box with no release.json, or an explicit `unpinned`
+    receipt (a developer checkout, WAM_REF, a hand-built box that follows main): the release its App Manager code
+    carries, and when that can't be read it meets every minimum (main is newer than every snapshot). Any other
+    receipt (a failed or unreadable install) gives (None, False): nothing is admitted."""
+    have = updates.installed(home)
+    if have is not None:
+        return have, False
+    receipt = updates._home(home) / 'release.json'
+    if receipt.exists() and updates.receipt_status(home) != 'unpinned':
+        return None, False
+    try:
+        rel = CODE_RELEASE.read_text().strip()
+        _version(rel)
+        return rel, True
+    except (OSError, ValueError):
+        return None, True
+
+
+def _admits(box, p):
+    version, follows_main = box
+    if version is None:
+        return follows_main
+    return _version(version) >= _version(p['min_box_snapshot'])
+
+
 def sync(home: Path, runtipi_root: Path, *, pointer_url=None, release_url=None, fixture=False, seen=None,
          tester=None, releases_url=None):
     """Return one outcome; caller logs one line. fixture permits loopback HTTP in hermetic tests only.
@@ -334,8 +367,8 @@ def sync(home: Path, runtipi_root: Path, *, pointer_url=None, release_url=None, 
         # counts it, so a feed held back by that gate is reported too, not left silent.
         seen['newest'] = max(found, key=lambda c: c['versionCode'])
     try:
-        installed = updates.installed(home)
-        admitted = [p for p in found if installed is not None and _version(installed) >= _version(p['min_box_snapshot'])]
+        box = box_snapshot(home)
+        admitted = [p for p in found if _admits(box, p)]
         if not admitted:
             return 'skipped:min_box_snapshot'
         admitted.sort(key=lambda c: c['versionCode'], reverse=True)
@@ -578,36 +611,64 @@ def run(home: Path, runtipi_root: Path, *, owners=None, now=None, notify=None, *
     return ' '.join(parts)
 
 
-def doctor_row(home: Path, *, now=None, unit_dir=None):
+def _timer(unit_dir=None) -> Path | None:
+    """The hourly timer's unit file, only when it is installed AND enabled (systemd's timers.target.wants link,
+    which `systemctl --user enable` makes); None otherwise."""
+    units = Path(unit_dir or Path.home() / '.config/systemd/user')
+    try:
+        if (units / f'{UNIT}.timer').is_file() and (units / 'timers.target.wants' / f'{UNIT}.timer').exists():
+            return units / f'{UNIT}.timer'
+    except OSError:
+        pass
+    return None
+
+
+def serves_feed(home: Path, runtipi_root=None) -> bool:
+    """This box serves a phone update feed: a private owner feed, or the public mirror under Runtipi's app-data."""
+    if owner_feed_dirs(home):
+        return True
+    try:
+        return runtipi_root is not None and (Path(runtipi_root) / 'app-data/wizard-os/phone/latest.json').is_file()
+    except OSError:
+        return False
+
+
+def doctor_row(home: Path, *, now=None, unit_dir=None, runtipi_root=None):
     """`wam doctor`: is the phone update feed current, and does the hourly mirror run? (wizard-ux#1768)"""
     label = 'Phone update feed is current'
     now = time.time() if now is None else now
     st = _load_state(home)
+    timer = _timer(unit_dir)
+    try:
+        age = None if timer is None else (now - timer.stat().st_mtime) / 3600
+    except OSError:
+        age = None
+    # WAM#1242: a box whose feed was filled by hand runs, or a box set up without the installer, had no timer and
+    # no doctor row said so once any run had finished. Missing timer + a feed this box serves = the feed never moves.
+    missing = ('this box serves a phone update feed, but the hourly phone mirror is not installed, so the feed '
+               'never moves: run `wam phone-sync --ensure-timer`') if age is None and serves_feed(home, runtipi_root) else ''
     if not isinstance(st.get('checked_at'), (int, float)):
-        timer = Path(unit_dir or Path.home() / '.config/systemd/user') / f'{UNIT}.timer'
-        try:
-            age = (now - timer.stat().st_mtime) / 3600
-        except OSError:
-            age = None
+        if missing:
+            return (label, False, missing)
         if age is not None and age >= STALE_RUN_HOURS:
             return (label, False, f'the hourly phone mirror has never finished a run: check '
                                   f'`systemctl --user status {UNIT}.timer`, run `wam phone-sync`')
-        if age is None and owner_feed_dirs(home):
-            return (label, False, 'this box serves a private phone update feed, but the hourly phone mirror is not '
-                                  'installed, so the feed never moves: run `wam phone-sync --ensure-timer`')
         return None   # a fresh box before its first tick, or no phone feed on this box
+    also = f'; {missing}' if missing else ''
     if _hours(st['checked_at'], now) >= STALE_RUN_HOURS:
         return (label, False, f"the hourly phone mirror last ran {int(_hours(st['checked_at'], now))} h ago: "
-                              f"check `systemctl --user status {UNIT}.timer`, run `wam phone-sync`")
+                              f"check `systemctl --user status {UNIT}.timer`, run `wam phone-sync`" + also)
     newest = st.get('newest') or {}
     late = []
     for name, row in (st.get('feeds') or {}).items():
         if newest.get('versionCode') and row.get('versionCode', 0) < newest['versionCode'] and _hours(row.get('behind_since'), now) >= 1:
             late.append(f"{name} feed offers {row.get('versionName')} ({int(_hours(row.get('behind_since'), now))} h): {row.get('outcome')}")
     if late:
-        return (label, False, f"newest phone release is {newest.get('versionName')}; " + '; '.join(late))
+        return (label, False, f"newest phone release is {newest.get('versionName')}; " + '; '.join(late) + also)
     if _hours(st.get('read_at', st.get('first_run_at')), now) >= UNREAD_HOURS:
-        return (label, False, f"could not read the phone releases from GitHub for {int(_hours(st.get('read_at', st.get('first_run_at')), now))} h")
+        return (label, False, f"could not read the phone releases from GitHub for {int(_hours(st.get('read_at', st.get('first_run_at')), now))} h" + also)
+    if missing:
+        return (label, False, missing)
     names = sorted({(r or {}).get('versionName') or 'none' for r in (st.get('feeds') or {}).values()})
     return (label, True, f"phones are offered {', '.join(names)}" + (f"; newest release {newest['versionName']}" if newest else ''))
 
@@ -632,3 +693,40 @@ def ensure_timer(home: Path, runtipi_root: Path, *, unit_dir=None, runner=subpro
         if result.returncode:
             raise OSError('could not enable phone sync timer')
     return f'timer:{UNIT}.timer'
+
+
+def timer_tick(home=None, runtipi_root=None, *, unit_dir=None, runner=subprocess.run, now=None, notify=None) -> dict:
+    """The nightly maintenance run (every box, every update mode) and the hourly app-update tick (Automatic): a box
+    that serves a phone feed but has no phone-sync timer gets it set up again, and the owner is told once in
+    Notifications (WAM#1242). Never raises."""
+    try:
+        if home is None:
+            from . import cli
+            c = cli.Config()
+            home, runtipi_root = c.home, c.runtipi_root
+        if not serves_feed(home, runtipi_root):
+            return {'timer': 'no_feed'}
+        st = _load_state(home)
+        if _timer(unit_dir) is not None:
+            if st.pop('told_timer', None) is not None and Path(home).is_dir():
+                _atomic_json(Path(home) / STATE, st)
+            return {'timer': 'ok'}
+        try:
+            ensure_timer(home, runtipi_root, unit_dir=unit_dir, runner=runner)
+            fixed = _timer(unit_dir) is not None
+        except (OSError, subprocess.SubprocessError):
+            fixed = False
+        out = {'timer': 'repaired' if fixed else 'missing'}
+        if not st.get('told_timer'):
+            notify = notify or (lambda title, message: _tell(home, title, message))
+            msg = ("The hourly phone update check was not set up on this Wizard, so your phones got no WizardOS app "
+                   "updates. " + ("It has been set up again; phones get the newest release within the hour." if fixed else
+                                  "Setting it up again failed: ask your Wizard to run `wam phone-sync --ensure-timer` (wam doctor)."))
+            if notify('Phone app updates were not being checked', msg):
+                st['told_timer'] = time.time() if now is None else now
+                out['told'] = True
+                if Path(home).is_dir():
+                    _atomic_json(Path(home) / STATE, st)
+        return out
+    except Exception as e:  # noqa: BLE001 - the app-update tick never fails on this
+        return {'timer': 'error', 'error': str(e)[:200]}

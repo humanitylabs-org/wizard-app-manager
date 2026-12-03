@@ -8,10 +8,21 @@ import { Connection } from 'rabbitmq-client';
 import { EventPublisher } from './event.publisher';
 import { type ArkTypeSchema, Queue } from './queue.entity';
 
+/**
+ * How long the App Manager waits for the queue at start before it gives up (WAM#1165). Upstream waited 30 s, so on a
+ * slow boot (a 4 GB VM under load) RabbitMQ was not up yet, the App Manager exited and a failed Docker restart left it
+ * stopped for hours. RUNTIPI_QUEUE_CONNECT_WAIT_S overrides the 10 minutes.
+ */
+export const queueConnectWaitMs = (env: NodeJS.ProcessEnv = process.env) => {
+  const s = Number(env.RUNTIPI_QUEUE_CONNECT_WAIT_S);
+  return Number.isFinite(s) && s > 0 ? s * 1000 : 10 * 60 * 1000;
+};
+
 @Injectable()
 export class QueueFactory {
   private rabbit: Connection;
   private connectionAttempts = 0;
+  private everConnected = false;
   private isInitialized = false;
   private initializationPromise: Promise<void> | null = null;
 
@@ -19,7 +30,8 @@ export class QueueFactory {
     private readonly logger: LoggerService,
     private readonly config: ConfigurationService,
   ) {
-    this.initializeConnection();
+    // A failure surfaces where the queues are created (createQueue awaits the same attempt), which stops the start.
+    this.initializeConnection().catch(() => undefined);
   }
 
   public async initializeConnection() {
@@ -45,21 +57,29 @@ export class QueueFactory {
 
     this.rabbit.on('connection', () => {
       this.connectionAttempts = 0;
+      this.everConnected = true;
       this.isInitialized = true;
       this.logger.info('Connected to the queue');
     });
 
     this.rabbit.on('error', async (error) => {
-      this.logger.error('Queue connection error', error);
       this.isInitialized = false;
-      this.reconnect(error);
+      // WAM#1165: before the first connection the queue is usually still starting (boot). This connection keeps
+      // retrying by itself (rabbitmq-client backs off up to 30 s); opening more connections would only spend the
+      // 5 reconnect attempts while the queue boots.
+      if (!this.everConnected) {
+        this.logger.warn(`Waiting for the queue to start (${error.message})`);
+        return;
+      }
+      this.logger.error('Queue connection error', error);
+      this.reconnect(error).catch((e) => this.logger.error('Queue reconnect failed', e));
     });
 
     // Wait for the connection to be ready
     await this.waitForConnection();
   }
 
-  private async waitForConnection(maxWaitTime = 30000) {
+  private async waitForConnection(maxWaitTime = queueConnectWaitMs()) {
     const startTime = Date.now();
 
     while (!this.rabbit.ready && Date.now() - startTime < maxWaitTime) {

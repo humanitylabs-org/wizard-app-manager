@@ -14,6 +14,12 @@ type ExactStats = { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint; cti
 // A file changed within this long before the warm copy started may change again within the same timestamp tick
 // without its times moving (a live database): such a file is always copied again while the app is stopped.
 const WARM_SETTLED_NS = 2_000_000_000n;
+// Wizard (#1215): the warm copy is repeated (at most WARM_PASSES times) while a pass takes longer than this.
+const WARM_PASSES = 3;
+const WARM_REPEAT_AFTER_MS = 5_000;
+// Wizard (#1215): how many files of a folder are copied at once (the copy used to take one file at a time, ~1 ms each).
+const COPY_FILES_AT_ONCE = 16;
+type Limit = ReturnType<typeof pLimit>;
 const exactStats = (stats: fs.BigIntStats): ExactStats => ({
   dev: stats.dev,
   ino: stats.ino,
@@ -24,6 +30,10 @@ const exactStats = (stats: fs.BigIntStats): ExactStats => ({
 const sameStats = (a: ExactStats, b: ExactStats) =>
   a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
 type WarmMode = { record: WarmCopy; settledBefore: bigint } | { reuse: WarmCopy };
+// Wizard (wizard-messenger#563): a folder inside the copied data that holds a regular file with this name is a cache the
+// app can rebuild (downloaded media copies, generated thumbnails). It is left out of the backup, so an update does not
+// walk it while the app is stopped. The copied folder itself is never left out, and no app has the file until it opts in.
+export const NO_BACKUP_MARKER = '.wizard-no-backup';
 
 export class BackupArchive {
   constructor(
@@ -168,8 +178,14 @@ export class BackupArchive {
     if (process.platform !== 'linux') return undefined;
     const warm: WarmCopy = { files: new Map() };
     try {
-      const settledBefore = BigInt(Date.now()) * 1_000_000n - WARM_SETTLED_NS;
-      await this.copySourceToQuarantine(source, destination, filter, source, false, undefined, { record: warm, settledBefore });
+      // Wizard (#1215): a pass that took long left time for a live app to change files; the next pass (still running)
+      // copies only those, so the stopped copy is left with what changed in the last few seconds.
+      for (let pass = 1; pass <= WARM_PASSES; pass++) {
+        const started = Date.now();
+        const settledBefore = BigInt(started) * 1_000_000n - WARM_SETTLED_NS;
+        await this.copySourceToQuarantine(source, destination, filter, source, false, undefined, { record: warm, settledBefore });
+        if (Date.now() - started < WARM_REPEAT_AFTER_MS) break;
+      }
       return warm;
     } catch (error) {
       this.logger.warn('The app data could not be copied ahead while the app runs; it is copied while stopped:', error);
@@ -261,6 +277,8 @@ export class BackupArchive {
       try {
         const stats = handle ? await handle.stat().catch(() => null) : await fs.promises.lstat(directory).catch(() => null);
         if (!stats?.isDirectory()) return;
+        // A folder left out of the backup is not counted either: a file also linked from in there counts as linked from outside.
+        if (filterSource !== root && (await this.leftOut(readFrom))) return;
 
         const entries = await runFsOperation(() => fs.promises.readdir(readFrom, { withFileTypes: true })).catch(() => []);
         const files: string[] = [];
@@ -304,6 +322,10 @@ export class BackupArchive {
     child = false,
     internalLinks?: Map<string, number>,
     warm?: WarmMode,
+    // Wizard (#1215): files of one folder are copied several at a time through `limit` (shared by the whole walk);
+    // folders are walked one after another, so a folder never holds a slot while it waits for its own files.
+    limit?: Limit,
+    leaf = false,
   ): Promise<void> {
     if (process.platform !== 'linux') {
       await this.copySourceToQuarantineOutsideLinux(source, destination, filter, filterSource, internalLinks);
@@ -344,21 +366,26 @@ export class BackupArchive {
         }
         throw linkError;
       }
-      await fs.promises.mkdir(path.dirname(destination), { recursive: true });
+      if (!child) await fs.promises.mkdir(path.dirname(destination), { recursive: true });
       await fs.promises.symlink(target, destination);
       return;
     }
 
     try {
-      const stats = await sourceHandle.stat();
+      // Wizard (#1215): one exact stat serves the type, link count and warm-copy checks of every file.
+      const stats = await sourceHandle.stat({ bigint: true });
       const sourceHandlePath = `/proc/self/fd/${sourceHandle.fd}`;
 
       if (stats.isFile()) {
         if (warm && 'record' in warm) {
           // The warm copy (app still running) only takes files with one name; the stopped copy checks links as always.
-          if (stats.nlink > 1) return;
-          const before = exactStats(await sourceHandle.stat({ bigint: true }));
-          await this.copyFileFromHandle(sourceHandlePath, destination);
+          if (stats.nlink > 1n) return;
+          const before = exactStats(stats);
+          const known = warm.record.files.get(filterSource);
+          // A later pass keeps a file whose copy is still exact and copies only what changed since (#1215).
+          if (known && sameStats(known.stats, before)) return;
+          warm.record.files.delete(filterSource);
+          await this.copyFileFromHandle(sourceHandlePath, destination, child);
           const after = exactStats(await sourceHandle.stat({ bigint: true }));
           if (sameStats(before, after) && after.ctimeNs < warm.settledBefore && after.mtimeNs < warm.settledBefore) {
             warm.record.files.set(filterSource, { copy: destination, stats: after });
@@ -366,30 +393,38 @@ export class BackupArchive {
           return;
         }
 
-        if (stats.nlink > 1 && !this.internalHardLink(stats, internalLinks)) {
+        if (stats.nlink > 1n && !this.internalHardLink(await sourceHandle.stat(), internalLinks)) {
           throw new Error('Backup contains unsupported file types');
         }
 
-        if (warm && 'reuse' in warm && (await this.reuseWarmFile(warm.reuse, filterSource, sourceHandle, destination))) {
+        if (warm && 'reuse' in warm && (await this.reuseWarmFile(warm.reuse, filterSource, stats, destination, child))) {
           return;
         }
 
-        await this.copyFileFromHandle(sourceHandlePath, destination);
+        await this.copyFileFromHandle(sourceHandlePath, destination, child);
         return;
       }
       if (!stats.isDirectory()) {
         if (warm && 'record' in warm) return;
         throw new Error('Backup contains unsupported file types');
       }
+      if (child && (await this.leftOut(sourceHandlePath))) return;
 
       await fs.promises.mkdir(destination, { recursive: true });
+      const files: fs.Dirent[] = [];
+      const folders: fs.Dirent[] = [];
       const directory = await fs.promises.opendir(sourceHandlePath);
       for await (const entry of directory) {
         // Wizard: sockets are runtime state; skip them by their directory entry type so one unlinked mid-walk can't fail the backup.
         if (entry.isSocket()) {
           continue;
         }
-        await this.copySourceToQuarantine(
+        (entry.isDirectory() ? folders : files).push(entry);
+      }
+      // A walk's first folder (or a "file" that turned out to be a folder) gets its own limit, so no slot ever waits on itself.
+      const run = limit && !leaf ? limit : pLimit(COPY_FILES_AT_ONCE);
+      const copyEntry = (entry: fs.Dirent, isLeaf: boolean) =>
+        this.copySourceToQuarantine(
           path.join(sourceHandlePath, entry.name),
           path.join(destination, entry.name),
           filter,
@@ -397,10 +432,17 @@ export class BackupArchive {
           true,
           internalLinks,
           warm,
+          run,
+          isLeaf,
         );
+      const copied = await Promise.allSettled(files.map((entry) => run(() => copyEntry(entry, true))));
+      const failed = copied.find((result): result is PromiseRejectedResult => result.status === 'rejected');
+      if (failed) throw failed.reason;
+      for (const entry of folders) {
+        await copyEntry(entry, false);
       }
       // Wizard: keep a folder's own mode (e.g. an app's 0700 private folder), as `cp -r` did before 4.11.
-      await fs.promises.chmod(destination, stats.mode & 0o7777);
+      await fs.promises.chmod(destination, Number(stats.mode & 0o7777n));
     } finally {
       await sourceHandle.close().catch((error) => this.logger.warn(`Failed to close backup file ${source}`, error));
     }
@@ -408,15 +450,31 @@ export class BackupArchive {
 
   // Wizard (#1074): move the warm copy of this file into place when the source has exactly the stats it had while it was
   // copied (same inode, size, modification and change time). Anything else, or a failed move, means copy it again.
-  private async reuseWarmFile(warm: WarmCopy, filterSource: string, sourceHandle: fs.promises.FileHandle, destination: string): Promise<boolean> {
+  private async reuseWarmFile(
+    warm: WarmCopy,
+    filterSource: string,
+    stats: fs.BigIntStats,
+    destination: string,
+    parentExists: boolean,
+  ): Promise<boolean> {
     const hit = warm.files.get(filterSource);
     if (!hit) return false;
     warm.files.delete(filterSource);
     try {
-      if (!sameStats(hit.stats, exactStats(await sourceHandle.stat({ bigint: true })))) return false;
-      await fs.promises.mkdir(path.dirname(destination), { recursive: true });
+      if (!sameStats(hit.stats, exactStats(stats))) return false;
+      if (!parentExists) await fs.promises.mkdir(path.dirname(destination), { recursive: true });
       await fs.promises.rename(hit.copy, destination);
       return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // Wizard (wizard-messenger#563): `directory` (a /proc/self/fd path on Linux, so the folder is the one already opened)
+  // holds the NO_BACKUP_MARKER as a regular file. A symlink or folder of that name does not count.
+  private async leftOut(directory: string): Promise<boolean> {
+    try {
+      return (await fs.promises.lstat(path.join(directory, NO_BACKUP_MARKER))).isFile();
     } catch {
       return false;
     }
@@ -466,8 +524,8 @@ export class BackupArchive {
     }
   }
 
-  private async copyFileFromHandle(sourceHandlePath: string, destination: string): Promise<void> {
-    await fs.promises.mkdir(path.dirname(destination), { recursive: true });
+  private async copyFileFromHandle(sourceHandlePath: string, destination: string, parentExists = false): Promise<void> {
+    if (!parentExists) await fs.promises.mkdir(path.dirname(destination), { recursive: true });
     await fs.promises.copyFile(sourceHandlePath, destination);
   }
 
@@ -477,6 +535,7 @@ export class BackupArchive {
     filter?: fs.CopyOptions['filter'],
     filterSource = source,
     internalLinks?: Map<string, number>,
+    child = false,
   ): Promise<void> {
     if (filter && !(await filter(filterSource, destination))) {
       return;
@@ -505,6 +564,7 @@ export class BackupArchive {
     if (!stats.isDirectory()) {
       throw new Error('Backup contains unsupported file types');
     }
+    if (child && (await this.leftOut(source))) return;
 
     await fs.promises.mkdir(destination, { recursive: true });
     const entries = await fs.promises.readdir(source, { withFileTypes: true });
@@ -516,7 +576,7 @@ export class BackupArchive {
       const entrySource = path.join(source, entry);
       const entryDestination = path.join(destination, entry);
       const entryFilterSource = path.join(filterSource, entry);
-      await this.copySourceToQuarantineOutsideLinux(entrySource, entryDestination, filter, entryFilterSource, internalLinks);
+      await this.copySourceToQuarantineOutsideLinux(entrySource, entryDestination, filter, entryFilterSource, internalLinks, true);
     }
     await fs.promises.chmod(destination, stats.mode & 0o7777);
   }

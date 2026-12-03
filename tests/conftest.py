@@ -56,6 +56,15 @@ def _no_real_host_dashboard(request, tmp_path, monkeypatch):
     def _no_docker():
         raise network.NetworkError("Docker is disabled in unit tests")
     monkeypatch.setattr(network, "docker_cmd", _no_docker)
+    # WAM#1165: `wam doctor` and `wam serve` read the real runtipi container; tests that need it inject a state.
+    from wam import runtipi_up
+    if request.module.__name__.rsplit(".", 1)[-1] != "test_runtipi_up":
+        monkeypatch.setattr(runtipi_up, "_inspect", lambda name: None)
+        monkeypatch.setattr(runtipi_up, "start_watch", lambda c, every=60.0: None)
+    # WAM#1278: `wam doctor` asks the real Tailscale where apps open; tests of that row inject a tailnet.
+    from wam import own_address
+    if request.module.__name__.rsplit(".", 1)[-1] != "test_own_address":
+        monkeypatch.setattr(own_address, "doctor_row", lambda *a, **k: None)
     units = tmp_path / "_systemd_user"
     real_disable, real_ensure = hd.disable, hd.ensure
     # Never read the real box's containers: a test that needs running-container state injects it.
@@ -68,6 +77,11 @@ def _no_real_host_dashboard(request, tmp_path, monkeypatch):
     monkeypatch.setattr(session_mounts, "_systemctl", lambda *a: type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})())
     monkeypatch.setattr(session_mounts, "ensure_timer",
                         lambda home, root, on, unit_dir=None: real_timer(home, root, on, unit_dir or units))
+    # Same for the half-hourly For testers update timer (#1247): temp unit folder, never the real systemctl.
+    from wam import updates as _upd
+    real_tester = _upd.ensure_tester_timer
+    monkeypatch.setattr(_upd, "ensure_tester_timer", lambda home=None, unit_dir=None, systemctl=True:
+                        real_tester(home, unit_dir or units, False))
     # Gateway keys (#387) run after every registry write: never read or write the real runtipi container's files.
     class _NoRuntipiFiles:
         def __init__(self, root):
@@ -98,6 +112,27 @@ def _no_switch_feedback_sends(request, monkeypatch):
         return
     from wam import switch_feedback
     monkeypatch.setattr(switch_feedback, "tick", lambda *a, **k: {"sent": False})
+
+
+@pytest.fixture(autouse=True)
+def _no_real_human_handoff(request, monkeypatch):
+    """Human Handoff (wizard-os#775) never installs anything or reads the box's switch in tests;
+    tests/test_human_handoff.py tests the module itself."""
+    if request.module.__name__.endswith("test_human_handoff"):
+        return
+    from wam import human_handoff
+    monkeypatch.setattr(human_handoff, "tick", lambda *a, **k: {"state": "off"})
+    monkeypatch.setattr(human_handoff, "spawn", lambda *a, **k: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_phone_timer(request, monkeypatch):
+    """The hourly tick's phone-sync timer check (WAM#1242) never reads the real box or runs systemctl in tests;
+    tests/test_phone_sync.py tests the module itself."""
+    if request.module.__name__.endswith("test_phone_sync"):
+        return
+    from wam import phone_sync
+    monkeypatch.setattr(phone_sync, "timer_tick", lambda *a, **k: {"timer": "no_feed"})
 
 
 @pytest.fixture(autouse=True)

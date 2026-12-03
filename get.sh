@@ -45,6 +45,12 @@
 # WIZARD_STRICT=1 makes any drift from the release exit non-zero, and refuses unpinned installs (incl. WAM_REF).
 # Release default source pins and core images apply before direct AND dependency installs in either mode.
 set -euo pipefail
+# Read from stdin (`curl … | bash`, `bash -s start < file`): read the rest of the script now and run it from memory, with
+# stdin at /dev/null. Otherwise every step inherits the script as its stdin, and one that reads it (inside install.sh)
+# swallows the rest: the read-back and release.json never ran, and the install still exited 0 (#1188).
+if [ -z "${BASH_SOURCE[0]:-}" ] && [ ! -t 0 ]; then
+  WIZARD_SCRIPT_REST="$(cat)"; exec </dev/null; eval "$WIZARD_SCRIPT_REST"; exit
+fi
 REPO="${WAM_REPO:-https://github.com/humanitylabs-org/wizard-app-manager}"
 # Release metadata is mirrored publicly; the canonical OS/spec repository stays private.
 RELEASE_BASE="${WIZARD_RELEASE_BASE:-https://raw.githubusercontent.com/humanitylabs-org/wizard-app-manager/main/releases}"
@@ -158,8 +164,9 @@ _pcgroup() { { cat "$PROC/$1/cgroup"; } 2>/dev/null; }
 # A `hermes gateway run` process on the host: argv has "gateway" then "run", a hermes path, and no container cgroup.
 is_gateway_pid() {
   local argv; argv="$(_pcmd "$1")"
-  printf '%s\n' "$argv" | grep -q hermes || return 1
-  printf '%s\n' "$argv" | awk 'p && $0 == "run" { f = 1 } { p = ($0 == "gateway") } END { exit !f }' || return 1
+  # grep -q quits at the first match; keep printf's harmless "Broken pipe" out of the install log (#1164).
+  printf '%s\n' "$argv" 2>/dev/null | grep -q hermes || return 1
+  printf '%s\n' "$argv" 2>/dev/null | awk 'p && $0 == "run" { f = 1 } { p = ($0 == "gateway") } END { exit !f }' || return 1
   ! _pcgroup "$1" | grep -qE 'docker|containerd|libpod|kubepods|lxc'
 }
 # The parent pid of a process (stubbable).
@@ -395,7 +402,11 @@ enable_linger() {
 # as_user <user> <mode> [HERMES_HOME]: run this installer again as <user> (a user session bus, no root left over).
 # Never `curl | bash`: a retried curl could run a partial script and then all of it again (#499). Download into a
 # private temporary file, open it, remove it, and hand only the open file to <user>'s bash as stdin. (No `$` may go
-# into the command itself: `sudo -i` leaves `$` for the login shell to expand.)
+# into the command itself: `sudo -i` leaves `$` for the login shell to expand.) That bash runs `source <(cat)`: the whole
+# script is read before any of it runs, and stdin is left at its end. A plain `bash <&3` read the script as it went
+# from the same stdin its commands inherit, so a step that read stdin (inside install.sh) swallowed the rest and the
+# steps after install.sh (read-back, release.json) never ran, with exit 0 (#1188). Not `source /dev/stdin`: that
+# reopens the root-only temporary file as <user> (Permission denied).
 as_user() {
   local u="$1" m="$2" uid t; uid="$(id -u "$u")"
   local -a env; mapfile -t env < <(fwd_env)
@@ -407,7 +418,7 @@ as_user() {
   fi
   exec 3<"$t"; rm -f "$t"
   exec sudo -iu "$u" env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
-    "${env[@]}" WIZARD_GITHUB=0 WIZARD_MODE="$m" ${3:+HERMES_HOME="$3"} bash <&3 3<&-
+    "${env[@]}" WIZARD_GITHUB=0 WIZARD_MODE="$m" ${3:+HERMES_HOME="$3"} bash -c 'source <(cat)' <&3 3<&-
 }
 prepare_server() {  # root only: base packages and Docker (Docker is left alone when it is new enough)
   say "Preparing the server"
@@ -488,15 +499,40 @@ if mode == "end":
     st["failure_reason"] = None
     if rc:
         try:
+            pick = None
+            # install.sh records exactly why it failed in install-outcome.json (status failed, the `failed` list);
+            # that is the reason when this run wrote it. Its closing advice ("Re-run the same curl command once it
+            # is fixed. Recorded in ...") is not (wizard-os#1171).
+            try:
+                with open(os.path.join(os.path.dirname(path), "install-outcome.json")) as f: out = json.load(f)
+                if (isinstance(out, dict) and out.get("status") == "failed"
+                        and str(out.get("at") or "") >= str(st.get("started_at") or "")):
+                    why = [ansi.sub("", str(s)).strip() for s in out.get("failed") or [] if str(s).strip()]
+                    pick = "; ".join(why) or None
+            except (OSError, ValueError): pass
             with open(log_path, "rb") as f:
                 f.seek(0, os.SEEK_END); f.seek(max(0, f.tell() - 4096))
                 lines = [ansi.sub("", s).strip() for s in f.read().decode("utf-8", "replace").splitlines() if s.strip()]
             # The read-back summary ("-> install-failed; recorded in ...") and report noise are not the
             # cause; prefer the last real error line, and never echo credentials into the status file.
             noise = re.compile(r"^(->|PASS |FAIL |DRIFT |fix:|Wizard ?OS \S+: what runs vs the release|\[wizard-os\] )")
-            errs = [s for s in lines if not noise.match(s)]
+            # The closing advice and summary heading of install.sh are never the cause either (wizard-os#1171).
+            advice = re.compile(r"(?i)^(re-run the same curl command|wizardos did not finish installing:|wizardos is "
+                                r"installed, but not everything is working:)")
+            # A pipe whose reader quit early ("printf: write error: Broken pipe") is never the cause (#1164).
+            pipe = re.compile(r"(?i)write error: broken pipe\s*$")
+            errs = [s for s in lines if not noise.match(s) and not advice.match(s) and not pipe.search(s)]
             hits = [s for s in errs if re.search(r"(?i)\b(error|fatal|failed|refus|denied|cannot|not found|abort)", s)]
-            pick = (hits or errs or lines or [None])[-1]
+            # The failure summary of install.sh: one "  - <why>" line per reason, right after its heading.
+            head = max([i for i, s in enumerate(lines) if s.lower().startswith("wizardos did not finish installing:")],
+                       default=None)
+            listed = []
+            if head is not None:
+                for s in lines[head + 1:]:
+                    if not s.startswith("- "): break
+                    listed.append(s[2:].strip())
+            pick = pick or ("; ".join(listed) if listed else None) or (hits or errs or lines or [None])[-1]
+            pick = re.sub(r"^- ", "", pick) if pick else pick
             if pick:
                 pick = re.sub(r"(?i)(\w+://)[^/\s:@]+(:[^/\s@]*)?@", r"\1***@", pick)
                 pick = re.sub(r"(?i)\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})", "***", pick)
@@ -1349,7 +1385,7 @@ if [[ "$REF" =~ ^[0-9a-f]{40}$ ]]; then   # a pinned commit: fetch exactly it, d
     if [ -n "$PINS" ] && [ -z "${WAM_REF:-}" ] && [ -f "$CHECKOUT_RECEIPT" ] && managed_checkout recover; then
       RECOVERED=1   # own interrupted pinned run, not a developer override
     elif [ -n "$dirty" ]; then
-      echo "$DIR has local changes; a pinned install would run them. Commit/stash them, or use WAM_REF for a dev checkout." >&2
+      echo "Refusing update: the App Manager on this box ($DIR) has local changes, so the update didn't run (a pinned install would run them). Commit/stash them, or use WAM_REF for a dev checkout." >&2
       exit 1
     fi
   else
@@ -1414,9 +1450,10 @@ PY
 hermes_restart_job() {  # $1 = hermes binary. Hermes >=0.22 refuses a restart (exit 1) while a chat turn is live, and the
   # installing agent's own turn is usually still live when this fires: retry until the turn ends (15 s steps,
   # 30 min), then interrupt deliberately so WizardOS never stays half-linked. Older Hermes restarts at once.
-  local hh="HERMES_HOME='${HERMES_HOME:-$HOME/.hermes}'" every="${WIZARD_RESTART_RETRY_SECS:-15}" tries="${WIZARD_RESTART_TRIES:-120}"
+  # Each attempt is timestamped and Hermes writes unbuffered, so `wam updates` can tell when its drain ends (draining).
+  local hh="PYTHONUNBUFFERED=1 HERMES_HOME='${HERMES_HOME:-$HOME/.hermes}'" every="${WIZARD_RESTART_RETRY_SECS:-15}" tries="${WIZARD_RESTART_TRIES:-120}"
   case "$every" in ''|*[!0-9]*) every=15 ;; esac; case "$tries" in ''|*[!0-9]*) tries=120 ;; esac
-  printf '%s' "ok=0; for _ in \$(seq 1 $tries); do $hh '$1' gateway restart && { ok=1; break; }; echo \"\$(date -u +%FT%TZ) Hermes is busy (a chat turn is live); restart retried in ${every}s\"; sleep $every; done; [ \$ok = 1 ] || $hh '$1' gateway restart --yes"
+  printf '%s' "ok=0; for _ in \$(seq 1 $tries); do echo \"\$(date -u +%FT%TZ) restarting the Hermes gateway for WizardOS\"; $hh '$1' gateway restart && { ok=1; break; }; echo \"\$(date -u +%FT%TZ) Hermes is busy (a chat turn is live); restart retried in ${every}s\"; sleep $every; done; [ \$ok = 1 ] || $hh '$1' gateway restart --yes"
 }
 hermes_api_watchdog_job() {  # $1 = hermes binary, $2 = Hermes API origin. Evergreen safety net for every pinned release:
   # an install.sh from before the retrying restart tried once, and Hermes >=0.22 refuses while the installing agent's
@@ -1568,6 +1605,29 @@ try:
       apps = {a["id"]: a for a in json.load(open(os.path.expanduser("~/.wizard-os/apps.json"))).get("apps", [])}
   except (OSError, ValueError):
       apps = {}
+  # wizard-app-manager#1180: an update moves an installed Hermes only when the release pins exactly the lock's approved
+  # promotion (#1224: hermes_promotion.due -> hermes_lock.promoted) or WIZARD_HERMES_PROMOTION names it
+  # (hermes_lock.authorize). Otherwise (frozen lock, no promotion, a release on another pin) it leaves Hermes alone on
+  # purpose, so a Hermes on another recipe is drift then, not a failed update. The lock that gated the update is the
+  # pinned checkout's own (hermes_lock.load: wam/hermes-lock.json, then releases/); the fetched one is the fallback.
+  lock = {}
+  for lock_path in (os.path.join(wam_dir, "wam", "hermes-lock.json"), os.path.join(wam_dir, "releases", "hermes-lock.json"),
+                    pins_path + ".lock"):
+      try:
+          lock = json.load(open(lock_path))
+          break
+      except (OSError, ValueError):
+          continue
+  lock = lock if isinstance(lock, dict) else {}
+  promo = lock.get("promotion") if isinstance(lock.get("promotion"), dict) else {}
+  approved = bool(promo.get("id")) and lock.get("state") == "approved"
+  def pins_lock():   # hermes_lock._pins(rel, lock hermes, lock agent_recipe)
+      pin, recipe = lock.get("hermes") or {}, lock.get("agent_recipe") or {}
+      agent = (rel.get("default_apps") or {}).get("agent")
+      return isinstance(rel.get("hermes"), dict) and isinstance(agent, dict) and isinstance(pin, dict) \
+          and isinstance(recipe, dict) and all(rel["hermes"].get(k) == pin.get(k) for k in ("tag", "commit", "image")) \
+          and all(agent.get(k) == recipe.get(k) for k in ("app", "repo", "commit"))
+  hermes_moves = approved and (os.environ.get("WIZARD_HERMES_PROMOTION") == promo.get("id") or pins_lock())
   for slot, d in (rel.get("default_apps") or {}).items():
       if not d or (mode == "alongside" and d.get("alongside")):
           continue
@@ -1576,7 +1636,13 @@ try:
       check(f"default app {slot}", f"{app_id} {d.get('index_version')}",
             f"{app_id} {a.get('version')}" if a else f"{app_id} not installed", False)
       if d.get("commit"):   # stock: the store's commit may differ from the release's; shown as drift, not a failure
-          check(f"default app source {slot}", d["commit"], (a or {}).get("commit") or "not installed", not stock)
+          have = (a or {}).get("commit")
+          kept = app_id == "hermes-agent" and bool(have) and have != d["commit"] and not hermes_moves
+          check(f"default app source {slot}", d["commit"], have or "not installed", not stock and not kept)
+          if kept:
+              checks[-1]["remedy"] = ("kept on purpose: an update leaves an installed Hermes alone (shared Hermes lock)"
+                                      + (f"; WIZARD_HERMES_PROMOTION={promo['id']} moves it" if promo.get("id")
+                                         and lock.get("state") == "approved" else ""))
 except Exception as e:   # never leave a run without a record
     check("read-back", "completed", f"error: {type(e).__name__}: {e}"[:200], True)
 core_bad = [c for c in checks if c["core"] and not c["ok"]]

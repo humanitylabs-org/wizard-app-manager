@@ -519,13 +519,14 @@ def _half_done(c, old: str, status: dict) -> dict | None:
 
 
 def due(c, rt=None, installed: list[dict] | None = None, fetch=None, *, nightly: bool = False,
-        search=None, only: list[str] | None = None) -> list[dict]:
+        search=None, only: list[str] | None = None, wait: bool = False) -> list[dict]:
     """Installed apps whose source now publishes them under a new id that names this one in `renamed_from`.
     Public-index apps are checked through their recorded repo's index record (GitHub keeps the old repo name
     redirecting after a repo rename, and the index re-reads it). Private sources are moved with `wam app-rename`.
     `nightly`: the unattended run leaves alone what the nightly updates leave alone (an app the owner holds, a
     system app that moves with the WizardOS release, an exact owner-pinned selection); a rename installs the new
-    id's current release, so it is an update too. `wam app-rename <old>` still moves any of them on request."""
+    id's current release, so it is an update too. `wam app-rename <old>` still moves any of them on request.
+    `wait` (the hourly timer, #1215): an app the owner is using, or updated within the hour, moves on a later run."""
     from . import app_updates, cli, index
     rt = rt or c.runtipi()
     rows = installed if installed is not None else rt.installed()
@@ -543,6 +544,8 @@ def due(c, rt=None, installed: list[dict] | None = None, fetch=None, *, nightly:
         if only is not None and old not in only:
             continue
         if old in skip or (nightly and app_updates._selection_pinned(c.runtipi_root, cli.STORE, old)):
+            continue
+        if wait and app_updates.wait_reason(c.home, old):
             continue
         finish = _half_done(c, old, status)
         if finish:
@@ -1065,7 +1068,7 @@ def _finish(c, rt, old: str, new: str, *, dry_run: bool) -> dict:
     return _retire(c, rt, old, new, result, log, bdir)
 
 
-def rename_due(c=None, rt=None, only: list[str] | None = None) -> list[dict]:
+def rename_due(c=None, rt=None, only: list[str] | None = None, wait: bool = False) -> list[dict]:
     """The nightly app-update run: move every installed app its source has renamed. One at a time, each verified
     or rolled back on its own. `only`: an update asked for by id moves just those apps (an explicit request, so
     the nightly holds do not apply; system apps still move only with the WizardOS release)."""
@@ -1073,7 +1076,7 @@ def rename_due(c=None, rt=None, only: list[str] | None = None) -> list[dict]:
     c = c or cli.Config()
     rt = rt or c.runtipi()
     out = []
-    rows = due(c, rt, nightly=not only, **({"only": list(only)} if only else {}))
+    rows = due(c, rt, nightly=not only, **({"only": list(only)} if only else {}), **({"wait": True} if wait else {}))
     if only:
         rows = [d for d in rows if d["from"] in only and d["from"] not in app_updates.SYSTEM_APPS]
     for d in rows:

@@ -40,6 +40,14 @@ class RuntipiError(RuntimeError):
     pass
 
 
+class RuntipiBusy(RuntipiError):
+    """409 "This app already has an active job" (the fork's AppJobService.assertIdle): another job (an update, start,
+    backup...) runs on the app right now. Nothing was asked of Runtipi, nothing changed: busy, not a failure (#1218)."""
+
+
+BUSY_MARK = b"already has an active job"
+
+
 class Runtipi:
     def __init__(self, base: str, secret: str, fallback: str | None = None, root: Path | None = None):
         self.base = base.rstrip("/")
@@ -184,7 +192,9 @@ class Runtipi:
             except urllib.error.HTTPError as e:
                 if e.code == 401 and secret is self.secret and self.fallback:
                     continue
-                raise RuntipiError(f"{method} {path} -> {e.code}: {e.read()[:400]!r}") from None
+                ans = e.read()[:400]
+                kind = RuntipiBusy if e.code == 409 and BUSY_MARK in ans else RuntipiError
+                raise kind(f"{method} {path} -> {e.code}: {ans!r}") from None
         return json.loads(raw) if raw else {}
 
     # stores
@@ -214,11 +224,12 @@ class Runtipi:
     def install(self, urn: str, form: dict | None = None) -> dict:
         return self.req("POST", f"/app-lifecycle/{urn}/install", form or {}, timeout=120)
 
-    def update(self, urn: str, perform_backup: bool = True) -> dict:
+    def update(self, urn: str, perform_backup: bool = True, promotion: str | None = None) -> dict:
         body = {"performBackup": perform_backup}
         if urn.split(':', 1)[0] == 'hermes-agent':
-            from .hermes_lock import authorize
-            body['hermesPromotion'] = authorize()
+            # `promotion`: the lock's approved promotion release_updates hands over (#1185); else the env opt-in
+            from .hermes_promotion import authorize
+            body['hermesPromotion'] = authorize(promotion)
         return self.req("PATCH", f"/app-lifecycle/{urn}/update", body, timeout=120)
 
     def start(self, urn: str) -> dict:

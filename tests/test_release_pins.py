@@ -359,3 +359,130 @@ def test_latest_channel_follows_releases_latest_and_stable_stays_default(box):
     assert p.returncode == 0 and rec["release"] == "9.9.9" and "using stable" in p.stdout
     p, _ = box["run"](WIZARD_CHANNEL="nightly")
     assert p.returncode == 2 and "stable or latest" in p.stderr
+
+
+def _agent_on(box, commit, version="2026.9.24-wizard2"):
+    apps = json.loads(json.dumps(box["apps"]))
+    apps["apps"][2] = {"id": "hermes-agent", "version": version, "commit": commit}
+    return json.dumps(apps)
+
+
+def test_a_hermes_kept_on_a_previous_lock_pin_is_drift_not_a_failed_update(box):
+    """#1180: an update leaves the installed Hermes alone on purpose, so a box on one of the lock's `previous`
+    agent recipes reads back as drift (exit 0), never as a mismatch that fails the update."""
+    lock = json.loads((box["rel"] / "hermes-lock.json").read_text())
+    for prev in lock["previous"]:
+        p, rec = box["run"](APPS_JSON=_agent_on(box, prev["agent_recipe"]["commit"]))
+        assert p.returncode == 0, p.stdout + p.stderr
+        assert rec["status"] == "drift", rec
+        src = next(c for c in rec["checks"] if c["name"] == "default app source agent")
+        assert not src["ok"] and not src["core"] and "kept on purpose" in src["remedy"]
+        assert f"DRIFT  default app source agent: {prev['agent_recipe']['commit']}" in p.stdout
+        assert f"WIZARD_HERMES_PROMOTION={lock['promotion']['id']}" in p.stdout
+    p, rec = box["run"](APPS_JSON=_agent_on(box, lock["previous"][0]["agent_recipe"]["commit"]), WIZARD_STRICT="1")
+    assert p.returncode == 3 and rec["status"] == "drift"
+
+
+def test_a_hermes_older_than_the_locks_history_is_still_kept_on_purpose(box):
+    """A later lock move drops old pins from `previous`; boxes still on them never moved either (Codex P1)."""
+    p, rec = box["run"](APPS_JSON=_agent_on(box, "d" * 40, version="0.9.0-wizard1"))
+    assert p.returncode == 0 and rec["status"] == "drift", p.stdout + p.stderr
+    assert "DRIFT  default app source agent: " + "d" * 40 in p.stdout
+
+
+def test_an_asked_for_hermes_move_that_did_not_happen_still_fails(box):
+    lock = json.loads((box["rel"] / "hermes-lock.json").read_text())
+    old = lock["previous"][1]["agent_recipe"]["commit"]
+    p, rec = box["run"](APPS_JSON=_agent_on(box, old), WIZARD_HERMES_PROMOTION=lock["promotion"]["id"])
+    assert p.returncode == 1 and rec["status"] == "mismatch", p.stdout + p.stderr
+    assert f"FAIL  default app source agent: {old}" in p.stdout
+
+
+def _pin_the_lock(box, state=None):
+    """The fixture release pins exactly the lock's Hermes and agent recipe, like every real release does."""
+    lock = json.loads((box["rel"] / "hermes-lock.json").read_text())
+    if state:
+        lock["state"] = state
+        (box["rel"] / "hermes-lock.json").write_text(json.dumps(lock))
+    release = json.loads((box["rel"] / "9.9.9.json").read_text())
+    release["hermes"] = lock["hermes"]
+    (box["rel"] / "9.9.9.json").write_text(json.dumps(release))
+    return lock
+
+
+def test_an_approved_promotion_the_update_should_have_moved_still_fails(box):
+    """#1224: an ordinary update moves Hermes to the lock's approved promotion the release pins, so a box still on
+    an older recipe after it is a failed move, not a Hermes kept on purpose."""
+    lock = _pin_the_lock(box)
+    old = lock["previous"][0]["agent_recipe"]["commit"]
+    p, rec = box["run"](APPS_JSON=_agent_on(box, old))
+    assert p.returncode == 1 and rec["status"] == "mismatch", p.stdout + p.stderr
+    assert f"FAIL  default app source agent: {old}" in p.stdout
+
+
+def test_a_frozen_lock_keeps_hermes_and_the_update_reads_back_as_drift(box):
+    """#1180: with the lock frozen an update leaves Hermes alone even though the release pins the newer recipe."""
+    lock = _pin_the_lock(box, state="frozen")
+    old = lock["previous"][0]["agent_recipe"]["commit"]
+    p, rec = box["run"](APPS_JSON=_agent_on(box, old))
+    assert p.returncode == 0 and rec["status"] == "drift", p.stdout + p.stderr
+    assert f"DRIFT  default app source agent: {old}" in p.stdout
+
+
+def test_a_missing_hermes_still_fails(box):
+    apps = json.loads(json.dumps(box["apps"]))
+    del apps["apps"][2]
+    p, rec = box["run"](APPS_JSON=json.dumps(apps))
+    assert p.returncode == 1 and "FAIL  default app source agent: not installed" in p.stdout
+
+
+def test_without_the_fetched_lock_the_vendored_lock_decides(box):
+    lock = json.loads((box["rel"] / "hermes-lock.json").read_text())
+    p, _ = box["run"]()
+    assert p.returncode == 0, p.stdout + p.stderr
+    pins = box["home"] / ".wizard-os" / "release-pins.json"
+    (box["home"] / ".wizard-os" / "release-pins.json.lock").unlink()
+    (box["home"] / "wam" / "wam").mkdir(exist_ok=True)
+    (box["home"] / "wam" / "wam" / "hermes-lock.json").write_text(json.dumps(lock))
+    from wam import quick_update
+    script = quick_update.readback_program(REPO / "get.sh")
+    apps = box["home"] / ".wizard-os" / "apps.json"
+    apps.write_text(_agent_on(box, lock["previous"][1]["agent_recipe"]["commit"]) + "\n")
+    record = box["home"] / "rb.json"
+    env = {**os.environ, "HOME": str(box["home"]), "PATH": f"{box['home'].parent / 'bin'}:{os.environ['PATH']}",
+           "RUNTIPI_DIGEST": WAM_DIGEST, "SHELL_DIGEST": SHELL_DIGEST}
+    p = subprocess.run(["python3", "-", str(pins), str(box["home"] / "wam"), "fresh", str(record), "0", "0"],
+                       input=script, capture_output=True, text=True, env=env, timeout=60)
+    rec = json.loads(record.read_text())
+    src = next(c for c in rec["checks"] if c["name"] == "default app source agent")
+    assert not src["core"] and "kept on purpose" in src["remedy"], p.stdout + p.stderr
+
+
+def test_the_lock_that_gated_the_update_decides_not_a_newer_fetched_one(box):
+    """Codex P1: release_updates reads the pinned checkout's wam/hermes-lock.json; during a lock move the fetched
+    lock may differ. The read-back follows the checkout's lock (frozen there = Hermes kept on purpose = drift)."""
+    lock = _pin_the_lock(box)
+    p, _ = box["run"]()
+    assert p.returncode == 0, p.stdout + p.stderr
+    pins = box["home"] / ".wizard-os" / "release-pins.json"
+    from wam import quick_update
+    script = quick_update.readback_program(REPO / "get.sh")
+    (box["home"] / ".wizard-os" / "apps.json").write_text(
+        _agent_on(box, lock["previous"][0]["agent_recipe"]["commit"]) + "\n")
+    env = {**os.environ, "HOME": str(box["home"]), "PATH": f"{box['home'].parent / 'bin'}:{os.environ['PATH']}",
+           "RUNTIPI_DIGEST": WAM_DIGEST, "SHELL_DIGEST": SHELL_DIGEST}
+    env.pop("WIZARD_HERMES_PROMOTION", None)
+    (box["home"] / "wam" / "wam").mkdir(exist_ok=True)
+
+    def source_check(checkout_state):
+        (box["home"] / "wam" / "wam" / "hermes-lock.json").write_text(json.dumps({**lock, "state": checkout_state}))
+        record = box["home"] / "rb.json"
+        p = subprocess.run(["python3", "-", str(pins), str(box["home"] / "wam"), "fresh", str(record), "0", "0"],
+                           input=script, capture_output=True, text=True, env=env, timeout=60)
+        rec = json.loads(record.read_text())
+        return next(c for c in rec["checks"] if c["name"] == "default app source agent"), p
+
+    src, p = source_check("frozen")          # fetched lock approved, checkout's lock frozen: kept on purpose
+    assert not src["core"] and "kept on purpose" in src["remedy"], p.stdout + p.stderr
+    src, p = source_check("approved")        # the checkout's lock moved Hermes: still on the old recipe = failed
+    assert src["core"] and not src["ok"], p.stdout + p.stderr

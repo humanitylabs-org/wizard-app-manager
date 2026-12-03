@@ -67,6 +67,29 @@ def test_unpinned_box_never_reports_or_applies_an_update_unless_forced(tmp_path)
     assert updates.apply(h, base, _ok_runner(calls), force=True)["started"] is True and len(calls) == 1
 
 
+def test_follows_main_is_reported_only_for_an_unpinned_box_whose_job_reported_in_recently(tmp_path):
+    """wizard-ux#2296: Settings says "Follows main automatically" instead of showing update controls that do nothing."""
+    h = tmp_path / "wos"; h.mkdir()
+    base = _base(tmp_path, "0.3.16")
+    st = updates.status(h, base)
+    assert st["unpinned"] is True and st["follows_main"] is None          # nothing reports in: updated by hand
+    now = time.time()
+    (h / "follow-main.json").write_text(json.dumps({"ref": "main", "at": now - 3600}))
+    assert updates.status(h, base)["follows_main"] == {"ref": "main", "at": int(now - 3600)}
+    iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 7200))
+    (h / "follow-main.json").write_text(json.dumps({"at": iso}))
+    assert updates.follows_main(h, now)["ref"] == "main"
+    (h / "follow-main.json").write_text(json.dumps({"ref": "main", "at": now - 4 * 86400}))   # stopped reporting
+    assert updates.status(h, base)["follows_main"] is None
+    for bad in ('{"at": true}', '{"at": "soon"}', '{"at": NaN}', '{"at": Infinity}', '[]', 'not json'):
+        (h / "follow-main.json").write_text(bad)
+        assert updates.follows_main(h, now) is None
+    (h / "follow-main.json").write_text(json.dumps({"ref": "main", "at": now}))
+    _pin(h, "0.3.15")                                                       # a pinned box never follows main
+    st = updates.status(h, base)
+    assert st["unpinned"] is False and st["follows_main"] is None and updates.follows_main(h) is None
+
+
 def test_latest_is_cached_about_ten_minutes(tmp_path, monkeypatch):
     clock = [1000.0]
     hits = []
@@ -122,7 +145,8 @@ def test_a_box_that_always_automatic_moved_to_auto_stays_automatic_and_ask_me_is
     (h / "updates.json").write_text(json.dumps({"mode": "auto", "channel": "latest"}))   # as #465 left it
     st = updates.status(h, _base(tmp_path, "0.3.8"))
     assert st["mode"] == "auto" and st["chosen"] is True and "always_auto" not in st
-    assert updates.ensure_timer(h, ud, systemctl=False) == {"mode": "auto", "timer": True}
+    # For testers + Automatic: the nightly timer plus the half-hourly tester timer (#1247)
+    assert updates.ensure_timer(h, ud, systemctl=False) == {"mode": "auto", "timer": True, "testers_timer": True}
     assert json.loads((h / "updates.json").read_text()) == {"mode": "auto", "channel": "latest"}
     res = updates.set_mode("ask", h, ud, systemctl=False)
     assert res == {"mode": "ask", "chosen": True} and "note" not in res

@@ -5,7 +5,7 @@ import { FilesystemService } from '@/core/filesystem/filesystem.service';
 import type { LoggerService } from '@/core/logger/logger.service';
 import { describe, expect, it, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
-import { BackupArchive } from '../backup-archive';
+import { BackupArchive, NO_BACKUP_MARKER } from '../backup-archive';
 
 vi.unmock('fs');
 vi.unmock('node:fs');
@@ -378,6 +378,64 @@ describe('BackupArchive Linux filesystem security', () => {
     }
   });
 
+  // wizard-messenger#563: an app marks a cache it can rebuild with a .wizard-no-backup file; the backup leaves it out.
+  it.runIf(process.platform === 'linux')('leaves folders the app marked as rebuildable out of the warm and the stopped copy', async () => {
+    const rootDir = await fs.promises.mkdtemp('/tmp/runtipi-backup-marked-');
+    const source = path.join(rootDir, 'app-data');
+    const warmDir = path.join(rootDir, 'warm');
+    const destination = path.join(rootDir, 'content', 'app-data');
+    const logger = createLogger();
+    const manager = new BackupArchive(new FilesystemService(logger), logger);
+    try {
+      await writeFile(path.join(source, NO_BACKUP_MARKER), 'a marker on the copied folder itself is ignored');
+      await writeFile(path.join(source, 'data', 'db'), 'live');
+      await writeFile(path.join(source, 'data', 'media-cache', NO_BACKUP_MARKER), 'rebuildable');
+      await writeFile(path.join(source, 'data', 'media-cache', 'photo'), 'cached');
+      await writeFile(path.join(source, 'data', 'media-cache', 'deep', 'thumb'), 'cached');
+      await writeFile(path.join(source, 'data', 'symlinked', 'kept'), 'kept');
+      await fs.promises.symlink(path.join(source, 'data', 'media-cache', NO_BACKUP_MARKER), path.join(source, 'data', 'symlinked', NO_BACKUP_MARKER));
+      await writeFile(path.join(source, 'data', 'folder-named', NO_BACKUP_MARKER, 'x'), 'kept');
+      await writeFile(path.join(source, 'data', 'folder-named', 'kept'), 'kept');
+
+      const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 10_000);
+      const warm = await manager.prestageBackupDirectory(source, warmDir);
+      now.mockRestore();
+      expect(warm && [...warm.files.keys()].some((file) => file.includes('media-cache'))).toBe(false);
+      await expect(fs.promises.access(path.join(warmDir, 'data', 'media-cache'))).rejects.toMatchObject({ code: 'ENOENT' });
+
+      await manager.stageBackupDirectory(source, destination, 'app data', undefined, { warm, move: true });
+
+      const read = (name: string) => fs.promises.readFile(path.join(destination, name), 'utf8');
+      await expect(read('data/db')).resolves.toBe('live');
+      await expect(read(NO_BACKUP_MARKER)).resolves.toContain('ignored');
+      await expect(fs.promises.access(path.join(destination, 'data', 'media-cache'))).rejects.toMatchObject({ code: 'ENOENT' });
+      await expect(read('data/symlinked/kept')).resolves.toBe('kept');
+      await expect(read('data/folder-named/kept')).resolves.toBe('kept');
+      await expect(read(`data/folder-named/${NO_BACKUP_MARKER}/x`)).resolves.toBe('kept');
+    } finally {
+      vi.restoreAllMocks();
+      await fs.promises.rm(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it.runIf(process.platform === 'linux')('refuses a kept file that is also linked from a folder left out of the backup', async () => {
+    const rootDir = await fs.promises.mkdtemp('/tmp/runtipi-backup-marked-');
+    const source = path.join(rootDir, 'source');
+    const logger = createLogger();
+    const manager = new BackupArchive(new FilesystemService(logger), logger);
+    try {
+      await writeFile(path.join(source, 'data', 'db'), 'live');
+      await writeFile(path.join(source, 'cache', NO_BACKUP_MARKER), '');
+      await fs.promises.link(path.join(source, 'data', 'db'), path.join(source, 'cache', 'db'));
+
+      await expect(manager.stageBackupDirectory(source, path.join(rootDir, 'backup', 'app-data'), 'app data')).rejects.toThrow(
+        'Failed to copy app data for backup',
+      );
+    } finally {
+      await fs.promises.rm(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it.runIf(process.platform === 'linux')('still fails when the app data folder itself is missing', async () => {
     const rootDir = await fs.promises.mkdtemp('/tmp/runtipi-backup-source-');
     const logger = createLogger();
@@ -462,6 +520,75 @@ describe('BackupArchive Linux filesystem security', () => {
       expect(warm).toBeUndefined();
       await expect(fs.promises.access(path.join(rootDir, 'warm'))).rejects.toThrow();
     } finally {
+      await fs.promises.rm(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  // wizard-app-manager#1215: a slow warm pass (minutes for 4 GB) leaves time for a live database to change files; a
+  // second pass, still while the app runs, takes only those, so the stopped copy is left with what changed last.
+  it.runIf(process.platform === 'linux')('repeats a slow warm copy and copies only the files that changed', async () => {
+    const rootDir = await fs.promises.mkdtemp('/tmp/runtipi-backup-warm-');
+    const source = path.join(rootDir, 'app-data');
+    const logger = createLogger();
+    const manager = new BackupArchive(new FilesystemService(logger), logger);
+    const realNow = Date.now();
+    const originalCopyFile = fs.promises.copyFile;
+    const copied: string[] = [];
+    try {
+      await writeFile(path.join(source, 'media', 'photo.bin'), 'photo');
+      await writeFile(path.join(source, 'db.sqlite'), 'page-A');
+      vi.spyOn(fs.promises, 'copyFile').mockImplementation(async (from, to, mode) => {
+        await originalCopyFile(from, to, mode);
+        copied.push(path.basename(String(to)));
+        // the database writes while the first pass copies it
+        if (String(to).endsWith('db.sqlite') && copied.length <= 2) await fs.promises.writeFile(path.join(source, 'db.sqlite'), 'page-B');
+      });
+      // pass 1 takes 10 s (repeat), pass 2 takes 1 s (done)
+      const clock = [realNow + 10_000, realNow + 20_000, realNow + 30_000, realNow + 31_000];
+      vi.spyOn(Date, 'now').mockImplementation(() => clock.shift() ?? realNow + 31_000);
+
+      const warm = await manager.prestageBackupDirectory(source, path.join(rootDir, 'warm'));
+
+      expect(copied.sort()).toEqual(['db.sqlite', 'db.sqlite', 'photo.bin']);
+      expect(warm && [...warm.files.keys()].sort()).toEqual([path.join(source, 'db.sqlite'), path.join(source, 'media', 'photo.bin')]);
+      await expect(fs.promises.readFile(path.join(rootDir, 'warm', 'db.sqlite'), 'utf8')).resolves.toBe('page-B');
+    } finally {
+      vi.restoreAllMocks();
+      await fs.promises.rm(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  // wizard-app-manager#1215: the copy took one file at a time (~1 ms each), so a stopped app waited minutes on many files.
+  it.runIf(process.platform === 'linux')('copies the files of a folder several at a time, never unbounded', async () => {
+    const rootDir = await fs.promises.mkdtemp('/tmp/runtipi-backup-many-');
+    const source = path.join(rootDir, 'app-data');
+    const destination = path.join(rootDir, 'content', 'app-data');
+    const logger = createLogger();
+    const manager = new BackupArchive(new FilesystemService(logger), logger);
+    const originalCopyFile = fs.promises.copyFile;
+    let active = 0;
+    let most = 0;
+    try {
+      for (let i = 0; i < 60; i++) await writeFile(path.join(source, `media/${i % 3}/f${i}.bin`), `file ${i}`);
+      await writeFile(path.join(source, 'top.txt'), 'top');
+      vi.spyOn(fs.promises, 'copyFile').mockImplementation(async (from, to, mode) => {
+        active++;
+        most = Math.max(most, active);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        await originalCopyFile(from, to, mode);
+        active--;
+      });
+
+      await manager.stageBackupDirectory(source, destination, 'app data');
+
+      expect(most).toBeGreaterThan(1);
+      expect(most).toBeLessThanOrEqual(16);
+      for (let i = 0; i < 60; i++) {
+        await expect(fs.promises.readFile(path.join(destination, `media/${i % 3}/f${i}.bin`), 'utf8')).resolves.toBe(`file ${i}`);
+      }
+      await expect(fs.promises.readFile(path.join(destination, 'top.txt'), 'utf8')).resolves.toBe('top');
+    } finally {
+      vi.restoreAllMocks();
       await fs.promises.rm(rootDir, { recursive: true, force: true });
     }
   });

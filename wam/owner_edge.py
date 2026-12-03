@@ -21,7 +21,8 @@ A request that fails 1-3 is refused before anything is forwarded; nothing is eve
 app's port with its own per-app key.
 
 Also, for every owner-proof app alike:
-  - while the app restarts, a page load gets a small "<App> is restarting" page that reopens it by itself (API calls
+  - while the app restarts, a page load gets a small "<App> is restarting" page (while it updates, "<App> is updating
+    to its new version ... usually within a minute", #1215) that reopens it by itself (API calls
     keep a JSON 502 so the app's own retry logic runs); when Runtipi says the app is stopped (or failed to start or
     update), the page says "<App> is stopped. Ask your Wizard to start it." instead, with no spinner and no
     `X-Wizard-Waiting`, because it will not come back by itself (#713);
@@ -71,6 +72,10 @@ WAITING = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta na
 .d{{width:28px;height:28px;margin:0 auto 14px;border-radius:50%;border:3px solid currentColor;border-right-color:transparent;animation:s 1s linear infinite}}
 @keyframes s{{to{{transform:rotate(360deg)}}}}</style></head><body><main><div><div class="d"></div><p>{name} is restarting. It will open by itself in a moment.</p></div></main>
 <script>(function(){{var t=1500;function k(){{fetch(location.href,{{cache:'no-store',credentials:'same-origin'}}).then(function(r){{if(r.ok&&!r.headers.get('x-wizard-waiting'))location.reload();else s()}}).catch(s)}}function s(){{t=Math.min(t*1.3,3000);setTimeout(k,t)}}setTimeout(k,t)}})();</script></body></html>"""
+# #1215: while an update runs the page says so, and how long it usually takes, instead of a bare "restarting".
+UPDATING = WAITING.replace("<p>{name} is restarting. It will open by itself in a moment.</p>",
+                           "<p>{name} is updating to its new version. It will open by itself when it is ready, "
+                           "usually within a minute.</p>")
 # A stopped app will not come back by itself: no spinner, no X-Wizard-Waiting (the shell leaves pages with content
 # alone). It still checks quietly now and then, so it opens once the owner's Wizard has started it.
 STOPPED = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -320,10 +325,22 @@ class Handler(BaseHTTPRequestHandler):
                     raise
                 time.sleep(0.1)
 
+    def _updating(self, status: str) -> bool:
+        """Runtipi says the app is updating, or the app-updates run is on it (it may be checking it after the update)."""
+        if status == "updating":
+            return True
+        try:
+            from . import app_updates
+            return any(r["app"] == self.server.app["id"] for r in app_updates.running(self.server.home))
+        except Exception:  # noqa: BLE001 - the page never fails over it
+            return False
+
     def _waiting_or_502(self) -> None:
         if self.command == "GET" and (self._one("Sec-Fetch-Mode") == "navigate" or "text/html" in (self._one("Accept") or "")):
-            stopped = self.server.app_status(self.server.app["id"]) in STOPPED_STATES
-            page = (STOPPED if stopped else WAITING).format(name=html.escape(self.server.app["name"])).encode()
+            status = self.server.app_status(self.server.app["id"])
+            stopped = status in STOPPED_STATES
+            page = (STOPPED if stopped else UPDATING if self._updating(status) else WAITING).format(
+                name=html.escape(self.server.app["name"])).encode()
             self.close_connection = True
             self.send_response(503)
             extra = () if stopped else (("Retry-After", "2"), ("X-Wizard-Waiting", "1"))

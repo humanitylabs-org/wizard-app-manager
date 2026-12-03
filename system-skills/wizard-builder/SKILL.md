@@ -3,7 +3,7 @@ name: wizard-builder
 description: Use when building, porting or changing apps for WizardOS (wizard.md packages).
 version: 0.3.0
 author: James DeFleur (defleur-agents), Hermes Agent
-license: GPL-3.0-only
+license: MIT
 platforms: [linux, macos]
 metadata:
   hermes:
@@ -47,7 +47,7 @@ fails, repair with the Wizard installer, not a private checkout. Keep the owner'
    `wizard-sheet.js` and `/wizard-os-home/core/app-client.js` (the `WizardApp` client). App styles go in `styles.css`
    with kit variables only, never literal colours. The window is the page: no `max-width` on the frame, `.wz-grid` for
    columns. Every view action uses the documented API; expose the same job through narrow MCP tools and the app's
-   `skill/SKILL.md`. Keep user text as data. After source edits run `wam package-inline <source>`.
+   `skill/SKILL.md`. Keep the MIT license (`references/port.md`). Keep user text as data. After source edits run `wam package-inline <source>`.
 4. **`wam verify <source>`.** One fixed command: builds the container, starts it on loopback, runs the API round trip
    (create, list, update, restart the container, read back; built in for `--kind list`, from `verify.json` otherwise),
    checks MCP lists tools, runs `wam check`, and saves one phone-width screenshot per skin. It cleans up after itself,

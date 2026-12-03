@@ -212,3 +212,94 @@ def test_failure_reason_prefers_real_error_and_redacts_credentials(tmp_path, tai
     reason = json.loads(status.read_text())['failure_reason']
     assert reason == expected
     assert 'ghp_' not in reason and 'supersecret' not in reason and 'recorded in' not in reason
+
+
+def _end_reason(tmp_path, text):
+    h = tmp_path / 'wos-reason'; h.mkdir(exist_ok=True)
+    status = h / 'install-status.json'
+    status.write_text('{"state":"running"}')
+    log = h / 'install.log'
+    log.write_text(text)
+    source = (Path(__file__).resolve().parents[1] / 'get.sh').read_text()
+    code = source.split("STATUS_PY='\n", 1)[1].split("\n'\ninstall_status()", 1)[0]
+    subprocess.run([sys.executable, '-c', code, str(status), str(log), 'end', '1'], check=True)
+    return json.loads(status.read_text())['failure_reason']
+
+
+def test_broken_pipe_noise_never_hides_the_local_changes_refusal(tmp_path):
+    """wizard-app-manager#1164: the old refusal line had no hit word, so a later broken-pipe line won."""
+    reason = _end_reason(tmp_path, 'Installing WizardOS 0.3.449\n'
+        '/home/wizard/wizard-app-manager has local changes; a pinned install would run them. '
+        'Commit/stash them, or use WAM_REF for a dev checkout.\n'
+        '/home/wizard/.wizard-os/get.sh: line 161: printf: write error: Broken pipe\n')
+    assert 'has local changes' in reason and 'Broken pipe' not in reason
+
+
+def test_dirty_checkout_refusal_is_the_recorded_reason(box, tmp_path):
+    p, _ = box['run']()
+    assert p.returncode == 0
+    (box['home'] / 'wam/install.sh').write_text('developer work\n')
+    p, _ = box['run']()
+    assert p.returncode == 1
+    log = p.stdout + p.stderr + 'get.sh: line 161: printf: write error: Broken pipe\nRolled back.\n'
+    reason = _end_reason(tmp_path, log)
+    assert reason.startswith('Refusing update: the App Manager on this box (')
+    assert "has local changes, so the update didn't run" in reason
+
+
+def test_gateway_probe_keeps_broken_pipe_out_of_the_log():
+    source = (Path(__file__).resolve().parents[1] / 'get.sh').read_text()
+    probe = source.split('is_gateway_pid() {', 1)[1].split('\n}', 1)[0]
+    assert "printf '%s\\n' \"$argv\" |" not in probe
+    assert probe.count('2>/dev/null |') == 2
+
+
+INSTALL_FAILED_TAIL = (
+    'Installing WizardOS 0.3.515 (App Manager 2420b0247747)\n'
+    'WizardOS did NOT finish installing:\n'
+    '  - the Wizard shell / Agent Service did not install, so WizardOS can\'t be used: wizard-ux: pull timed out\n'
+    '  - wam doctor reported FAIL lines (above)\n'
+    'Re-run the same curl command once it is fixed. Recorded in /home/wizard/.wizard-os/install-outcome.json.\n')
+
+
+def _end_reason_with_outcome(tmp_path, text, outcome, started='2026-11-30T19:00:00Z'):
+    h = tmp_path / 'wos-outcome'; h.mkdir(exist_ok=True)
+    status = h / 'install-status.json'
+    status.write_text(json.dumps({'state': 'running', 'started_at': started}))
+    (h / 'install.log').write_text(text)
+    if outcome is not None:
+        (h / 'install-outcome.json').write_text(json.dumps(outcome))
+    source = (Path(__file__).resolve().parents[1] / 'get.sh').read_text()
+    code = source.split("STATUS_PY='\n", 1)[1].split("\n'\ninstall_status()", 1)[0]
+    subprocess.run([sys.executable, '-c', code, str(status), str(h / 'install.log'), 'end', '1'], check=True)
+    return json.loads(status.read_text())['failure_reason']
+
+
+def test_failed_install_reason_comes_from_this_runs_outcome(tmp_path):
+    """wizard-os#1171: the report said only 'Re-run the same curl command once it is fixed. Recorded in ...'."""
+    reason = _end_reason_with_outcome(tmp_path, INSTALL_FAILED_TAIL, {
+        'status': 'failed', 'at': '2026-11-30T19:09:00Z',
+        'failed': ['the App Manager did not answer its health check within 2 minutes',
+                   'could not install the wizard command token=supersecret'],
+        'degraded': ['wam doctor reported FAIL lines (above)']})
+    assert reason == ('the App Manager did not answer its health check within 2 minutes; '
+                      'could not install the wizard command token=***')
+
+
+def test_stale_outcome_falls_back_to_the_logged_failure_list(tmp_path):
+    reason = _end_reason_with_outcome(tmp_path, INSTALL_FAILED_TAIL, {
+        'status': 'failed', 'at': '2026-11-29T08:00:00Z', 'failed': ['an older run'], 'degraded': []})
+    assert reason == ("the Wizard shell / Agent Service did not install, so WizardOS can't be used: "
+                      "wizard-ux: pull timed out; wam doctor reported FAIL lines (above)")
+    assert 'Re-run' not in reason and 'older run' not in reason
+
+
+def test_no_outcome_never_reports_the_closing_advice(tmp_path):
+    assert 'Re-run' not in _end_reason_with_outcome(tmp_path, INSTALL_FAILED_TAIL, None)
+    degraded = ('note: could not set up the nightly update timer\n'
+                'WizardOS is installed, but not everything is working:\n'
+                '  - wam doctor reported FAIL lines (above)\n'
+                "Re-run the same curl command to retry; 'wam doctor' shows the current state.\n")
+    reason = _end_reason_with_outcome(tmp_path, degraded, {'status': 'degraded', 'at': '2026-11-30T19:09:00Z',
+                                                          'failed': [], 'degraded': ['x']})
+    assert reason == 'wam doctor reported FAIL lines (above)'

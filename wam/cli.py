@@ -24,6 +24,8 @@ Wizard additions:
     [--report-only|--act]       the guardian repairs broken links by itself; --report-only keeps it to reporting
                                 (saved, kept across updates); --act turns repairs back on
   wam agent-runtime [--json] [--dry-run]  install/update the agent runtime helper the Agent Service creates agents with
+  wam human-handoff [--ensure] [--json]  Human Handoff for the host agent (switch wizard/human-handoff): status, or
+                                install/remove it to match the switch (wizard-os#775)
   wam app-updates [--apply [ids]|--ask|--auto|--hold id]  new versions of installed apps (hourly when Automatic;
                                 checked and rolled back on failure)
   wam agent-restart [wait [--minutes N]|now|cancel]  a waiting Agent Service restart (it waits for running chats):
@@ -70,7 +72,7 @@ from urllib.parse import parse_qs, quote, urlparse
 import yaml
 
 from . import alongside, index, private, registry, session_mounts, slots, release_pins, update_backups
-from .runtipi import Runtipi, RuntipiError, read_env
+from .runtipi import Runtipi, RuntipiBusy, RuntipiError, read_env
 
 STORE = "wizardapps"
 STORE_NAME = "Wizard Apps"
@@ -517,6 +519,16 @@ def install(c: Config, app_id: str, given: dict[str, str] | None = None, wait: b
         _pf.sync_app(c.home, c.runtipi_root, STORE, app_id)
         from . import agent_runtime as _ar   # wizard-agent-service#582: keep the runtime helper's socket block
         _ar.sync_app(None, c.runtipi_root, STORE, app_id, wizard_home=c.home)
+    from . import store_move
+    # The same app from another App Store (e.g. `wizard-chatgpt:core`): it moves over right before the install (its
+    # port, settings and data), so the owner keeps a sign-in and nothing runs twice (chatgpt-connection#22).
+    try:
+        moved = store_move.plan(rt, app_id, STORE)
+    except store_move.MoveError as e:
+        raise SystemExit(f"{app_id} not installed: {e}") from None
+    form = store_move.form_with(moved, form)
+    if moved:   # a required setting the old copy already has is not missing
+        missing = [m for m in missing if not str(form.get(m.split(" ", 1)[0], "")).strip()]
     if "port" not in form:
         # The recipe's default port may already be taken on this box (e.g. two test apps both default to 8799):
         # Runtipi then fails `compose up` with "port is already allocated". Pick the next free one instead.
@@ -552,18 +564,42 @@ def install(c: Config, app_id: str, given: dict[str, str] | None = None, wait: b
                          f"shared network ({'; '.join(net_pre['errors'])[:300]}). Fix that and retry "
                          f"(`wam network reconcile`), or turn isolation off with `wam network off`")
     _keep_back(app_id)   # data an uninstall left aside (#1137) is in place before Runtipi looks for it
+    if moved:
+        try:
+            store_move.apply(rt, moved, STORE, free_port=free_port,
+                             log=lambda m: print(f"{app_id}: {m}", file=sys.stderr))
+        except store_move.MoveError as e:
+            network_step(c, rt)   # nothing was installed: drop the networks/override planned for it
+            raise SystemExit(f"{app_id} not installed: {e}") from None
+        print(f"{app_id}: moving from {moved['from']} (stopped; its data stays there too)", file=sys.stderr)
     try:
         rt.install(urn, form)
     except BaseException:
         network_step(c, rt)   # the install didn't happen: drop the networks/override planned for it
+        if moved:
+            store_move.undo(rt, moved)
         raise
     if role == "service" and alongside.load(c.home):
         alongside.set_service_active(c.home, True)   # the agent's gateway now lives on the Agent Service
     # A failed install (e.g. an image that can't be pulled) deletes the app record, so "missing" means failed:
     # stop waiting then instead of polling for the full timeout.
-    status = rt.wait_status(urn, {"running", "stopped", "missing"}) if wait else "installing"
+    # A move from another store always waits, as long as the App Manager may take (a slow pull): a failure must put
+    # the old copy back.
+    status = rt.wait_status(urn, {"running", "stopped", "missing"}, *((update_wait_s(c),) if moved else ())) \
+        if wait or moved else "installing"
+    if moved and status not in ("running", "stopped", "missing"):
+        print(f"note: {app_id} is still {status}; {moved['from']} stays stopped and parked. If the install fails, "
+              f"start it again with `wam app start` after giving it back its port", file=sys.stderr)
     if status == "missing":
         network_step(c, rt)   # the App Manager removed it: drop its planned networks, links and override block
+        if moved:
+            store_move.undo(rt, moved)
+        # apps.json may hold a snapshot taken while it was installing (status "installing"); without a rewrite the
+        # sidebar shows "Installing…" for an app that is gone until something else rewrites it (#1275).
+        try:
+            write_registry(c, rt)
+        except Exception as e:  # noqa: BLE001 - the failure below is what the owner needs to hear
+            print(f"note: apps.json not refreshed after the failed install ({str(e)[:120]})", file=sys.stderr)
         reason = install_failure_reason(urn)
         raise SystemExit(f"{app_id}: install failed" + (f": {reason}" if reason else "") +
                          " (the App Manager removed it; see `docker logs runtipi`)")
@@ -571,7 +607,8 @@ def install(c: Config, app_id: str, given: dict[str, str] | None = None, wait: b
     reg = write_registry(c, rt)
     if status == "running" and alongside.load(c.home) and app_id in host_dashboard_consumers(c, {app_id}):
         try:   # e.g. ChatGPT: its sign-in runs through the agent's dashboard, which alongside lives on the host
-            dash = host_dashboard_cmd(c, rt)
+            # Only the app being installed: other apps' app.env stays as the owner has it (chatgpt-connection#22).
+            dash = host_dashboard_cmd(c, rt, only={app_id})
             if app_id in (dash.get("changed_apps") or []):
                 rt.update(urn, perform_backup=False)   # restart it with the dashboard address and login
                 rt.wait_status(urn, {"running", "stopped", "missing"})
@@ -1542,8 +1579,9 @@ def host_dashboard_consumers(c: Config, ids: set[str]) -> dict[str, list[str]]:
     return host_dashboard.consumers(c.runtipi_root, STORE, ids)
 
 
-def host_dashboard_cmd(c: Config, rt: Runtipi | None = None, apply: bool = True) -> dict:
-    """Alongside: run the host Hermes dashboard for apps that sign in through it (e.g. ChatGPT) and point them at it."""
+def host_dashboard_cmd(c: Config, rt: Runtipi | None = None, apply: bool = True, only: set[str] | None = None) -> dict:
+    """Alongside: run the host Hermes dashboard for apps that sign in through it (e.g. ChatGPT) and point them at it.
+    `only`: point just these apps (see host_dashboard.ensure)."""
     from . import host_dashboard
     al = alongside.load(c.home)
     if not al:
@@ -1551,7 +1589,8 @@ def host_dashboard_cmd(c: Config, rt: Runtipi | None = None, apply: bool = True)
     rt = rt or c.runtipi()
     try:
         return host_dashboard.ensure(c.home, c.runtipi_root, STORE, installed_ids(rt), alongside.hermes_binary(),
-                                     al["agent"]["hermes_home"], write_user_env, apply=apply)
+                                     al["agent"]["hermes_home"], write_user_env, apply=apply,
+                                     **({"only": set(only)} if only is not None else {}))
     except OSError as e:
         return {"state": "error", "error": str(e)[:200]}
 
@@ -2046,6 +2085,7 @@ def release_updates(c: Config, rt: Runtipi, failed: dict, only: set[str] | None 
         return []
     have = installed_ids(rt)
     out = []
+    promotion = None
     for row in (doc.get("default_apps") or {}).values():
         if not row or not row.get("commit") or row.get("app") not in have:
             continue
@@ -2054,9 +2094,12 @@ def release_updates(c: Config, rt: Runtipi, failed: dict, only: set[str] | None 
         app_id = row["app"]
         live = c.runtipi_root / "apps" / STORE / app_id
         if app_id == 'hermes-agent':
-            from .hermes_lock import authorize
+            from . import hermes_promotion
+            # #1185/#1210: a release pinning the lock's approved promotion moves Hermes on every channel without an
+            # operator's WIZARD_HERMES_PROMOTION; otherwise only that explicit opt-in does.
+            promotion = hermes_promotion.due(c, doc)
             try:
-                authorize()
+                hermes_promotion.authorize(promotion)
             except (ValueError, OSError):
                 continue  # independent Hermes pause; unrelated release defaults still update
         try:
@@ -2082,6 +2125,9 @@ def release_updates(c: Config, rt: Runtipi, failed: dict, only: set[str] | None 
         if commit == row["commit"] and (not row.get("index_version") or
                                           str((meta or {}).get("w", {}).get("version", "")) == row["index_version"]):
             continue
+        if app_id == 'hermes-agent' and promotion:
+            from . import hermes_promotion
+            hermes_promotion.wait_for_work(c, promotion)   # first hop from an App Manager without widen() (Codex P1)
         try:
             print(f"updating {app_id} to the release's source {row['commit'][:12]}", file=sys.stderr)
             # prepares the pinned recipe (and its selection) in the store folder
@@ -2106,7 +2152,8 @@ def release_updates(c: Config, rt: Runtipi, failed: dict, only: set[str] | None 
                 if form != current:
                     rt_.req("PATCH", f"/app-lifecycle/{urn_}/update-config", form, timeout=120)
                 return []
-            res = app_update(c, app_id, settings=fill)
+            res = (app_update(c, app_id, settings=fill, promotion=promotion) if app_id == 'hermes-agent' and promotion
+                   else app_update(c, app_id, settings=fill))
             if res.get("error"):
                 raise RuntimeError(res["error"])
             expected_status = 'running' if before.get('status') == 'running' or res.get('revived') else 'stopped'
@@ -2142,6 +2189,7 @@ def stock_release_updates(c: Config, rt: Runtipi, failed: dict, only: set[str] |
         except (OSError, ValueError, TypeError, AttributeError):
             return 0
     out = []
+    promotion = None
     for app_id in dict.fromkeys(defaults):
         if app_id not in have or (only is not None and app_id not in only):
             continue
@@ -2150,11 +2198,20 @@ def stock_release_updates(c: Config, rt: Runtipi, failed: dict, only: set[str] |
         if tipi(store_copy) <= tipi(live):
             continue
         if app_id == "hermes-agent":
-            from .hermes_lock import authorize
+            from . import hermes_promotion
+            try:   # #1185: only onto the approved recipe the release pins, never another store copy
+                doc = release_pins.load() or {}
+                agent = (doc.get("default_apps") or {}).get("agent") or {}
+                promotion = (hermes_promotion.due(c, doc) if
+                             (store_copy / ".wizard-commit").read_text().strip() == agent.get("commit") else None)
+            except (OSError, ValueError):
+                promotion = None
             try:
-                authorize()
+                hermes_promotion.authorize(promotion)
             except (ValueError, OSError):
                 continue   # independent Hermes pause
+        if app_id == "hermes-agent" and promotion:
+            hermes_promotion.wait_for_work(c, promotion)
         try:
             want = (store_copy / ".wizard-commit").read_text().strip()
             print(f"updating {app_id} to the Wizard store's {want[:12]}", file=sys.stderr)
@@ -2172,7 +2229,8 @@ def stock_release_updates(c: Config, rt: Runtipi, failed: dict, only: set[str] |
                 if form != current:
                     rt_.req("PATCH", f"/app-lifecycle/{urn_}/update-config", form, timeout=120)
                 return []
-            res = app_update(c, app_id, settings=fill)
+            res = (app_update(c, app_id, settings=fill, promotion=promotion) if app_id == "hermes-agent" and promotion
+                   else app_update(c, app_id, settings=fill))
             if res.get("error"):
                 raise RuntimeError(res["error"])
             expected_status = 'running' if before.get('status') == 'running' or res.get('revived') else 'stopped'
@@ -2402,6 +2460,18 @@ def doctor(c: Config, fix: bool = False) -> list[tuple[str, bool | None, str]]:
     out.extend(builder_bundle.health(c.home, hh, runtime))
     if not al:
         out.extend(builder_bundle.runtime_health(c))
+    try:   # WAM#1165: the App Manager container itself (every install, start and stop needs it)
+        from . import runtipi_up
+        row = runtipi_up.doctor_row()
+        if row and row[1] is False and fix:
+            res = runtipi_up.start(c.home, c.runtipi_root)
+            row = runtipi_up.doctor_row() or row
+            if not res["ok"]:
+                row = (row[0], False, res["detail"])
+        if row:
+            out.append(row)
+    except Exception as e:  # noqa: BLE001 - a doctor row, never a crash
+        out.append(("App installer (runtipi) is running", None, str(e)[:120]))
     try:
         rt = c.runtipi()
         rt.installed()
@@ -2488,9 +2558,16 @@ def doctor(c: Config, fix: bool = False) -> list[tuple[str, bool | None, str]]:
             out.append(("Browser boundary (sealed app windows)", None, f"off: {h['why']}"))
     except Exception as e:  # noqa: BLE001 - a doctor row, never a crash
         out.append(("Browser boundary (sealed app windows)", None, str(e)[:120]))
+    try:   # WAM#1278: no box Tailscale = apps and the Store don't open (through another machine's Serve: shell only)
+        from . import own_address
+        row = own_address.doctor_row(c.home)
+        if row:
+            out.append(row)
+    except Exception as e:  # noqa: BLE001 - a doctor row, never a crash
+        out.append((own_address.ROW, None, str(e)[:120]))
     try:   # wizard-ux#1768: a phone update feed that falls behind, or a mirror that stopped running, shows here
         from . import phone_sync
-        row = phone_sync.doctor_row(c.home)
+        row = phone_sync.doctor_row(c.home, runtipi_root=c.runtipi_root)
         if row:
             out.append(row)
     except Exception as e:  # noqa: BLE001 - a doctor row, never a crash
@@ -2617,7 +2694,12 @@ class Handler(BaseHTTPRequestHandler):
             if why := bb.refusal(self.headers):   # wizard-os#133: off unless WIZARD_BROWSER_BOUNDARY=1
                 return self._json(403, {"error": why})
             try:
-                return self._json(200, resources.read(c.runtipi(), getattr(c, "runtipi_root", None)))
+                load = resources.read(c.runtipi(), getattr(c, "runtipi_root", None))
+                try:   # the network load (wizard-ux#2174) is extra: without it the numbers above still answer
+                    load.update(resources.net_load())
+                except Exception:
+                    pass
+                return self._json(200, load)
             except Exception:
                 return self._json(503, {"error": "server_resources_unavailable"})
         if u.path == "/api/system/devices":
@@ -3393,6 +3475,49 @@ def update_job(rt, urn: str, request, timeout: float, *, sleep=time.sleep, clock
         sleep(2)
 
 
+def request_update(rt, urn: str, send, from_version, timeout: float, *, sleep=None, clock=None) -> dict:
+    """`send()` (rt.update), but a Runtipi that is busy with another job on this app (409 "already has an active job",
+    #1218) is not a failed update: wait for that job to end (within `timeout`), then
+      - that job was an update that already moved the app off `from_version`: follow it as this update (its
+        requestId comes back, so update_job reads its end; nothing is asked twice);
+      - otherwise: ask once more.
+    Still busy after that: RuntipiBusy. Nothing was changed by this update then, so callers report it as busy,
+    never as a failure, never roll back."""
+    try:
+        return send()
+    except RuntipiBusy as e:
+        first = e
+    print(f"{urn}: Runtipi is busy with another job on it; waiting for that job to end", file=sys.stderr, flush=True)
+    try:
+        job = (rt.req("GET", f"/app-lifecycle/{urn}/job") or {}).get("job")
+    except (RuntipiError, OSError, ValueError, AttributeError):
+        job = None
+    rid = job.get("requestId") if isinstance(job, dict) else None
+    if isinstance(rid, str) and rid and job.get("status") not in JOB_ENDED:
+        job = update_job(rt, urn, {"requestId": rid}, timeout, sleep=sleep or time.sleep,
+                         clock=clock or time.monotonic)
+        if job is not None and job.get("status") not in JOB_ENDED:
+            raise RuntipiBusy(f"Runtipi was still busy with another {job.get('command') or ''} job on {urn} after "
+                              f"{max(1, round(timeout / 60))} min ({job.get('status')}, {job.get('phase')})".replace("  ", " "))
+    elif not isinstance(job, dict):   # no job to follow (or Runtipi forgot it): wait for the app itself to settle
+        try:
+            rt.wait_status(urn, {"running", "stopped", "update_error", "missing"}, timeout)
+        except Exception:  # noqa: BLE001 - asking again below says what Runtipi thinks
+            pass
+    if isinstance(job, dict) and job.get("command") == "update" and job.get("status") == "succeeded" and rid:
+        try:
+            now = ((rt.app(urn) or {}).get("app") or {}).get("version")
+        except (RuntipiError, OSError, ValueError, AttributeError):
+            now = None
+        if now is not None and str(now) != str(from_version):
+            print(f"{urn}: the other job was an update and it finished; using its result", file=sys.stderr, flush=True)
+            return {"requestId": rid, "followed": True}
+    try:
+        return send()
+    except RuntipiBusy as e:
+        raise RuntipiBusy(f"{e} (still busy after waiting for the job before it; first: {first})"[:600]) from None
+
+
 def rename_instead_of_update(c: "Config", app_id: str) -> dict | None:
     """`wam app update <old>` for an app its publisher renamed (wizard.md renamed_from, #832): move it to its new id
     (data, settings, connections; the old app is retired) instead of updating it in place, and finish a move an
@@ -3435,19 +3560,20 @@ def _older_updates(c: "Config", targets: list[str]) -> dict:
 
 
 def app_update(c: "Config", app_id: str, backup: bool = True, timeout: int | None = None, allow_host_access: bool = False,
-               settings=None) -> dict:
+               settings=None, promotion: str | None = None) -> dict:
     """See _app_update. An update of the Agent Service first waits for its
     running chats (the restart gate), then must pass its health check, else the backup it just made is restored."""
     from . import graceful_restart
     urn = app_id if ":" in app_id else f"{app_id}:{STORE}"
+    more = {"promotion": promotion} if promotion else {}
     if not graceful_restart.applies(urn, getattr(c, "home", None), STORE):
-        return _app_update(c, app_id, backup, timeout, allow_host_access, settings)
+        return _app_update(c, app_id, backup, timeout, allow_host_access, settings, **more)
     return graceful_restart.update(c, urn, lambda: _app_update(c, app_id, backup, timeout, allow_host_access,
-                                                                settings), backup=backup)
+                                                                settings, **more), backup=backup)
 
 
 def _app_update(c: "Config", app_id: str, backup: bool = True, timeout: int | None = None, allow_host_access: bool = False,
-                settings=None) -> dict:
+                settings=None, promotion: str | None = None) -> dict:
     """Update one app through the App Manager API (the queued, rolled-back path the web UI uses), not runtipi-cli,
     whose direct queue call can fail and leave the app stopped. A running app is running again afterwards.
 
@@ -3456,9 +3582,9 @@ def _app_update(c: "Config", app_id: str, backup: bool = True, timeout: int | No
     so a refused update never changes saved settings; when it returns what only the owner can give, nothing
     changes and the update stops (SystemExit, first line \"the new version needs ...\")."""
     if app_id.split(':', 1)[0] == 'hermes-agent':
-        from .hermes_lock import authorize
+        from .hermes_promotion import authorize   # `promotion`: an approved one release_updates hands over (#1185)
         try:
-            authorize()
+            authorize(promotion)
         except (ValueError, OSError) as exc:
             raise SystemExit(str(exc)) from None
     rt = c.runtipi()
@@ -3531,7 +3657,10 @@ def _app_update(c: "Config", app_id: str, backup: bool = True, timeout: int | No
     try:
         while True:
             attempts += 1
-            request = rt.update(urn, perform_backup=backup)
+            # #1218: Runtipi busy with another job on the app (409) waits for that job instead of failing
+            request = request_update(rt, urn, lambda: rt.update(urn, perform_backup=backup,
+                                                                **({"promotion": promotion} if promotion else {})),
+                                     before.get("version"), timeout)
             time.sleep(3)
             job = update_job(rt, urn, request, timeout)   # #971: the job's own end and reason, when Runtipi has jobs
             if job is not None and job.get("status") not in JOB_ENDED:   # still busy past the wait: never wait twice
@@ -3549,7 +3678,9 @@ def _app_update(c: "Config", app_id: str, backup: bool = True, timeout: int | No
                 continue
             break
     except BaseException as e:
-        if was_running:   # #730: if this left it stopped, the next update or recover starts it again
+        # #730: if this left it stopped, the next update or recover starts it again. Busy (#1218): Runtipi took no
+        # update from us, so nothing was left stopped by it.
+        if was_running and not isinstance(e, RuntipiBusy):
             update_strand.mark(getattr(c, "home", None), urn, f"{type(e).__name__}: {e}")
         if store == STORE:   # the update was never queued (or we lost track of it): back to the installed topology
             network_step(c, rt, restart=False)
@@ -3849,6 +3980,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("bootstrap")
     rc = sub.add_parser("recover", help="start the shell / Agent Service and recorded-running apps whose containers are missing")
     rc.add_argument("--running", action="append", default=[], help="app URN recorded running before this rerun")
+    sub.add_parser("runtipi-start", help="start the App Manager container (runtipi) when it is down (WAM#1165)")
     ho = sub.add_parser("hand-overrides", help="retire box overrides written by hand (also runs on every installer run)")
     ho.add_argument("--dry-run", action="store_true")
     ss = sub.add_parser("shell-split", help="move this box from the wizard-shell bundle to the split Agent Service + shell")
@@ -3887,6 +4019,9 @@ def main(argv: list[str] | None = None) -> int:
                      help="the guardian only reports what it would fix (saved; kept across updates)")
     trg.add_argument("--act", dest="guardian", action="store_true", default=None,
                      help="the guardian repairs broken links by itself (the default)")
+    hh = sub.add_parser("human-handoff", help="Human Handoff for the host agent (switch wizard/human-handoff)")
+    hh.add_argument("--json", action="store_true")
+    hh.add_argument("--ensure", action="store_true", help="install or remove it to match the switch")
     arp = sub.add_parser("agent-runtime", help="install/update the agent runtime helper (agents, private first) for this box")
     arp.add_argument("--json", action="store_true"); arp.add_argument("--dry-run", action="store_true")
     arp.add_argument("--no-restart", action="store_true", help="write the Agent Service's settings but don't restart it")
@@ -3919,6 +4054,7 @@ def main(argv: list[str] | None = None) -> int:
     up.add_argument("--when-idle", action="store_true",
                     help="with --apply: if Wizard is working, update as soon as it has finished")
     up.add_argument("--when-idle-tick", action="store_true", help=argparse.SUPPRESS)
+    upg.add_argument("--tester-tick", action="store_true", help=argparse.SUPPRESS)   # For testers timer, #1247
     upg.add_argument("--quick-apply", metavar="VERSION", help=argparse.SUPPRESS)   # the detached quick-update runner
     up.add_argument("--quick-auto", action="store_true", help=argparse.SUPPRESS)
     au = sub.add_parser("app-updates", help="updates for installed apps: check (default), --apply [ids], --auto "
@@ -4008,11 +4144,20 @@ def main(argv: list[str] | None = None) -> int:
         res = quick_update.run(args.quick_apply, auto=args.quick_auto)
         print(json.dumps(res, indent=2))
         return 0 if res.get("done") or res.get("fallback") else 1
+    if args.cmd == "human-handoff":
+        from . import human_handoff as hh_
+        res = hh_.ensure() if args.ensure else hh_.status()
+        print(json.dumps(res, indent=2) if args.json else hh_.describe(res))
+        return 1 if res.get("state") in ("failed", "error") else 0
     if args.cmd == "app-updates":
         from . import app_updates as au_
         if args.apply_if_auto:              # the hourly tick also sends Try new features counts (off by default; #701)
             from . import switch_feedback
             switch_feedback.tick()
+            from . import human_handoff     # and keeps Human Handoff in line with its switch (wizard-os#775)
+            human_handoff.tick()
+            from . import phone_sync        # and puts back a missing phone-sync timer, telling the owner (WAM#1242)
+            phone_sync.timer_tick()
         res = (au_.set_mode("auto") if args.auto else au_.set_mode("ask") if args.ask
                else au_.hold(args.hold) if args.hold else au_.hold(args.unhold, False) if args.unhold
                else au_.ensure_timer() if args.ensure_timer else au_.apply_if_auto() if args.apply_if_auto
@@ -4033,6 +4178,7 @@ def main(argv: list[str] | None = None) -> int:
                else updates.apply(force=args.force, anyway=args.anyway, when_idle=args.when_idle) if args.apply
                else updates.apply_if_auto(check=args.check, anyway=args.anyway) if args.apply_if_auto
                else updates.when_idle_tick() if args.when_idle_tick
+               else updates.tester_tick() if args.tester_tick
                else updates.ensure_timer() if args.ensure_timer else updates.status(fresh=True))
         print(json.dumps(res, indent=2))
         return 1 if res.get("error") else 0
@@ -4124,6 +4270,11 @@ def main(argv: list[str] | None = None) -> int:
                              indent=2))
         elif args.cmd == "recover":
             print(json.dumps(recover(c, args.running), indent=2))
+        elif args.cmd == "runtipi-start":
+            from . import runtipi_up
+            res = runtipi_up.start(c.home, c.runtipi_root)
+            print(json.dumps(res, indent=2))
+            return 0 if res["ok"] else 1
         elif args.cmd == "hand-overrides":
             print(json.dumps(hand_overrides_step(c, c.runtipi(), dry_run=args.dry_run), indent=2))
         elif args.cmd == "shell-split":
@@ -4233,6 +4384,8 @@ def main(argv: list[str] | None = None) -> int:
             start_connections_watch(c)
             from . import agent_builds   # #997: tells the agents' `wam build-link` the shell origin
             agent_builds.start_watch(c)
+            from . import runtipi_up   # WAM#1165: the App Manager container comes back when it went down by itself
+            runtipi_up.start_watch(c)
             srv = ThreadingHTTPServer((c.bind, c.port), Handler)
             print(f"wizard-app-manager API on http://{c.bind}:{c.port} (index {c.index})", flush=True)
             srv.serve_forever()
