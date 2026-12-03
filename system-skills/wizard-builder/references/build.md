@@ -28,3 +28,8 @@ apps declare it in `verify.json` at the source root; the hello template ships on
 `{{run}}` is unique per run, `{{uuid:name}}` a fresh UUID reused by name, `save` stores a response value by dotted path
 (negative list indexes count from the end). A restart step is required. Screenshots need a headless Chromium
 (`WAM_CHROMIUM=<path>` or one on PATH / in the Playwright cache); without one they are skipped with a note.
+
+## Build worker
+Run heavy builds on the configured build worker when the installation names one: copy the bundle alongside the source
+(`rsync -a "$(readlink -f ~/.wizard-os/builder/current)/" worker:wizard-builder/`) and run
+`wizard-builder/bin/wam verify <source>` there by path.

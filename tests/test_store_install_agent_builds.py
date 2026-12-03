@@ -44,6 +44,7 @@ def box(tmp_path, monkeypatch):
     calls = []
     c = SimpleNamespace(home=home, runtipi_root=root, index="https://index.test", runtipi=lambda: None)
     monkeypatch.setattr(ab, "_pullable", lambda compose: [])
+    monkeypatch.setattr(ab, "previews_on", lambda home=None: False)   # switch wizard/agent-build-previews, off
     monkeypatch.setattr(cli, "installed_ids", lambda rt: set(installed))
 
     def lifecycle(kind):
@@ -343,7 +344,8 @@ def test_build_link_prints_the_install_link(box, monkeypatch):
     assert ab.sync_markers(box.c) == [str(box.dev)]
     on = builder.build_link(box.src, os_home, env={})
     assert on["link"] == f"https://box.example.ts.net:8444/wizard-os-home/?view=install&build=galaxy-calc&sha256={sha}"
-    assert on["say"].endswith("Tap Install to add it to your Apps.")
+    assert on["say"].endswith("Tap Install to add it to your Apps.") and on["say"].endswith(builder.TAP)
+    assert "preview" not in on["note"]
     assert builder.build_link(box.src, os_home, env={"WIZARD_SHELL_ORIGIN": "https://other.example.ts.net"})[
         "link"].startswith("https://other.example.ts.net/wizard-os-home/?view=install&build=galaxy-calc&sha256=")
     # the link's selection installs exactly that build
@@ -386,3 +388,253 @@ def test_build_link_runs_in_the_stock_agent_container():
     # the agent's container has no box wam: bundle_delegate stops box commands there, never this one
     from wam import bundle_delegate as bd
     assert "build-link" in bd.BUILDER_COMMANDS and "build-link" in bd.CONTAINER_OK
+
+
+# --- previews (Jan, 26 Nov 2026): the build runs beside its chat, out of Apps, until the owner saves it ----------
+# behind switch wizard/agent-build-previews (off by default)
+
+def _psel(box, session="wizard_1_chat", sha=None):
+    return {**_sel(box, "preview", sha), "session": session}
+
+
+@pytest.fixture
+def previews(box, monkeypatch):
+    monkeypatch.setattr(ab, "previews_on", lambda home=None: True)
+    return box
+
+
+def test_previews_off_change_nothing(box, monkeypatch):
+    with pytest.raises(ValueError, match="previews are off"):
+        ss.resolve(box.c, "galaxy-calc", _psel(box))
+    srv = _serve(box, monkeypatch)
+    try:
+        assert _call(srv, "GET", "/_previews")[0] == 404
+        assert _call(srv, "POST", "/_previews/galaxy-calc/save", {})[0] == 404
+    finally:
+        srv.shutdown()
+    assert ab.sync_markers(box.c) == [str(box.dev)]
+    assert "previews" not in json.loads((box.dev / ab.MARKER).read_text())
+    assert builder.build_link(box.src, box.dev.parent, env={})["say"].endswith(builder.TAP)
+
+
+def test_build_link_says_preview_while_the_switch_is_on(previews):
+    box = previews
+    assert ab.sync_markers(box.c) == [str(box.dev)]
+    assert json.loads((box.dev / ab.MARKER).read_text())["previews"] is True
+    got = builder.build_link(box.src, box.dev.parent, env={})
+    assert got["say"].endswith(builder.PREVIEW_TAP) and "as a preview" in builder.PREVIEW_TAP
+    assert "as a preview" in got["note"]
+
+
+def test_the_previews_routes_list_and_save(previews, monkeypatch):
+    box = previews
+    ss.execute(box.c, "galaxy-calc", ss.resolve(box.c, "galaxy-calc", _psel(box)))
+    srv = _serve(box, monkeypatch)
+    try:
+        code, got = _call(srv, "GET", "/_previews")
+        assert code == 200 and got["previews"]["galaxy-calc"]["session"] == "wizard_1_chat"
+        assert _call(srv, "POST", "/_previews/galaxy-calc/save", {}) == (200, {"app": "galaxy-calc", "state": "saved"})
+        assert _call(srv, "POST", "/_previews/galaxy-calc/save", {})[0] == 404
+        assert _call(srv, "POST", "/_previews/..%2Fx/save", {})[0] == 404
+    finally:
+        srv.shutdown()
+    assert ab.previews(box.c) == {} and "galaxy-calc" in box.installed
+
+
+def test_a_preview_installs_and_is_marked_with_its_chat_until_saved(previews):
+    box = previews
+    sel = ss.resolve(box.c, "galaxy-calc", _psel(box))
+    assert sel["session"] == "wizard_1_chat"
+    assert ss.execute(box.c, "galaxy-calc", sel)["status"] == "running"
+    assert [k for k, _, _ in box.calls] == ["install"]
+    pv = ab.previews(box.c)
+    assert pv["galaxy-calc"]["session"] == "wizard_1_chat" and pv["galaxy-calc"]["sha256"] == sel["sha256"]
+    assert ab.describe(box.c, "galaxy-calc")["preview"]["session"] == "wizard_1_chat"
+    assert ab.save_preview(box.c, "galaxy-calc") == {"app": "galaxy-calc", "state": "saved"}
+    assert ab.previews(box.c) == {} and "galaxy-calc" in box.installed   # same install, data untouched
+
+
+def test_a_changed_build_updates_the_preview_in_place(previews):
+    box = previews
+    ss.execute(box.c, "galaxy-calc", ss.resolve(box.c, "galaxy-calc", _psel(box)))
+    (box.src / "web" / "styles.css").write_text((box.src / "web" / "styles.css").read_text() + "\n/* v2 */\n")
+    sel2 = ss.resolve(box.c, "galaxy-calc", _psel(box))
+    ss.execute(box.c, "galaxy-calc", sel2)
+    assert [k for k, _, _ in box.calls] == ["install", "update"]
+    assert ab.previews(box.c)["galaxy-calc"]["sha256"] == sel2["sha256"]
+
+
+def test_a_preview_never_replaces_a_saved_app(previews):
+    box = previews
+    ss.execute(box.c, "galaxy-calc", ss.resolve(box.c, "galaxy-calc", _sel(box)))
+    (box.src / "web" / "styles.css").write_text((box.src / "web" / "styles.css").read_text() + "\n/* v2 */\n")
+    with pytest.raises(ValueError, match="already in your Apps"):
+        ss.execute(box.c, "galaxy-calc", ss.resolve(box.c, "galaxy-calc", _psel(box)))
+    assert ab.previews(box.c) == {}
+
+
+@pytest.mark.parametrize("body", [
+    {"session": "x y"},                       # not a chat id
+    {"session": ""},
+])
+def test_a_preview_needs_a_valid_chat(previews, body):
+    box = previews
+    with pytest.raises(ValueError):
+        ss.resolve(box.c, "galaxy-calc", {**_psel(box), **body})
+    with pytest.raises(ValueError):           # a session only belongs to a preview
+        ss.resolve(box.c, "galaxy-calc", {**_sel(box), "session": "wizard_1_chat"})
+
+
+def test_saving_something_that_is_not_a_preview_is_refused(previews):
+    box = previews
+    with pytest.raises(ab.BuildError) as e:
+        ab.save_preview(box.c, "galaxy-calc")
+    assert e.value.code == 404
+
+
+# --- wizard-ux#2310: the gateway admits the preview routes; a removed preview leaves no marker -------------------
+
+def test_gateway_admits_only_the_two_preview_routes():
+    assert si.gateway_path_ok("_previews") and si.gateway_path_ok("/_previews/")
+    assert si.gateway_path_ok("_previews/galaxy-calc/save")
+    for bad in ("_previews/galaxy-calc", "_previews/galaxy-calc/save/x", "_previews/../x/save", "_previews/Bad_ID/save",
+                "_previews/galaxy-calc/remove", "_previewsX", "_previews//save"):
+        assert not si.gateway_path_ok(bad), bad
+
+
+def _gateway_serve(box, monkeypatch):
+    from http.server import ThreadingHTTPServer
+    proof = "p" * 48
+    box.c.home.chmod(0o755)   # the proof is read only from a home nobody else can write
+    f = box.c.home / si.GATEWAY_PROOF_FILE
+    f.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    f.write_text(proof + "\n")
+    f.chmod(0o600)
+    (box.c.home / "settings.json").write_text(json.dumps({"network": {"base_url": "https://box.example.ts.net:8444"}}))
+    monkeypatch.setattr(cli.alongside, "load", lambda home: {})
+    monkeypatch.setattr(si, "owner_login", lambda: "owner@test")
+    monkeypatch.setattr(si, "own_ips", lambda: {"192.0.2.1"})
+    monkeypatch.setattr(si, "peer_uid", lambda *a: pytest.fail("the gateway listener never uses the peer gate"))
+    monkeypatch.setattr(cli.GatewayStoreHandler, "cfg", box.c, raising=False)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), cli.GatewayStoreHandler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, {"X-Wizard-Store-Proof": proof}
+
+
+def test_the_previews_routes_answer_through_the_gateway_listener(previews, monkeypatch):
+    box = previews
+    ss.execute(box.c, "galaxy-calc", ss.resolve(box.c, "galaxy-calc", _psel(box)))
+    srv, proof = _gateway_serve(box, monkeypatch)
+    try:
+        code, got = _call(srv, "GET", "/_previews", headers=proof)
+        assert code == 200 and got["previews"]["galaxy-calc"]["session"] == "wizard_1_chat"
+        assert _call(srv, "POST", "/_previews/galaxy-calc/save", {}, headers=proof) == (200, {"app": "galaxy-calc", "state": "saved"})
+        assert _call(srv, "GET", "/_previews", headers=proof) == (200, {"previews": {}})
+        assert _call(srv, "GET", "/_previews")[0] == 403                     # no gateway proof: refused as before
+        assert _call(srv, "POST", "/_previews/galaxy-calc/x", {}, headers=proof)[0] == 404
+    finally:
+        srv.shutdown()
+    assert "galaxy-calc" in box.installed
+
+
+def test_previews_off_the_gateway_answers_404_too(box, monkeypatch):
+    srv, proof = _gateway_serve(box, monkeypatch)
+    try:
+        assert _call(srv, "GET", "/_previews", headers=proof)[0] == 404
+        assert _call(srv, "POST", "/_previews/galaxy-calc/save", {}, headers=proof)[0] == 404
+    finally:
+        srv.shutdown()
+
+
+def _remove_by_hand(box, app="galaxy-calc"):
+    """Runtipi (or its own UI) removed the app: no installed copy left, the App Manager never asked."""
+    box.installed.discard(app)
+    shutil.rmtree(box.root / "apps" / "wizardapps" / app, ignore_errors=True)
+
+
+def test_a_store_install_after_a_removed_preview_is_not_a_preview(previews):
+    box = previews
+    ss.execute(box.c, "galaxy-calc", ss.resolve(box.c, "galaxy-calc", _psel(box)))
+    assert "galaxy-calc" in ab.previews(box.c)
+    _remove_by_hand(box)
+    # the same app id comes back from the Store: an ordinary app, no agent-build record
+    store_copy = box.root / "apps" / "wizardapps" / "galaxy-calc"
+    store_copy.mkdir(parents=True)
+    (store_copy / ".wizard-source").write_text(json.dumps({"source": "standard", "repo": "org/galaxy-calc"}))
+    box.installed.add("galaxy-calc")
+    assert ab.previews(box.c) == {}
+    assert ab.describe(box.c, "galaxy-calc").get("preview") is None
+
+
+def test_a_normal_install_of_the_same_build_after_a_removed_preview_is_not_a_preview(previews):
+    box = previews
+    ss.execute(box.c, "galaxy-calc", ss.resolve(box.c, "galaxy-calc", _psel(box)))
+    _remove_by_hand(box)
+    ss.execute(box.c, "galaxy-calc", ss.resolve(box.c, "galaxy-calc", _sel(box)))   # Install from the owner's link
+    assert "galaxy-calc" in box.installed and ab.previews(box.c) == {}
+    assert "galaxy-calc" not in json.loads((box.c.home / ab.PREVIEWS).read_text())
+
+
+def test_another_build_of_the_same_id_is_not_the_old_preview(previews):
+    box = previews
+    ss.execute(box.c, "galaxy-calc", ss.resolve(box.c, "galaxy-calc", _psel(box)))
+    rec = box.root / "apps" / "wizardapps" / "galaxy-calc" / ".wizard-source"
+    rec.write_text(json.dumps({**json.loads(rec.read_text()), "sha256": "f" * 64}))   # not the recorded build
+    assert ab.previews(box.c) == {}
+
+
+def test_uninstall_prunes_the_preview_marker(previews, monkeypatch):
+    box = previews
+    ss.execute(box.c, "galaxy-calc", ss.resolve(box.c, "galaxy-calc", _psel(box)))
+    rt = SimpleNamespace(uninstall=lambda urn: _remove_by_hand(box), wait_status=lambda urn, want, timeout=0: "missing")
+    box.c.runtipi = lambda: rt
+    monkeypatch.setattr(cli, "network_step", lambda c_, rt_: {})
+    monkeypatch.setattr(cli, "_net_brief", lambda net: {})
+    monkeypatch.setattr(cli, "write_registry", lambda c_, rt_=None: {"apps": []})
+    assert cli.uninstall(box.c, "galaxy-calc", force=True)["removed"] is True
+    assert json.loads((box.c.home / ab.PREVIEWS).read_text()) == {}
+    # a later install of the same id from the Store is an ordinary app
+    box.installed.add("galaxy-calc")
+    assert ab.previews(box.c) == {}
+
+
+def test_the_same_build_again_is_current_only_for_its_own_chats_preview(previews, monkeypatch):
+    box = previews
+    ss.execute(box.c, "galaxy-calc", ss.resolve(box.c, "galaxy-calc", _psel(box)))
+    assert ab.current(box.c, ss.resolve(box.c, "galaxy-calc", _psel(box))) is True
+    other = ss.resolve(box.c, "galaxy-calc", _psel(box, session="wizard_2_chat"))
+    assert ab.current(box.c, other) is False                 # another chat: execute() moves it, never a bare 200
+    ss.execute(box.c, "galaxy-calc", other)
+    assert ab.previews(box.c)["galaxy-calc"]["session"] == "wizard_2_chat"
+    assert [k for k, _, _ in box.calls] == ["install"]        # the same build: nothing reinstalled
+    ab.save_preview(box.c, "galaxy-calc")
+    again = ss.resolve(box.c, "galaxy-calc", _psel(box, session="wizard_2_chat"))
+    assert ab.current(box.c, again) is False                 # saved: the preview is refused, not "already current"
+    with pytest.raises(ValueError, match="already in your Apps"):
+        ss.execute(box.c, "galaxy-calc", again)
+    srv = _serve(box, monkeypatch)
+    si._jobs.pop("galaxy-calc", None)
+    try:
+        code, got = _call(srv, "POST", "/galaxy-calc", _psel(box, session="wizard_2_chat"))
+        assert code == 202 and "already" not in str(got.get("note"))
+        assert "already in your Apps" in _wait(srv, "galaxy-calc").get("error", "")
+    finally:
+        srv.shutdown()
+        si._jobs.pop("galaxy-calc", None)
+    assert ab.previews(box.c) == {}
+
+
+def test_a_save_during_a_preview_update_is_not_undone(previews, monkeypatch):
+    box = previews
+    ss.execute(box.c, "galaxy-calc", ss.resolve(box.c, "galaxy-calc", _psel(box)))
+    (box.src / "web" / "styles.css").write_text((box.src / "web" / "styles.css").read_text() + "\n/* v2 */\n")
+    sel2 = ss.resolve(box.c, "galaxy-calc", _psel(box))
+    update = cli.app_update
+
+    def saved_while_updating(c_, app, **kw):
+        ab.save_preview(box.c, app)                          # the owner taps Save while the update runs
+        return update(c_, app, **kw)
+    monkeypatch.setattr(cli, "app_update", saved_while_updating)
+    ss.execute(box.c, "galaxy-calc", sel2)
+    assert [k for k, _, _ in box.calls] == ["install", "update"]
+    assert ab.previews(box.c) == {} and json.loads((box.c.home / ab.PREVIEWS).read_text()) == {}

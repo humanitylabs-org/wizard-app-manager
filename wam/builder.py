@@ -630,13 +630,15 @@ def prepare_publish(root, repo):
 
 
 TAP = 'Tap Install to add it to your Apps.'
+PREVIEW_TAP = 'It opens next to this chat as a preview; save it to your apps when you like it.'
 
 
 def build_link(root, os_home=None, env=None):
     """`wam build-link <source>` (#997): the link the owner taps to install (or update) what the agent built here.
 
     The box writes `<dev>/.install-agent-builds.json` into the agent's dev folder (agent_builds.sync_markers) with the
-    shell origin to print; without it the link is path-only. The link carries only the app id and the source hash:
+    shell origin to print; without it the link is path-only. With `previews` in it (switch wizard/agent-build-previews)
+    the owner's Wizard runs the build beside the chat as a preview, and the words say so. The link carries only the app id and the source hash:
     the box finds the folder itself and refuses the link once a file changes."""
     env = os.environ if env is None else env
     root = Path(root).resolve()
@@ -664,11 +666,17 @@ def build_link(root, os_home=None, env=None):
             origin = cand.strip().rstrip('/')
             break
     link = f'{origin}/wizard-os-home/?view=install&build={app_id}&sha256={digest}'
+    # switch wizard/agent-build-previews (the box writes `previews` into the marker while it is on)
+    preview = marker.get('previews') is True
+    shows, done = (('Wizard shows the app beside this chat as a preview', 'saved before he saves it') if preview else
+                   ('Wizard opens its Install page beside this chat', 'installed before he installs it'))
     return {'state': 'link', 'id': app_id, 'name': doc.get('name'), 'sha256': digest, 'link': link,
-            'say': f'{link}\n{TAP}',
-            'note': 'End with this link and these words. Never give the owner a terminal command, and never call the '
-                    'app installed until the owner says so. After any later change run wam build-link again: the old '
-                    'link stops working once a file changes.'}
+            'say': f'{link}\n{PREVIEW_TAP if preview else TAP}',
+            'note': 'Your reply to the owner is now: one or two sentences on what the app does and how it looks, then '
+                    'this say line, nothing else. Do not mention what you tested or checked, screenshots, files, paths '
+                    f'or commands: {shows}, so he sees it himself. Do this as soon as the app first runs, and again '
+                    'after every change (the old link stops working once a file changes). Never call the app '
+                    f'{done}.'}
 
 
 def main(argv=None):

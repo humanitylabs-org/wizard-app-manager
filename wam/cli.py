@@ -1717,6 +1717,13 @@ def uninstall(c: Config, app_id: str, force: bool = False, delete_data: bool = F
         _keep_step(keep_data.drop_retained, app_id)
     elif _keep_step(keep_data.waiting, app_id, quiet=True):
         data = "kept aside"
+    try:   # a removed agent-build preview leaves no marker (wizard-ux#2310); unsure whether it is gone: keep it
+        gone = app_id not in installed_ids(rt)
+    except Exception:  # noqa: BLE001
+        gone = False
+    if gone:
+        from . import agent_builds
+        agent_builds.drop_preview(c, app_id)
     net = network_step(c, rt)   # its links go away; its override block is removed so a reinstall starts clean
     reg = write_registry(c, rt)
     return {"id": app_id, "removed": True, "data": data, "installed": [a["id"] for a in reg["apps"]],
@@ -2889,6 +2896,11 @@ class StoreHandler(BaseHTTPRequestHandler):
             return self._github(method, app_id.removeprefix('_github').lstrip('/'))
         if app_id.startswith('_host-access/'):   # the owner's own device accepts host access (host_access_gate.py)
             return self._host_access(method, app_id.removeprefix('_host-access/'))
+        if app_id == '_previews' or app_id.startswith('_previews/'):   # agent builds running for a chat, not yet saved
+            from . import agent_builds
+            if agent_builds.previews_on(c.home):   # switch wizard/agent-build-previews; off, nothing answers here
+                return self._previews(method, app_id.removeprefix('_previews').lstrip('/'))
+            return self._json(404, {"error": "not found"})
         if app_id.startswith('_builds/'):   # #997: the Install sheet's read of what the agent built
             if method == 'GET':
                 return self._builds(app_id.removeprefix('_builds/'))
@@ -2931,6 +2943,27 @@ class StoreHandler(BaseHTTPRequestHandler):
         else:
             code, body = si.status(app_id)
         return self._json(code, body)
+
+    def _previews(self, method: str, rest: str) -> None:
+        """GET _previews: {previews: {id: {session, sha256, at}}}. POST _previews/<id>/save: the owner keeps it
+        (agent_builds.save_preview). The owner gate in _go already ran."""
+        from . import agent_builds
+        try:
+            if method == 'GET' and not rest:
+                return self._json(200, {"previews": agent_builds.previews(self.cfg)})
+            parts = rest.split('/')
+            if method == 'POST' and len(parts) == 2 and parts[1] == 'save' and agent_builds.ID.fullmatch(parts[0]):
+                out = agent_builds.save_preview(self.cfg, parts[0])
+                try:
+                    write_registry(self.cfg)
+                except Exception:   # the list refreshes on its own; saving already happened
+                    pass
+                return self._json(200, out)
+            return self._json(404, {"error": "not found"})
+        except agent_builds.BuildError as e:
+            return self._json(e.code, {"error": str(e)[:300]})
+        except (ValueError, OSError) as e:
+            return self._json(400, {"error": str(e)[:200]})
 
     def _builds(self, build: str) -> None:
         """GET _builds/<id>: name, summary, version, source hash, check result and installed state of the app the

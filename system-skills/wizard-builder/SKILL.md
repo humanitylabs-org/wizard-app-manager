@@ -22,8 +22,8 @@ Owner-facing words: an app with a screen is an **app**; a screenless app agents 
 ## Prerequisites
 In `terminal`: `export PATH="${WIZARD_BUILDER_ROOT:-$HOME/.wizard-os/builder}/current/bin:$PATH"; wam builder-bundle doctor`.
 This works in the stock container terminal and over the VM's SSH terminal; do not change the owner's terminal backend.
-`wam verify` needs Docker; a headless Chromium is optional (screenshots are skipped with a note without one). If doctor
-fails, report the missing piece and repair with the Wizard installer, not a private checkout. Keep the owner's apps intact.
+`wam verify` needs Docker; Chromium is optional. If doctor
+fails, repair with the Wizard installer, not a private checkout. Keep the owner's apps intact.
 
 ## Choose the lightest level
 1. Shell setting/theme/layout: the shell's own settings.
@@ -51,16 +51,19 @@ fails, report the missing piece and repair with the Wizard installer, not a priv
 4. **`wam verify <source>`.** One fixed command: builds the container, starts it on loopback, runs the API round trip
    (create, list, update, restart the container, read back; built in for `--kind list`, from `verify.json` otherwise),
    checks MCP lists tools, runs `wam check`, and saves one phone-width screenshot per skin. It cleans up after itself,
-   prints elapsed time and memory, and exits non-zero on failure. Look at the screenshots. Run heavy builds on the
-   configured build worker when the installation names one: copy the bundle alongside the source
-   (`rsync -a "$(readlink -f ~/.wizard-os/builder/current)/" worker:wizard-builder/`) and run
-   `wizard-builder/bin/wam verify <source>` there by path.
-5. **If it passes, hand it over: `wam build-link <source>`.** Pass on its `say` line as is (the link and "Tap Install to
-   add it to your Apps."). Never give the owner a terminal command or call the app installed
-   before he says so; every change needs a new link.
-   Finally ask: "is there a component here other apps could share?"
+   prints elapsed time and memory, and exits non-zero on failure. Look at the screenshots. Worker:
+   `wizard-builder/bin/wam verify <source>` (`references/build.md`). **No Docker:** `wam check <source>`, round
+   trip on `app/server.py` locally, then step 5.
+5. **Show it: `wam build-link <source>`** once the app first runs and after every change. Pass on its `say` line
+   as is; Wizard shows it beside this chat as a preview until saved, or Install. Never call it saved before the owner
+   does. Finally ask:
+   "is there a component here other apps could share?"
 6. **Stop rule.** Five failed `wam verify` runs in total ends the loop: stop and report what works, what fails (the
    last receipt) and the one decision or fix needed.
+
+## The final reply is the outcome (Jan, 26 Nov 2026)
+At most four lines: what the app does, the `say` line, any owner-only decision. Never mention tests,
+checks, paths, `wam`, Docker or screenshots; never ask him for box-side steps.
 
 ## Every app serves Try it switches (Miguel, 11 Nov 2026)
 Every app ships the switch contract from its first PR (wizard-os `docs/APP_SWITCHES.md`): `switches:` in `wizard.md`

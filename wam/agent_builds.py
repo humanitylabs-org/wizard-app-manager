@@ -33,6 +33,7 @@ from pathlib import Path
 
 SOURCE = "agent-build"
 SHA256 = re.compile(r"[a-f0-9]{64}")
+SESSION = re.compile(r"[A-Za-z0-9_.:-]{1,128}")   # the chat a preview belongs to
 ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 # Under <app-data>/<store>/<agent app>/: the agent's terminal HOME is /opt/data/home (the Hermes engine's data folder
 # is mounted at /opt/data); a shell whose HOME is /opt/data itself writes one level up.
@@ -257,23 +258,129 @@ def describe(c, build: str) -> dict:
             **({"problems": problems[:5]} if problems else {}),
             "installed": ({"sha256": have.get("sha256"), "version": _version(c, build)} if have and is_installed
                           else False),
+            **({"preview": previews(c)[build]} if build in previews(c) else {}),
             # an app with this id that is NOT an agent build (from the Store): the sheet can't replace it
             **({"other_install": True} if is_installed and not have else {})}
+
+
+# --- previews: an agent build running for one chat, not in the owner's Apps until he saves it -----------------
+# Jan, 26 Nov 2026: "temporary is good, I need to be able to save it, but the app stays temporary and attached to the
+# chat until I do; the chat lingers around forever". A preview is a real install (same container, data and address as
+# the saved app later), marked here with the chat it belongs to. The shell keeps marked apps out of Apps and search and
+# shows them beside their chat. Saving removes the mark: nothing moves and the data stays. Nothing expires.
+# Behind the owner's switch wizard/agent-build-previews (off by default): off, no selection may say `preview`, the
+# `_previews` routes answer 404 and `wam build-link` keeps its Install wording.
+PREVIEWS = "agent-previews.json"
+PREVIEWS_SWITCH = "wizard/agent-build-previews"
+_previews_lock = threading.Lock()
+
+
+def previews_on(home=None) -> bool:
+    """Whether the owner turned wizard/agent-build-previews on (tests monkeypatch this)."""
+    from . import feature_switches
+    return feature_switches.is_on(PREVIEWS_SWITCH, home, timeout=4)
+
+
+def _previews_path(c) -> Path:
+    return Path(getattr(c, "home", None) or Path.home() / ".wizard-os") / PREVIEWS
+
+
+def previews(c) -> dict:
+    """{app id: {"session", "sha256", "at"}} for the previews that still run: the installed copy is that same agent build
+    (its `.wizard-source` names the recorded sha256). A marker left by a removed preview never claims a later Store or
+    other install of the same id (wizard-ux#2310)."""
+    from . import cli
+    try:
+        data = json.loads(_previews_path(c).read_text())
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    ids = set(cli.installed_ids(c.runtipi()))
+    out = {}
+    for k, v in data.items():
+        if not (ID.fullmatch(str(k)) and isinstance(v, dict) and k in ids):
+            continue
+        have = installed(c, k)
+        if have and have.get("sha256") == v.get("sha256"):
+            out[k] = v
+    return out
+
+
+def drop_preview(c, app_id: str) -> None:
+    """Forget a preview's marker (the app was removed, or installed as an ordinary app). Never raises."""
+    try:
+        with _previews_lock:
+            try:
+                data = json.loads(_previews_path(c).read_text())
+            except (OSError, ValueError):
+                return
+            if isinstance(data, dict) and app_id in data:
+                data.pop(app_id)
+                _write_previews(c, data)
+    except OSError:
+        pass
+
+
+def _write_previews(c, data: dict) -> None:
+    p = _previews_path(c)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(f".{PREVIEWS}.{os.getpid()}")
+    tmp.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n")
+    tmp.replace(p)
+
+
+def mark_preview(c, app_id: str, session: str, sha256: str, *, still_marked: bool = False) -> bool:
+    """Mark the app as a preview of `session`. `still_marked`: only while its marker is still there, so an owner's Save
+    made while a preview update ran is never undone when that update finishes (wizard-ux#2310)."""
+    with _previews_lock:
+        try:
+            data = json.loads(_previews_path(c).read_text())
+        except (OSError, ValueError):
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        if still_marked and app_id not in data:
+            return False
+        data[app_id] = {"session": session, "sha256": sha256, "at": int(time.time())}
+        _write_previews(c, data)
+    return True
+
+
+def save_preview(c, app_id: str) -> dict:
+    """The owner keeps the preview: it becomes an ordinary app in his Apps (same container, same data)."""
+    with _previews_lock:
+        try:
+            data = json.loads(_previews_path(c).read_text())
+        except (OSError, ValueError):
+            data = {}
+        if app_id not in data:
+            raise BuildError("This app isn't a preview (already saved, or never previewed).", 404)
+        data.pop(app_id)
+        _write_previews(c, data)
+    return {"app": app_id, "state": "saved"}
 
 
 # --- the selection ------------------------------------------------------------------------------------------------
 
 def resolve(c, app_id: str, body: dict) -> dict:
-    """The server-side selection for a `build` body (store_selection.resolve hands it here)."""
-    if set(body) != {"source", "build", "sha256", "operation"}:
+    """The server-side selection for a `build` body (store_selection.resolve hands it here). Operation `preview`
+    (with the chat's `session`) only while the owner has switch wizard/agent-build-previews on."""
+    keys = {"source", "build", "sha256", "operation"} | ({"session"} if body.get("operation") == "preview" else set())
+    if set(body) != keys:
         raise ValueError("exact source, build, sha256 and operation required; ask your agent for a new link")
     build, sha, operation = body["build"], body["sha256"], body["operation"]
-    if not all(isinstance(x, str) for x in (build, sha, operation)) or not ID.fullmatch(build) \
-            or not SHA256.fullmatch(sha) or operation not in ("install", "update"):
+    session = body.get("session", "")
+    if not all(isinstance(x, str) for x in (build, sha, operation, session)) or not ID.fullmatch(build) \
+            or not SHA256.fullmatch(sha) or operation not in ("install", "update", "preview") \
+            or (operation == "preview" and not SESSION.fullmatch(session)):
         raise ValueError("invalid build selection")
     if build != app_id:
         raise ValueError("the build and the app id differ")
+    if operation == "preview" and not previews_on(getattr(c, "home", None)):
+        raise ValueError("previews are off on this Wizard; ask your agent for a new link")
     return {"source": "build", "build": build, "sha256": sha, "operation": operation,
+            **({"session": session} if operation == "preview" else {}),
             # what store_install.start compares a second tap against
             "repo": f"local/{build}", "commit": commit_of(sha)}
 
@@ -282,7 +389,11 @@ def current(c, selection: dict) -> bool:
     """An update to exactly the build that is installed: nothing to do (`already current`)."""
     from . import cli
     have = installed(c, selection["build"])
-    return bool(selection["operation"] == "update" and have and have.get("sha256") == selection["sha256"]
+    if selection["operation"] == "preview":   # only this chat's own running preview of exactly this build (wizard-ux#2310):
+        pv = previews(c).get(selection["build"])   # a saved app is refused and another chat's preview moves, in execute()
+        if not pv or pv.get("session") != selection.get("session"):
+            return False
+    return bool(selection["operation"] in ("update", "preview") and have and have.get("sha256") == selection["sha256"]
                 and selection["build"] in cli.installed_ids(c.runtipi()))
 
 
@@ -340,6 +451,14 @@ def execute(c, app_id: str, selection: dict) -> dict:
     from . import app_updates, cli
     ids = cli.installed_ids(c.runtipi())
     operation = selection["operation"]
+    if operation == "preview":
+        if app_id in ids and app_id not in previews(c):
+            raise ValueError("this app is already in your Apps; ask your agent for a new link to update it")
+        was_preview = app_id in ids
+        result = execute(c, app_id, {**selection, "operation": "update" if was_preview else "install"})
+        if app_id in cli.installed_ids(c.runtipi()) and not (isinstance(result, dict) and result.get("error")):
+            mark_preview(c, app_id, selection["session"], selection["sha256"], still_marked=was_preview)
+        return result
     if operation == "install" and app_id in ids:
         raise ValueError("already installed; ask your agent for a new link to update it")
     if operation == "update":
@@ -358,7 +477,9 @@ def execute(c, app_id: str, selection: dict) -> dict:
         raise
     if operation == "install":
         try:
-            return cli.install(c, app_id, _record=record)
+            result = cli.install(c, app_id, _record=record)
+            drop_preview(c, app_id)   # an ordinary install: a removed preview's old marker never claims it
+            return result
         except BaseException:
             if app_id not in cli.installed_ids(c.runtipi()):
                 shutil.rmtree(folder, ignore_errors=True)   # nothing installed: leave no recipe behind
@@ -409,11 +530,13 @@ def shell_origin(c) -> str:
     return got[0] if got else ""
 
 
-def sync_markers(c) -> list[str]:
+def sync_markers(c, previews: bool | None = None) -> list[str]:
     """Write `dev/.install-agent-builds.json` (`on` stays for agent bundles from before the switch was removed) in every agent's dev folder, so the agent's `wam build-link` knows which
-    origin to print. Returns the folders changed. A forged marker only changes the origin of a link the Store route
-    still checks."""
-    body = json.dumps({"on": True, "origin": shell_origin(c)}) + "\n"
+    origin to print, and (`previews`) whether the box shows the build beside its chat (wizard/agent-build-previews).
+    Returns the folders changed. A forged marker only changes the wording or origin of a link the Store route still
+    checks."""
+    previews = previews_on(getattr(c, "home", None)) if previews is None else previews
+    body = json.dumps({"on": True, "origin": shell_origin(c), **({"previews": True} if previews else {})}) + "\n"
     changed = []
     for base in (b for a in agents(c) for b in dev_folders(c, a, create=True)):
         m = base / MARKER
