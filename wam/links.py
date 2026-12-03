@@ -279,8 +279,8 @@ def _publish(reg: dict, home: Path, shell_ids: set[str] | None, apply: bool, api
     gw = gateway_paths(home)
     result: dict = {"provider": "tailscale", "state": ts["state"], "host": ts["host"], "links": [], "errors": {}}
     if ts["state"] != "Running" or not ts["host"]:
-        result["note"] = ("Tailscale isn't connected yet, so nothing is on your private network. "
-                          "Run `sudo tailscale up`, open the sign-in link with YOUR Tailscale account, then `wam links`.")
+        from .own_address import plain_note   # wizard-app-manager#1278: say what does and doesn't open until then
+        result["note"] = plain_note()
     else:
         sids = shell_ids or set()
         shell_port = next((r["port"] for r in rows if r["id"] in sids), None)
