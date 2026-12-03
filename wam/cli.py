@@ -594,6 +594,12 @@ def install(c: Config, app_id: str, given: dict[str, str] | None = None, wait: b
         network_step(c, rt)   # the App Manager removed it: drop its planned networks, links and override block
         if moved:
             store_move.undo(rt, moved)
+        # apps.json may hold a snapshot taken while it was installing (status "installing"); without a rewrite the
+        # sidebar shows "Installing…" for an app that is gone until something else rewrites it (#1275).
+        try:
+            write_registry(c, rt)
+        except Exception as e:  # noqa: BLE001 - the failure below is what the owner needs to hear
+            print(f"note: apps.json not refreshed after the failed install ({str(e)[:120]})", file=sys.stderr)
         reason = install_failure_reason(urn)
         raise SystemExit(f"{app_id}: install failed" + (f": {reason}" if reason else "") +
                          " (the App Manager removed it; see `docker logs runtipi`)")
