@@ -327,3 +327,23 @@ def test_release_asset_listing_is_paginated(monkeypatch):
     assert len(assets) == 101
     assert len(calls) == 3
     assert 'page=2' in calls[-1]
+
+
+def test_shipped_defaults_name_a_repo_the_channel_releases_pin():
+    """#1271: defaults.json still named oscarhenrycollins/chatgpt-connection after the repo moved to humanitylabs-org,
+    so `collect` found no pinned publication and the custody job mirrored nothing. A slot whose app the Stable or
+    Latest release pins in default_apps must name one of the repos they pin (`collect` accepts any active pin; during
+    a move Latest may pin the new repo while Stable still pins the old one)."""
+    root = Path(__file__).resolve().parents[1]
+    defaults = json.loads((root / 'wam/defaults.json').read_text())['slots']
+    pinned = {}
+    for channel in ('stable', 'latest'):
+        version = (root / 'releases' / channel).read_text().strip()
+        release = json.loads((root / 'releases' / f'{version}.json').read_text())
+        for pin in (release.get('default_apps') or {}).values():
+            if pin and pin.get('app'):
+                pinned.setdefault(pin['app'], set()).add(pin['repo'])
+    for name, slot in defaults.items():
+        if slot.get('app') in pinned and slot.get('repo'):
+            assert slot['repo'] in pinned[slot['app']], (
+                f"defaults.json slot {name} names {slot['repo']}, the channel releases pin {sorted(pinned[slot['app']])}")
