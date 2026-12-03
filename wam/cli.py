@@ -1882,12 +1882,45 @@ def fresh_install_apps(c: Config, rt, before, done=()) -> dict | None:
         core = {d.get("app") for s, d in defaults.items() if s in (alongside.SHELL_SLOT, alongside.SERVICE_SLOT)}
         core.add(alongside.LEGACY_BUNDLE)
         shipped = {(v or {}).get("app") for v in defaults.values()}
-        return fresh_apps.run(c.home, before, core - {None}, shipped - {None},
-                              lambda ref: install(c, ref), lambda: installed_ids(rt))
+        out = fresh_apps.run(c.home, before, core - {None}, shipped - {None},
+                             lambda ref: install(c, ref), lambda: installed_ids(rt))
     except Exception as e:  # noqa: BLE001
         print(f"note: fresh-install apps not checked ({str(e)[:160]}); the next installer run tries again",
               file=sys.stderr)
         return None
+    trusted = trust_fresh_apps(c, rt)
+    if trusted:
+        out = {**(out or {}), "trusted": trusted}
+    return out
+
+
+def trust_fresh_apps(c: Config, rt=None) -> dict:
+    """WAM#1279: the installer installs Tinfoil before the owner signs the box in to Tailscale, so it got no Wizard
+    address to trust (WIZARD_TRUSTED_HOSTS empty) and its sign-in page in Welcome answered "Untrusted host.". Every
+    installer run and `wam links` (both run once the box is signed in) give the installed fresh-install apps the
+    hosts and owner login a Store install would give them now, and restart only an app that changed. Only adds hosts
+    (keep_trusted_hosts), writes an owner login only where none is set. Never fails the caller.
+    Returns app id -> recreated | not running ... | error ..., for the apps that changed."""
+    from . import fresh_apps
+    try:
+        if not fresh_apps.done(c.home):
+            return {}
+        rt = rt or c.runtipi()
+        ids = sorted(fresh_apps.done(c.home) & set(installed_ids(rt)))
+    except Exception:  # noqa: BLE001 - nothing to read: nothing to change
+        return {}
+    changed = []
+    for app_id in ids:
+        try:
+            wrote = keep_trusted_hosts(c, app_id)
+            owner = backfill_owner_login(c, app_id)
+        except Exception as e:  # noqa: BLE001
+            print(f"note: trusted hosts not given to {app_id} ({str(e)[:120]}); the next installer run tries again",
+                  file=sys.stderr)
+            continue
+        if wrote or owner:
+            changed.append(app_id)
+    return recreate_apps(c, rt, changed) if changed else {}
 
 
 def settle_browser_boundary(c: Config, rt) -> dict | None:
@@ -4388,6 +4421,10 @@ def main(argv: list[str] | None = None) -> int:
                 # The installer calls links last. Rebuild/share after publishing,
                 # otherwise a fresh Agent Service still receives loopback URLs.
                 write_registry(c)
+                # WAM#1279: an app the installer put on the box before the tailnet sign-in trusts its address now
+                trusted = trust_fresh_apps(c)
+                if trusted:
+                    print(f"note: Wizard's address given to {', '.join(trusted)}", file=sys.stderr)
             print(json.dumps(res, indent=2) if args.json else links.describe(res))
             return 0 if not res["errors"] else 1
         elif args.cmd == "serve":

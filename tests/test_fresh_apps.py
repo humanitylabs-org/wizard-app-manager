@@ -104,3 +104,81 @@ def test_already_installed_counts_as_done(monkeypatch, tmp_path):
 def test_unknown_before_decides_nothing(tmp_path):
     assert fresh_apps.run(tmp_path, None, set(), set(), lambda ref: None, lambda: set()) is None
     assert not (tmp_path / fresh_apps.STATE).exists()
+
+
+# Tester receipt (PR #1303, first try): the installer installs Tinfoil before the owner signs the box in to Tailscale,
+# so Tinfoil got WIZARD_TRUSTED_HOSTS= (empty) and its sign-in page in Welcome answered "Untrusted host.".
+HOST = "box.example.ts.net"
+COMPOSE = ("services:\n  wizard-tinfoil:\n    environment:\n      WIZARD_TRUSTED_HOSTS: ${WIZARD_TRUSTED_HOSTS:-}\n"
+           "      WIZARD_OWNER_LOGINS: ${WIZARD_OWNER_LOGINS:-}\n")
+
+
+def tinfoil_box(tmp_path, monkeypatch, tailnet=""):
+    from wam import links, store_install
+    c = cli.Config()
+    c.runtipi_root, c.home = tmp_path / "rt", tmp_path / "home"
+    for part in ("repos/" + cli.STORE + "/apps", "apps/" + cli.STORE):
+        comp = c.runtipi_root / part / "wizard-tinfoil" / "docker-compose.yml"
+        comp.parent.mkdir(parents=True)
+        comp.write_text(COMPOSE)
+    gen = c.runtipi_root / "app-data" / cli.STORE / "wizard-tinfoil" / "app.env"
+    gen.parent.mkdir(parents=True)
+    gen.write_text("APP_PORT=18804\nWIZARD_TRUSTED_HOSTS=\nWIZARD_OWNER_LOGINS=\n")   # what the box run showed
+    c.home.mkdir()
+    (c.home / "links.json").write_text(json.dumps({"state": "missing", "host": ""}))
+    (c.home / "apps.json").write_text(json.dumps({"apps": [{"id": "wizard-ux", "provides": ["shell"],
+                                                            "health": "http://127.0.0.1:8796/shell-health"}]}))
+    (c.home / fresh_apps.STATE).write_text(json.dumps({"new_box": True, "due": ["wizard-tinfoil"],
+                                                       "done": ["wizard-tinfoil"]}))
+    monkeypatch.setattr(cli.alongside, "load", lambda h: None)
+    state = {"host": tailnet}
+    monkeypatch.setattr(links, "tailnet", lambda: {"state": "Running" if state["host"] else "missing",
+                                                   "host": state["host"]})
+    monkeypatch.setattr(links, "serve_status", lambda: {})
+    monkeypatch.setattr(store_install, "owner_login", lambda: "owner@example.com" if state["host"] else "")
+    monkeypatch.setattr(cli, "installed_ids", lambda rt: {"wizard-tinfoil", "wizard-ux"})
+    restarted = []
+    monkeypatch.setattr(cli, "recreate_apps", lambda c, rt, ids: restarted.extend(ids) or {i: "recreated" for i in ids})
+    return c, state, restarted
+
+
+def user_env(c):
+    from wam.runtipi import read_env
+    p = c.runtipi_root / "user-config" / cli.STORE / "wizard-tinfoil" / "app.env"
+    return read_env(p) if p.exists() else {}
+
+
+def test_tinfoil_gets_the_wizard_address_once_the_box_is_signed_in(tmp_path, monkeypatch):
+    c, state, restarted = tinfoil_box(tmp_path, monkeypatch)
+    assert cli.trust_fresh_apps(c, rt=object()) == {}   # not signed in yet: nothing to give, nothing restarted
+    assert restarted == [] and user_env(c).get("WIZARD_TRUSTED_HOSTS", "") == ""
+    state["host"] = HOST   # the owner opens the sign-in link, then runs the install command again
+    assert cli.trust_fresh_apps(c, rt=object()) == {"wizard-tinfoil": "recreated"}
+    env = user_env(c)
+    assert env["WIZARD_TRUSTED_HOSTS"].split(",") == [f"{HOST}:8796", f"{HOST}:18804", HOST]
+    assert env["WIZARD_TRUSTED_ORIGINS"].split(",") == [f"https://{HOST}:8796", f"https://{HOST}:18804"]
+    assert env["WIZARD_OWNER_LOGINS"] == "owner@example.com"
+    assert cli.trust_fresh_apps(c, rt=object()) == {} and restarted == ["wizard-tinfoil"]   # once, not every run
+
+
+def test_the_installer_rerun_and_wam_links_both_give_it(tmp_path, monkeypatch):
+    c, state, restarted = tinfoil_box(tmp_path, monkeypatch, tailnet=HOST)
+    monkeypatch.setattr(cli, "Config", lambda *a, **k: c)
+    from wam import links
+    monkeypatch.setattr(cli, "write_registry", lambda *a, **k: {"apps": []})
+    monkeypatch.setattr(links, "registry_addresses", lambda home: {})
+    monkeypatch.setattr(links, "publish", lambda *a, **k: {"errors": [], "published": []})
+    monkeypatch.setattr(links, "describe", lambda res: "ok")
+    c.runtipi = lambda: object()
+    cli.main(["links"])
+    assert restarted == ["wizard-tinfoil"] and HOST in user_env(c)["WIZARD_TRUSTED_HOSTS"]
+    # bootstrap: the fresh-install step runs the same check on every installer run
+    c2, state2, restarted2 = tinfoil_box(tmp_path / "b", monkeypatch, tailnet=HOST)
+    out = cli.fresh_install_apps(c2, object(), {"wizard-ux", "wizard-tinfoil"})
+    assert restarted2 == ["wizard-tinfoil"] and out == {"trusted": {"wizard-tinfoil": "recreated"}}
+
+
+def test_apps_the_owner_installed_themselves_are_not_touched(tmp_path, monkeypatch):
+    c, state, restarted = tinfoil_box(tmp_path, monkeypatch, tailnet=HOST)
+    (c.home / fresh_apps.STATE).write_text(json.dumps({"new_box": False, "due": [], "done": []}))
+    assert cli.trust_fresh_apps(c, rt=object()) == {} and restarted == [] and user_env(c) == {}

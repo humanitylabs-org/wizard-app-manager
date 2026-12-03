@@ -49,6 +49,11 @@ def _write(home: Path, doc: dict) -> None:
     os.replace(tmp, home / STATE)
 
 
+def done(home) -> set[str]:
+    """App ids this step installed (or found installed) on this box."""
+    return {str(a) for a in ((_read(home) or {}).get("done") or [])}
+
+
 def run(home, before, core, defaults, install, installed_now, apps: list[dict] | None = None) -> dict | None:
     """Install the due fresh-install apps. `before`: app ids installed before this installer run (None = unknown,
     then nothing is decided). `install(ref)` installs one app (raises on failure); `installed_now()` lists app ids.
