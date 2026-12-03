@@ -144,6 +144,17 @@ def _no_real_private_first_download(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_fresh_install_apps(request, monkeypatch):
+    """`wam bootstrap` installs defaults.json `fresh_install` apps (Tinfoil) on a new box (WAM#1279); tests about
+    something else see an empty list, so their fake boxes install only the spot defaults. tests/test_fresh_apps.py
+    tests the module and its wiring itself."""
+    if request.module.__name__.endswith("test_fresh_apps"):
+        return
+    from wam import fresh_apps
+    monkeypatch.setattr(fresh_apps, "wanted", lambda *a, **k: [])
+
+
+@pytest.fixture(autouse=True)
 def _nothing_running(request, monkeypatch):
     """Update decisions see an idle box unless a test says otherwise: the running-work inventory (wam/work.py)
     would otherwise read this machine's own Hermes (~/.hermes), which is busy while a developer's Hermes runs.
