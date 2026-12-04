@@ -357,11 +357,21 @@ print("; ".join(str(w).replace("\n", " ") for w in d.get("warnings") or []))' 2>
   [ -n "${WIZARD_PLUGIN_REF:-}" ] || WIZARD_PLUGIN_REF="$(cd "$HERE" && "$PY" -c 'from wam.agent_link import plugin_ref; print(plugin_ref())' 2>/dev/null || true)"
   if [ ${#FAILED[@]} -gt 0 ]; then
     :
-  elif ! "$HOME/.local/bin/wizard" link ${RESTART_NOW:+--restart} ${WIZARD_PLUGIN_REF:+--plugin-ref "$WIZARD_PLUGIN_REF"} \
-      ${WIZARD_PLUGIN_SOURCE:+--plugin-source "$WIZARD_PLUGIN_SOURCE"}; then
+  elif ! link_out="$("$HOME/.local/bin/wizard" link ${RESTART_NOW:+--restart} ${WIZARD_PLUGIN_REF:+--plugin-ref "$WIZARD_PLUGIN_REF"} \
+      ${WIZARD_PLUGIN_SOURCE:+--plugin-source "$WIZARD_PLUGIN_SOURCE"})"; then
+    printf '%s\n' "$link_out"
     FAILED+=("'wizard link' failed (its message is above); your Hermes was left as it was. Fix it, then re-run the install")
-  elif [ -z "$RESTART_NOW" ]; then
-    RESTART_LATER=1   # agent-safe: the gateway restarts after this script has printed its summary
+  elif printf '%s\n' "$link_out" && [ -z "$RESTART_NOW" ]; then
+    # agent-safe: the gateway restarts after this script has printed its summary, but only when the link changed
+    # something Hermes loads that it hasn't loaded yet (wizard-os#1345: every update restarted it). Unreadable = restart.
+    if printf '%s' "$link_out" | python3 -c 'import json, sys
+try:
+    d = json.loads(sys.stdin.read())
+except ValueError:
+    sys.exit(0)
+sys.exit(1 if isinstance(d, dict) and d.get("restart_needed") is False else 0)'; then
+      RESTART_LATER=1
+    fi
   else
     # Hermes' API server answers once the gateway has restarted with its key.
     ORIGIN="$("$HOME/.local/bin/wam" alongside --detect 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["api_origin"])' || echo http://127.0.0.1:8642)"

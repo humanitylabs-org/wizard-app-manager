@@ -961,6 +961,59 @@ def plugin_tree_fingerprint(root):
     return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
 
 
+def hermes_loads(home: Path) -> list:
+    """What a running gateway read when it started and only reloads on a restart: the wizard-os plugin's files,
+    config.yaml and the .env. Equal before and after a relink = the gateway already runs with what the link wants."""
+    root = home / 'plugins' / PLUGIN_NAME
+    return [plugin_tree_fingerprint(root) if root.is_dir() else None,
+            sha256_file(home / 'config.yaml'), sha256_file(home / '.env')]
+
+
+def gateway_started_at(home: Path) -> float | None:
+    """When the gateway serving `home` started (epoch seconds), from its gateway.pid and /proc; None when unknown."""
+    try:
+        raw = (home / 'gateway.pid').read_text().strip()
+        pid = int(json.loads(raw)['pid']) if raw.startswith('{') else int(raw)
+        ticks = int(Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19])
+        btime = next(int(line.split()[1]) for line in Path('/proc/stat').read_text().splitlines()
+                     if line.startswith('btime '))
+        return btime + ticks / os.sysconf('SC_CLK_TCK')
+    except (OSError, ValueError, KeyError, TypeError, IndexError, StopIteration):
+        return None
+
+
+def restart_due(home: Path, rec: dict) -> bool:
+    """wizard-os#1345: a relink restarts the gateway only while a change it made is not loaded yet. Every WizardOS
+    update relinks, so restarting unconditionally restarted Hermes on every release (20 a day on For testers).
+    A change counts as loaded once the gateway started after it (any restart: ours, a deferred one, the owner's)."""
+    since = rec.get('unloaded_since')
+    if since is None:
+        return False
+    started = gateway_started_at(home)
+    if started is not None and started >= since:
+        rec.pop('unloaded_since', None)
+        save_record(rec)
+        return False
+    return True
+
+
+def note_restart(home: Path, rec: dict, changed: bool, asked: bool) -> dict:
+    """Record a change the gateway has not loaded, restart when asked and one is due, and say what happened."""
+    import time as _t
+    if changed:   # the newest change: a gateway that started before it runs older bytes (Codex P2)
+        rec['unloaded_since'] = _t.time()
+        save_record(rec)
+    due = restart_due(home, rec)
+    restarted = bool(asked and due and run_hermes(home, 'gateway', 'restart', check=False, timeout=180).returncode == 0)
+    if restarted:
+        rec.pop('unloaded_since', None)
+        save_record(rec)
+    out = {'gateway_restarted': restarted, 'restart_needed': due and not restarted}
+    if asked and not due:
+        out['gateway_restart_skipped'] = 'nothing Hermes loads changed since the gateway started'
+    return out
+
+
 def attest_legacy_plugin(home, rec):
     """An old managed link has no fingerprint: compare against its recorded Git
     revision, not today's upstream or a guessed owner path. Any difference stops.
@@ -1094,6 +1147,7 @@ def cmd_link(ns) -> dict:
     if rec := link_record():
         if Path(rec['hermes_home']) != home:
             raise Fail('usage', 'Wizard OS is linked to a different Hermes home; unlink it first')
+        loaded_before = hermes_loads(home)
         refresh_owned_plugin(home, rec, ns)
         entry = (raw_config(home).get('mcp_servers') or {}).get(MCP_NAME)
         if isinstance(entry, dict) and '/wizard/mcp' in str(entry.get('url', '')) and 'lazy' not in entry:
@@ -1116,13 +1170,15 @@ def cmd_link(ns) -> dict:
         rec['config_sha_after'] = sha256_file(cfgp)
         save_record(rec)
         repaired = switch_on(LINK_TOKEN_REPAIR) and repair_link_token(home, rec)
-        restarted = ns.restart and run_hermes(home, 'gateway', 'restart', check=False, timeout=180).returncode == 0
+        res = note_restart(home, rec, hermes_loads(home) != loaded_before, ns.restart)
         out = {"ok": True, "already_linked": True, 'builder': builder, 'plugin_refreshed': True,
-               'gateway_restarted': bool(restarted), "record": str(os_home() / LINK_FILE)}
+               **res, "record": str(os_home() / LINK_FILE)}
         if repaired:
             out['token_repaired'] = True
-            if not restarted:
+            if res['restart_needed']:
                 out['next'] = 'restart Hermes so it loads the restored gateway token (wizard link --restart)'
+        elif res['restart_needed']:
+            out['next'] = 'restart Hermes so it loads the updated wizard-os plugin: wizard link --restart'
         return out
     recovered = None
     if pending_record():   # an earlier link died half-way: put the owner's files back before starting again
@@ -1260,9 +1316,13 @@ def cmd_link(ns) -> dict:
     restarted = False
     if ns.restart:
         restarted = run_hermes(home, "gateway", "restart", check=False, timeout=180).returncode == 0
+    if not restarted:   # a later `wizard link --restart` (the next update) restarts until the gateway has loaded it
+        rec["unloaded_since"] = _t.time()
+        save_record(rec)
     out = {"ok": True, "hermes_home": str(home), "gateway": url, "record": str(p),
            "edits": [e["key"] for e in rec["edits"]], "env_added": rec["env_added"],
            "plugin_installed": rec["plugin_installed"], "notes": rec["notes"], "gateway_restarted": restarted,
+           "restart_needed": not restarted,
            "next": "" if restarted else "restart Hermes so it loads the plugin and the wizard MCP server: hermes gateway restart"}
     if recovered is not None:
         out["recovered_unfinished_link"] = recovered
