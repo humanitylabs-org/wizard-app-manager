@@ -144,6 +144,17 @@ def _personal_data(w: dict):
     return line or None
 
 
+def _short_name(w: dict) -> str | None:
+    """wizard.md `short_name` (wizard-os spec/WIZARD_MD.md "Short name", wizard-ux#2363): the name shells show where
+    space is tight (the phone's bottom bar tabs). One line of 1-20 characters without control characters, spaces
+    collapsed; anything else (too long, a list, a number, blank) is dropped here, never the app, and shells use `name`."""
+    value = w.get("short_name") if isinstance(w, dict) else None
+    if not isinstance(value, str) or re.search(r"[\x00-\x1f\x7f]", value):
+        return None
+    line = " ".join(value.split())
+    return line if 0 < len(line) <= 20 else None
+
+
 # Browser permissions an app frame may be granted (wizard-os spec/WIZARD_MD.md, wizard-ux#1629). The shell's
 # switch wizard/app-location decides whether a declared one is used; apps.json only carries the declaration.
 BROWSER_PERMISSIONS = ("geolocation",)
@@ -206,6 +217,8 @@ def build(installed: list[dict], store: str, host: str, runtipi_root: Path, *, o
             "provides": w.get("provides") or [], "uses": w.get("uses") or [], "needs": w.get("needs") or [],
             "receives_voice_input": w.get("receives_voice_input") is True,
             "summary": w.get("summary", ""),
+            # Optional (wizard-ux#2363): the name for tight spots such as the bottom bar's tabs; shells fall back to `name`.
+            **({"short_name": sn} if (sn := _short_name(w)) else {}),
             **({"voice_names": spoken} if spoken else {}),
             **({"home_screen": pins} if pins else {}),
             # Declared browser permissions (today only geolocation): the shell lets this app's frame ask for them.
