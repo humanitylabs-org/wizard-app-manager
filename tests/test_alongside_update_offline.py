@@ -135,8 +135,8 @@ def _run_block(tmp_path, wam_body):
     wam.parent.mkdir(parents=True, exist_ok=True)
     wam.write_text("#!/bin/sh\n" + wam_body)
     wam.chmod(0o755)
-    script = ("FAILED=(); DEGRADED=()\n" + _install_block()
-              + 'printf "F:%s\\n" "${FAILED[@]}"; printf "D:%s\\n" "${DEGRADED[@]}"\n')
+    script = ("set -euo pipefail\nFAILED=(); DEGRADED=()\n" + _install_block()
+              + 'printf "F:%s\\n" ${FAILED[@]+"${FAILED[@]}"}; printf "D:%s\\n" ${DEGRADED[@]+"${DEGRADED[@]}"}\n')
     return subprocess.run(["bash", "-c", script], capture_output=True, text=True,
                           env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "TMPDIR": str(tmp_path)})
 
@@ -156,3 +156,8 @@ def test_install_goes_on_with_a_warning_when_a_handover_did_not_run(tmp_path):
     assert "F:\n" in out.stdout or "F:" == out.stdout.splitlines()[0]
     assert ("D:alongside mode is recorded, but a folder hand-over did not run (tried again on the next update): "
             "wizard-agent-service: could not give it: timed out") in out.stdout, out
+
+
+def test_install_still_reports_a_silent_failure_under_set_e(tmp_path):
+    out = _run_block(tmp_path, "exit 1\n")   # nothing on stderr: grep finds no line (Codex P2)
+    assert out.returncode == 0 and "F:could not record alongside mode (wam alongside)\n" in out.stdout, out

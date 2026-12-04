@@ -334,7 +334,7 @@ elif [ "${WIZARD_MODE:-fresh}" = "alongside" ]; then
   # Its stderr is kept so a failure says why (wizard-os#1251: the report only said "could not record alongside mode").
   al_err="$(mktemp)"
   if ! al_out="$("$HOME/.local/bin/wam" alongside ${WIZARD_SHELL_PORT:+--shell-port "$WIZARD_SHELL_PORT"} 2>"$al_err")"; then
-    al_why="$(grep -v '^[[:space:]]*$' "$al_err" | tail -n 1 | cut -c1-240)"
+    al_why="$( (grep -v '^[[:space:]]*$' "$al_err" || true) | tail -n 1 | cut -c1-240)"
     FAILED+=("could not record alongside mode (wam alongside)${al_why:+: $al_why}")
   else
     # Folder hand-overs it could not do (a failed download, Docker) don't stop the update: the next run retries them.
