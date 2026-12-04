@@ -35,13 +35,18 @@ def rows(path: Path = slots.DEFAULTS_FILE) -> list[dict]:
     return [r for r in out if isinstance(r, dict) and r.get("app")]
 
 
+def env_on(row: dict) -> bool:
+    """The row's installer setting is 1 in this run (e.g. WIZARD_MESSENGER_DEFAULT=1)."""
+    return bool(row.get("env")) and os.environ.get(str(row["env"]), "").strip() == "1"
+
+
 def switch_on(row: dict, home=None) -> bool:
     """A switched row is on when its installer setting is 1 (a fresh install: no switches exist yet) or the owner
     turned its feature switch on (For testers only; feature_switches.is_on is False on any read error)."""
     tid = row.get("switch")
     if not tid:
         return True
-    if row.get("env") and os.environ.get(str(row["env"]), "").strip() == "1":
+    if env_on(row):
         return True
     from . import feature_switches
     return feature_switches.is_on(str(tid), home, timeout=4)
@@ -99,18 +104,23 @@ def run(home, before, core, defaults, install, installed_now, apps: list[dict] |
         new = is_new_box(before, core, defaults)
         doc = {"new_box": new, "decided_at": int(time.time()),
                "due": [a["app"] for a in apps if new or a.get("switch")], "done": []}
-        _write(home, doc)
     else:
         # A switched app whose switch is on now (WAM#1281): due once, whenever this box was decided.
-        add = [a["app"] for a in apps if a.get("switch") and a["app"] not in (doc.get("due") or [])
-               and a["app"] not in (doc.get("done") or [])]
-        if add:
-            doc["due"] = [*(doc.get("due") or []), *add]
-            _write(home, doc)
-    due = [a for a in doc.get("due") or [] if a not in (doc.get("done") or []) and a not in switched_off]
+        doc["due"] = [*(doc.get("due") or []), *(a["app"] for a in apps if a.get("switch")
+                                                and a["app"] not in (doc.get("due") or [])
+                                                and a["app"] not in (doc.get("done") or []))]
+    # An installer setting is gone on the next run (Codex P2): an app it asked for stays due until it installed,
+    # so a failed first try is retried by the next installer run like any fresh-install app.
+    asked = [a["app"] for a in apps if a.get("switch") and env_on(a) and a["app"] not in (doc.get("asked") or [])]
+    if asked:
+        doc["asked"] = [*(doc.get("asked") or []), *asked]
+    if doc != _read(home):
+        _write(home, doc)
+    due = [a for a in doc.get("due") or [] if a not in (doc.get("done") or [])
+           and (a not in switched_off or a in (doc.get("asked") or []))]
     if not due:
         return None
-    rows_by_id = {a["app"]: a for a in apps}
+    rows_by_id = {**{r["app"]: r for r in rows()}, **{a["app"]: a for a in apps}}
     have = set(installed_now())
     out = {"installed": [], "failed": {}}
     for app_id in due:

@@ -239,6 +239,17 @@ def test_a_failed_messenger_install_is_a_note_and_is_tried_again(monkeypatch, tm
     assert calls == [MESSENGER] and "messenger" in installed
 
 
+def test_the_next_installer_run_retries_it_without_the_setting(monkeypatch, tmp_path):
+    """Codex P2: the setting is only in the first install's environment; a Stable box can't turn the box switch on."""
+    monkeypatch.setenv("WIZARD_MESSENGER_DEFAULT", "1")
+    installed = set()
+    boot(monkeypatch, tmp_path, installed, fail=(MESSENGER,))
+    monkeypatch.delenv("WIZARD_MESSENGER_DEFAULT")
+    out, calls = boot(monkeypatch, tmp_path, installed)   # a later update reruns the installer, no setting
+    assert calls == [MESSENGER] and "messenger" in installed
+    assert out["fresh_install_apps"] == {"installed": ["messenger"], "failed": {}}
+
+
 def test_the_box_switch_gives_a_box_that_already_runs_wizard_messenger_once(monkeypatch, tmp_path):
     installed = set(DEFAULTS)
     _, calls = boot(monkeypatch, tmp_path, installed)
