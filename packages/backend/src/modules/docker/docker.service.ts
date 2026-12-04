@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { WizardStorage } from './wizard-storage';
 import { enforceAppNetworks } from './wizard-networks';
 import { addStopInit } from './wizard-stop-init';
+import { addFastStartChecks, apiSupportsStartInterval } from './wizard-fast-health';
 import { mergeArchitectureOverrides } from './builders/compose.builder';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -129,6 +130,22 @@ export class DockerService implements OnApplicationBootstrap, OnModuleDestroy {
     return this.storageInstance;
   }
 
+  // Wizard (#1215): Compose refuses `start_interval` on Docker before 25 (API 1.44); asked once, a failed ask retries later.
+  private startIntervalCheck?: Promise<boolean>;
+  private startIntervalSupported(): Promise<boolean> {
+    if (!this.startIntervalCheck) {
+      this.startIntervalCheck = Promise.resolve()
+        .then(() => this.docker.version())
+        .then((version) => apiSupportsStartInterval(version?.ApiVersion))
+        .catch((error) => {
+          this.logger.warn('Could not ask Docker its version; health checks keep their own timing:', error);
+          this.startIntervalCheck = undefined;
+          return false;
+        });
+    }
+    return this.startIntervalCheck;
+  }
+
   public async prepareApp(appUrn: AppUrn, apply?: () => Promise<void>) {
     const generated = await this.appFilesManager.getGeneratedDockerComposeYaml(appUrn);
     if (!generated.content) throw new Error(`Missing generated Compose for ${appUrn}`);
@@ -149,7 +166,9 @@ export class DockerService implements OnApplicationBootstrap, OnModuleDestroy {
           .map(([name]) => name);
       }
       // Python first processes get Docker's init so they stop on SIGTERM instead of after Docker's timeout (#738).
-      const enforced = addStopInit(await enforceAppNetworks(appUrn, prepared, this.config.get('directories').dataDir, publishedServices));
+      const stopReady = addStopInit(await enforceAppNetworks(appUrn, prepared, this.config.get('directories').dataDir, publishedServices));
+      // A service others wait for is checked every second while it starts, so they start right after it is ready (#1215).
+      const enforced = (await this.startIntervalSupported()) ? addFastStartChecks(stopReady) : stopReady;
       if (enforced !== generated.content) {
         await fs.writeFile(`${generated.path}.tmp-storage`, enforced);
         await fs.rename(`${generated.path}.tmp-storage`, generated.path);

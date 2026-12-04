@@ -745,9 +745,9 @@ def test_agent_files_under_app_data_go_through_the_app_data_mount(box):
     assert ar._under_runtipi(c, c.home / "routes.json") is None
 
 
-def test_the_hourly_timer_leaves_a_rename_of_an_app_in_use_for_later(tmp_path, monkeypatch):
-    # #1215 (Codex P2): a rename stops the app too, so the timer's wait gate covers it as well.
-    import os
+def test_the_hourly_timer_leaves_a_rename_of_a_just_updated_app_for_later(tmp_path, monkeypatch):
+    # #1215 (Codex P2): a rename stops the app too, so the timer's wait gate covers it as well. Since 4 Dec (James) an
+    # app in use is not held back; an app updated within the hour still waits.
     import time
     from wam import app_updates
     c = _box(tmp_path, {"cinequeue": {"repo": "humanitylabs-org/cinequeue"}})
@@ -755,12 +755,12 @@ def test_the_hourly_timer_leaves_a_rename_of_an_app_in_use_for_later(tmp_path, m
     recs = {"humanitylabs-org/cinequeue": {"id": "movies", "manifest": {"id": "movies", "renamed_from": ["cinequeue"]}}}
     fetch = lambda repo: recs[repo]  # noqa: E731
     monkeypatch.setattr(app_updates, "_release_managed", lambda: set())
-    monkeypatch.setattr(app_updates.time, "localtime", lambda t=None: time.struct_time((2027, 1, 15, 9, 0, 0, 4, 15, 0)))
     act = c.home / "owner-activity"
     act.mkdir(parents=True, exist_ok=True)
-    (act / "cinequeue").touch()
-    assert ar.due(c, rt, fetch=fetch, nightly=True, wait=True) == []                  # in use: later
+    (act / "cinequeue").touch()                                                       # in use: not held back
+    assert [d["from"] for d in ar.due(c, rt, fetch=fetch, nightly=True, wait=True)] == ["cinequeue"]
+    app_updates._note_updated(c.home, ["cinequeue"], now=time.time() - 60)
+    assert ar.due(c, rt, fetch=fetch, nightly=True, wait=True) == []                  # updated a minute ago: later
     assert [d["from"] for d in ar.due(c, rt, fetch=fetch, nightly=True)] == ["cinequeue"]   # Update now: moves
-    old = time.time() - 3600
-    os.utime(act / "cinequeue", (old, old))
+    app_updates._note_updated(c.home, ["cinequeue"], now=time.time() - 3700)
     assert [d["from"] for d in ar.due(c, rt, fetch=fetch, nightly=True, wait=True)] == ["cinequeue"]

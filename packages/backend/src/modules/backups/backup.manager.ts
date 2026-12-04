@@ -151,6 +151,7 @@ export class BackupManager implements OnModuleInit {
 
             context?.signal.throwIfAborted();
             let snapshotError: unknown;
+            let stoppedAt = 0;
             const { appDataDir, appInstalledDir } = manager.appFilesManager.getAppPaths(appUrn);
             const copyFilter = () => {
               context?.signal.throwIfAborted();
@@ -166,8 +167,12 @@ export class BackupManager implements OnModuleInit {
 
             try {
               context?.progress('stopping');
+              const stopping = Date.now();
               await manager.docker.composeApp(appUrn, 'stop');
               context?.progress('copying');
+              // Wizard (#1215): the update's log says where an app's stopped time goes.
+              stoppedAt = Date.now();
+              manager.logger.info(`Backup of ${appUrn}: the app stopped in ${(stoppedAt - stopping) / 1000} s`);
 
               await manager.archiveFiles.stageBackupDirectory(
                 appDataDir,
@@ -212,6 +217,7 @@ export class BackupManager implements OnModuleInit {
             } catch (error) {
               snapshotError = error;
             }
+            if (stoppedAt) manager.logger.info(`Backup of ${appUrn}: copied while stopped in ${(Date.now() - stoppedAt) / 1000} s`);
 
             if (wasRunning) {
               try {

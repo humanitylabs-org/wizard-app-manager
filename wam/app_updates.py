@@ -12,9 +12,8 @@ app installed from the Wizard App Index stayed on the version it was installed a
   declared health URL or MCP endpoint answers. Anything else is rolled back from the backup the update just made,
   and that version is not retried until the publisher ships a newer one;
 - a systemd user timer (wizard-app-updates.timer) runs apply every hour when the app-update mode is "auto"
-  (wizard-os#613), so a release reaches the box within about an hour; it leaves an app the owner is using for a later
-  run (owner-activity from the owner edge, except 02:00-05:00 box time) and never updates one app twice within the
-  hour (#1215);
+  (wizard-os#613), so a release reaches the box within about an hour; it never updates one app twice within the hour
+  (#1215), and it does update an app while the owner uses it (James: an update costs seconds, not a wait);
 - the owner is told what changed through the Notifications app when it is installed.
 
 The app-update mode is separate from the WizardOS update mode (updates.py): system releases default to Ask me
@@ -58,12 +57,9 @@ RETRY_DAYS = 7               # a version that failed is tried again after this l
 # the next hourly run, without a bug report; downloads that keep dropping for a day count as a normal failure again.
 DOWNLOAD_RETRY_SECONDS = 45 * 60
 DOWNLOAD_GIVE_UP_SECONDS = 24 * 3600
-# #1215: the hourly timer never stops an app the owner is using: one whose owner edge saw the owner (a page load, a
-# write, a declared `activity` path; <wizard-os>/owner-activity/<id>) within IN_USE_SECONDS waits for a later run,
-# unless it is the overnight window (box time). An app updated less than REPEAT_SECONDS ago also waits, so a publisher
-# shipping several versions in an hour costs one stop; the later run takes the newest version.
-IN_USE_SECONDS = 10 * 60
-OVERNIGHT_HOURS = range(2, 5)
+# #1215: an app updated less than REPEAT_SECONDS ago waits for a later hourly run, so a publisher shipping several
+# versions in an hour costs one stop; the later run takes the newest version. An app the owner is using is updated
+# like any other (James, 4 Dec: updates may run while he uses it; only their downtime was the problem).
 REPEAT_SECONDS = 3600
 # #1218: Runtipi answered "this app already has an active job" (409) and the job was still going after the update's
 # wait: not a failure (no failed mark, rollback, bug report or notice); the app is simply due again next run.
@@ -1027,14 +1023,6 @@ def _summary(done: list, rolled: list, failed: list, needs: list, renamed: list 
     return title, " ".join(parts), "high" if failed else "default"
 
 
-def owner_active_at(home: Path | None, app_id: str) -> float | None:
-    """When the owner edge last saw the owner use this app (owner_edge.Handler._activity), or None."""
-    try:
-        return (_home(home) / "owner-activity" / app_id).stat().st_mtime
-    except (OSError, ValueError):
-        return None
-
-
 def _updated_at(home: Path | None) -> dict:
     u = _state(home).get("updated_at")
     return {k: v for k, v in u.items() if isinstance(v, (int, float)) and not isinstance(v, bool)} \
@@ -1053,15 +1041,12 @@ def _note_updated(home: Path | None, ids: list[str], now: float | None = None) -
 
 
 def wait_reason(home: Path | None, app_id: str, now: float | None = None) -> str | None:
-    """Why the hourly timer leaves a due app for a later run (#1215): "recent" (updated within the hour) or "in-use"
-    (the owner used it in the last IN_USE_SECONDS, outside the overnight window); None when it may update now."""
+    """Why the hourly timer leaves a due app for a later run (#1215): "recent" (updated within the hour); None when
+    it may update now."""
     now = time.time() if now is None else now
     at = _updated_at(home).get(app_id)
     if at is not None and 0 <= now - at < REPEAT_SECONDS:
         return "recent"
-    seen = owner_active_at(home, app_id)
-    if seen is not None and now - seen < IN_USE_SECONDS and time.localtime(now).tm_hour not in OVERNIGHT_HOURS:
-        return "in-use"
     return None
 
 
@@ -1072,7 +1057,7 @@ def apply(c=None, *, only: list[str] | None = None, dry_run: bool = False, notif
     last day is not sent again, so an app waiting for the owner's OK reminds once a day, not every hour.
     While another app-updates run is going, the request is queued for that run (#764) unless `queue` is False (the
     timer: its next tick comes anyway); the run takes queued requests after its own apps, under the same lock.
-    `automatic` (the timer, #1215): apps in use or updated within the hour wait (`wait_reason`); queued requests
+    `automatic` (the timer, #1215): apps updated within the hour wait (`wait_reason`); queued requests
     (the owner's Update now) never do."""
     from . import cli
     c = c or cli.Config()
@@ -1356,7 +1341,7 @@ def _apply_locked(c, h: Path, only: list[str] | None, *, dry_run: bool, notify: 
     else:
         unknown = []
     def gate(rows: list[dict]) -> list[dict]:
-        if automatic:   # #1215: never stop an app the owner is using, never the same app twice within the hour
+        if automatic:   # #1215: never the same app twice within the hour
             now = time.time()
             for r in rows:
                 if not r["skip"]:

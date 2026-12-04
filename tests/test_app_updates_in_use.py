@@ -1,9 +1,8 @@
-"""#1215: the hourly timer never stops an app the owner is using and never updates the same app twice within the hour.
+"""#1215: the hourly timer updates an app the owner is using, and never updates the same app twice within the hour.
 
-The owner edge touches <wizard-os>/owner-activity/<app> on page loads, writes and the app's declared `activity`
-paths (Messenger: /api/drafts, polled by its visible view). An automatic run leaves such an app for a later run unless
-it is the overnight window; an app updated less than an hour ago waits too, so the next run takes the newest version.
-An owner's own Update now (a run by id, or the queue) is never held back.
+James (4 Dec): updates may run while he uses an app; only their minutes of downtime were the problem, so an app the
+owner edge saw in use (<wizard-os>/owner-activity/<app>) is not held back. An app updated less than an hour ago waits,
+so the next run takes the newest version. An owner's own Update now (a run by id, or the queue) is never held back.
 """
 import os
 import time
@@ -14,7 +13,6 @@ from wam import app_updates as au
 
 DAY = 1_800_000_000.0 - (1_800_000_000 % 86400)   # a midnight, UTC
 WORKDAY = DAY + 8 * 3600                             # 08:00
-NIGHT = DAY + 3 * 3600                               # 03:00, inside the overnight window
 
 
 @pytest.fixture(autouse=True)
@@ -64,28 +62,13 @@ def _timer(c):
     return au.apply_if_auto(c, is_busy=lambda: False)
 
 
-def test_the_timer_leaves_an_app_the_owner_is_using_for_later(tmp_path, monkeypatch):
+def test_the_timer_updates_an_app_the_owner_is_using(tmp_path, monkeypatch):
     clock = [WORKDAY]
     c, updated = _box(tmp_path, monkeypatch, clock)
-    _used(tmp_path, "messenger", WORKDAY - 60)          # Messenger open a minute ago
+    _used(tmp_path, "messenger", WORKDAY - 60)          # Messenger open a minute ago, mid-workday
     out = _timer(c)
-    assert updated == ["money"]
-    assert {r["id"]: r["skip"] for r in out["skipped"]} == {"messenger": "in-use"}
-    clock[0] += 3600                                     # an hour later the owner is still on it: still waits
-    _used(tmp_path, "messenger", clock[0] - 30)
-    _timer(c)
-    assert "messenger" not in updated
-    clock[0] += 3600                                     # idle for an hour: it updates
-    _timer(c)
-    assert updated.count("messenger") == 1
-
-
-def test_the_overnight_window_updates_an_app_left_open(tmp_path, monkeypatch):
-    clock = [NIGHT]
-    c, updated = _box(tmp_path, monkeypatch, clock)
-    _used(tmp_path, "messenger", NIGHT - 60)            # a window left open overnight keeps polling
-    _timer(c)
     assert sorted(updated) == ["messenger", "money"]
+    assert out["skipped"] == []
 
 
 def test_an_app_updated_within_the_hour_waits_and_then_takes_the_newest(tmp_path, monkeypatch):
@@ -112,7 +95,10 @@ def test_update_now_by_the_owner_is_never_held_back(tmp_path, monkeypatch):
     assert updated == ["messenger"] and [r["id"] for r in out["updated"]] == ["messenger"]
 
 
-def test_wait_reason_without_any_record_is_none(tmp_path):
+def test_wait_reason_only_waits_for_a_recent_update(tmp_path):
     assert au.wait_reason(tmp_path, "messenger", now=WORKDAY) is None
-    _used(tmp_path, "messenger", WORKDAY - au.IN_USE_SECONDS - 1)
+    _used(tmp_path, "messenger", WORKDAY - 5)
     assert au.wait_reason(tmp_path, "messenger", now=WORKDAY) is None
+    au._note_updated(tmp_path, ["messenger"], now=WORKDAY - 60)
+    assert au.wait_reason(tmp_path, "messenger", now=WORKDAY) == "recent"
+    assert au.wait_reason(tmp_path, "messenger", now=WORKDAY - 60 + au.REPEAT_SECONDS) is None

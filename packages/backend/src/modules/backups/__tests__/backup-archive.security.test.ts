@@ -57,6 +57,14 @@ describe('BackupArchive file handle cleanup', () => {
       close: vi.fn().mockRejectedValue(closeError),
     });
     const open = vi.spyOn(fs.promises, 'open').mockResolvedValue(handle);
+    // #1215: the backup walk makes its metadata calls synchronously; a restore archive is still opened asynchronously.
+    const openSync = vi.spyOn(fs, 'openSync').mockReturnValue(1001);
+    const fstatSync = vi.spyOn(fs, 'fstatSync').mockImplementation(() => {
+      throw copyError;
+    });
+    const closeSync = vi.spyOn(fs, 'closeSync').mockImplementation(() => {
+      throw closeError;
+    });
     const originalPlatform = process.platform;
 
     try {
@@ -69,11 +77,15 @@ describe('BackupArchive file handle cleanup', () => {
       }
 
       // A backup opens the source twice: once for the hard-link scan (wizard-app-manager#1039), once for the copy.
-      expect(handle.close).toHaveBeenCalledTimes(operation === 'backup' ? 2 : 1);
+      if (operation === 'backup') expect(closeSync).toHaveBeenCalledTimes(2);
+      else expect(handle.close).toHaveBeenCalledTimes(1);
       expect(logger.warn).toHaveBeenCalledWith('Failed to close backup file /source', closeError);
     } finally {
       Object.defineProperty(process, 'platform', { value: originalPlatform });
       open.mockRestore();
+      openSync.mockRestore();
+      fstatSync.mockRestore();
+      closeSync.mockRestore();
     }
   });
 
@@ -202,12 +214,16 @@ describe('BackupManager backup source validation', () => {
     const copySourceToQuarantine = (
       manager as unknown as { copySourceToQuarantine: (source: string, destination: string) => Promise<void> }
     ).copySourceToQuarantine.bind(manager);
-    const sourceHandle = {
-      close: vi.fn().mockResolvedValue(undefined),
-      fd: 1,
-      stat: vi.fn().mockResolvedValue({ isDirectory: () => false, isFile: () => true, nlink: 2 }),
-    } as unknown as fs.promises.FileHandle;
-    const open = vi.spyOn(fs.promises, 'open').mockResolvedValue(sourceHandle);
+    // #1215: the walk opens and stats with synchronous calls.
+    const fstatSync = vi
+      .spyOn(fs, 'fstatSync')
+      .mockImplementation(((_fd: number, options?: { bigint?: boolean }) => ({
+        isDirectory: () => false,
+        isFile: () => true,
+        nlink: options?.bigint ? 2n : 2,
+      })) as unknown as typeof fs.fstatSync);
+    const openSync = vi.spyOn(fs, 'openSync').mockReturnValue(1001);
+    const closeSync = vi.spyOn(fs, 'closeSync').mockReturnValue(undefined);
     const copyFileFromHandle = vi.spyOn(manager as unknown as { copyFileFromHandle: () => Promise<void> }, 'copyFileFromHandle');
     const originalPlatform = process.platform;
 
@@ -216,11 +232,14 @@ describe('BackupManager backup source validation', () => {
 
       await expect(copySourceToQuarantine('/source.txt', '/quarantine/source.txt')).rejects.toThrow('Backup contains unsupported file types');
 
-      expect(sourceHandle.stat).toHaveBeenCalled();
+      expect(fstatSync).toHaveBeenCalled();
       expect(copyFileFromHandle).not.toHaveBeenCalled();
+      expect(closeSync).toHaveBeenCalledWith(1001);
     } finally {
       Object.defineProperty(process, 'platform', { value: originalPlatform });
-      open.mockRestore();
+      openSync.mockRestore();
+      fstatSync.mockRestore();
+      closeSync.mockRestore();
       copyFileFromHandle.mockRestore();
     }
   });
