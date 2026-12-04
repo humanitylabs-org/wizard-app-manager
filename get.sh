@@ -32,7 +32,9 @@
 # existing Hermes is found; a re-run keeps the mode the box already has), WIZARD_USER (default wizard), WAM_DIR, WAM_IMAGE, WAM_REF (branch to install), WIZARD_GITHUB=1, GITHUB_TOKEN,
 # WIZARD_CHECK=1 (read-only preflight), WIZARD_HERMES_USER / HERMES_HOME (which Hermes), WIZARD_AGENT_SAFE=1|0,
 # WIZARD_PRIVATE_FIRST=1|0 (Agent Service env: first-run setup starts private; unset by default, WAM#759),
-# WIZARD_BROWSER_BOUNDARY=0 (a new box starts with the browser boundary off; on by default, wizard-os#133).
+# WIZARD_BROWSER_BOUNDARY=0 (a new box starts with the browser boundary off; on by default, wizard-os#133),
+# WIZARD_MESSENGER_DEFAULT=1 (the installer also puts Messenger on the box, once; switch wizard/messenger-default,
+# off by default, WAM#1281).
 #
 # Release pins (wizard-os#27): the install follows one WizardOS release file, wizard-os/releases/<version>.json,
 # which names the App Manager commit and the image digests. WIZARD_RELEASE=<version> picks one; without it the
@@ -361,7 +363,7 @@ fwd_env() {
     WIZARD_AGENT_SAFE="$AGENT_SAFE" WIZARD_RESTART_DELAY="${WIZARD_RESTART_DELAY:-}" \
     WIZARD_DETACHED="${WIZARD_DETACHED:-}" WIZARD_TAILSCALE_WAIT="${WIZARD_TAILSCALE_WAIT:-}" \
     WIZARD_INSTALL_RUNNER_PID="${WIZARD_INSTALL_RUNNER_PID:-}" WIZARD_PRIVATE_FIRST="${WIZARD_PRIVATE_FIRST:-}" \
-    WIZARD_BROWSER_BOUNDARY="${WIZARD_BROWSER_BOUNDARY:-}" \
+    WIZARD_BROWSER_BOUNDARY="${WIZARD_BROWSER_BOUNDARY:-}" WIZARD_MESSENGER_DEFAULT="${WIZARD_MESSENGER_DEFAULT:-}" \
     WIZARD_STOCK_RUNTIPI="${WIZARD_STOCK_RUNTIPI:-}" WIZARD_STOCK_STORE="${WIZARD_STOCK_STORE:-}"
 }
 # Cloud-init can race logind's D-Bus startup. Retry, but never hide exhaustion.

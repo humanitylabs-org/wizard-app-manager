@@ -5,9 +5,10 @@
     "ids": ["health-data"]
   },
   "fresh_install": {
-    "about": "App Store apps a new box gets once at install time, after its defaults (`wam bootstrap`, wam/fresh_apps.py, WAM#1279). Ordinary apps, not spots: they update like any installed app and the owner may uninstall them (never put back). Tinfoil is here so Welcome's private AI Yes opens its sign-in at once.",
+    "about": "App Store apps a new box gets once at install time, after its defaults (`wam bootstrap`, wam/fresh_apps.py, WAM#1279). Ordinary apps, not spots: they update like any installed app and the owner may uninstall them (never put back). Tinfoil is here so Welcome's private AI Yes opens its sign-in at once. A row with `switch` is listed only while that feature switch is on (or its `env` installer setting is 1 on a fresh install, which has no switches yet); while on, a box that already ran Wizard gets it once too. Messenger (WAM#1281) fills the phone bar's Messenger slot.",
     "apps": [
-      {"app": "wizard-tinfoil", "repo": "humanitylabs-org/wizard-tinfoil"}
+      {"app": "wizard-tinfoil", "repo": "humanitylabs-org/wizard-tinfoil"},
+      {"app": "messenger", "repo": "humanitylabs-org/wizard-messenger", "switch": "wizard/messenger-default", "env": "WIZARD_MESSENGER_DEFAULT", "issues": ["humanitylabs-org/wizard-app-manager#1281"]}
     ]
   },
   "private_first_prefetch": {

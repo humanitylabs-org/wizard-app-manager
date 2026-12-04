@@ -397,6 +397,9 @@ def _after_switch(tid: str, home: Path | None) -> None:
     if tid == "wizard/human-handoff":               # wizard-os#775
         from . import human_handoff
         human_handoff.spawn(home)
+    from . import fresh_apps
+    if tid in fresh_apps.switches():                # WAM#1281: e.g. Messenger as a default app, installed once
+        fresh_apps.spawn(home)
 
 
 def set_switch(tid: str, on: bool, home: Path | None = None, fetch=_get, pages: Pages | None = None,

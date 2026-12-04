@@ -8,6 +8,12 @@ The installer (`wam bootstrap`) decides once per box, from what was installed be
 and writes the answer to `<home>/fresh-install-apps.json`. A new box keeps each listed app as due until it installed
 once; an installer run that could not install it (index unreachable) tries again on the next run. Once installed, an
 app is never put back by this step, so an owner's uninstall holds. A box that already ran Wizard gets nothing here.
+
+A row with a `switch` (Messenger, WAM#1281, switch wizard/messenger-default, off by default) is only listed while that
+switch is on. A new box is on For everyone and has no switches yet, so for a fresh install the row's `env` installer
+setting (`WIZARD_MESSENGER_DEFAULT=1`, forwarded by get.sh) turns it on; on a For testers box the owner's switch does.
+While on, the box gets that app once the same way, also a box that already ran Wizard (the switch means "this box gets
+it like a new box"). While off, nothing about it is read or installed, and a due-but-not-installed one waits.
 """
 from __future__ import annotations
 
@@ -20,11 +26,35 @@ from pathlib import Path
 from . import slots
 
 STATE = "fresh-install-apps.json"
+LOG = "fresh-install-apps.log"
 
 
-def wanted(path: Path = slots.DEFAULTS_FILE) -> list[dict]:
-    rows = (json.loads(Path(path).read_text()).get("fresh_install") or {}).get("apps") or []
-    return [r for r in rows if isinstance(r, dict) and r.get("app")]
+def rows(path: Path = slots.DEFAULTS_FILE) -> list[dict]:
+    """Every `fresh_install.apps` row, switched or not."""
+    out = (json.loads(Path(path).read_text()).get("fresh_install") or {}).get("apps") or []
+    return [r for r in out if isinstance(r, dict) and r.get("app")]
+
+
+def switch_on(row: dict, home=None) -> bool:
+    """A switched row is on when its installer setting is 1 (a fresh install: no switches exist yet) or the owner
+    turned its feature switch on (For testers only; feature_switches.is_on is False on any read error)."""
+    tid = row.get("switch")
+    if not tid:
+        return True
+    if row.get("env") and os.environ.get(str(row["env"]), "").strip() == "1":
+        return True
+    from . import feature_switches
+    return feature_switches.is_on(str(tid), home, timeout=4)
+
+
+def wanted(path: Path = slots.DEFAULTS_FILE, home=None) -> list[dict]:
+    """The rows this box installs now: every unswitched row, and a switched one only while its switch is on."""
+    return [r for r in rows(path) if switch_on(r, home)]
+
+
+def switched_on(home=None, path: Path = slots.DEFAULTS_FILE) -> list[dict]:
+    """The switched rows that are on right now (the hourly tick acts only on these)."""
+    return [r for r in rows(path) if r.get("switch") and switch_on(r, home)]
 
 
 def is_new_box(installed, core, defaults) -> bool:
@@ -58,24 +88,34 @@ def run(home, before, core, defaults, install, installed_now, apps: list[dict] |
     """Install the due fresh-install apps. `before`: app ids installed before this installer run (None = unknown,
     then nothing is decided). `install(ref)` installs one app (raises on failure); `installed_now()` lists app ids.
     Returns {installed, failed} for this run, or None when nothing was due. Never raises for one app's failure."""
+    switched_off = set()
+    if apps is None:
+        apps = wanted(home=home)
+        switched_off = {r["app"] for r in rows() if r.get("switch")} - {a["app"] for a in apps}
     doc = _read(home)
     if doc is None:
-        apps = wanted() if apps is None else apps
         if before is None or not apps:
             return None
         new = is_new_box(before, core, defaults)
-        doc = {"new_box": new, "decided_at": int(time.time()), "due": [a["app"] for a in apps] if new else [],
-               "done": []}
+        doc = {"new_box": new, "decided_at": int(time.time()),
+               "due": [a["app"] for a in apps if new or a.get("switch")], "done": []}
         _write(home, doc)
-    due = [a for a in doc.get("due") or [] if a not in (doc.get("done") or [])]
+    else:
+        # A switched app whose switch is on now (WAM#1281): due once, whenever this box was decided.
+        add = [a["app"] for a in apps if a.get("switch") and a["app"] not in (doc.get("due") or [])
+               and a["app"] not in (doc.get("done") or [])]
+        if add:
+            doc["due"] = [*(doc.get("due") or []), *add]
+            _write(home, doc)
+    due = [a for a in doc.get("due") or [] if a not in (doc.get("done") or []) and a not in switched_off]
     if not due:
         return None
-    rows = {a["app"]: a for a in (wanted() if apps is None else apps)}
+    rows_by_id = {a["app"]: a for a in apps}
     have = set(installed_now())
     out = {"installed": [], "failed": {}}
     for app_id in due:
         if app_id not in have:
-            ref = (rows.get(app_id) or {}).get("repo") or app_id
+            ref = (rows_by_id.get(app_id) or {}).get("repo") or app_id
             try:
                 install(ref)
                 out["installed"].append(app_id)
@@ -87,3 +127,28 @@ def run(home, before, core, defaults, install, installed_now, apps: list[dict] |
         doc.setdefault("done", []).append(app_id)
     _write(home, doc)
     return out
+
+
+def spawn(home=None, popen=None) -> str | None:
+    """Run `wam fresh-apps` detached (its own session), so a switch flip returns at once and the install outlives the
+    request (WAM#1281). Best effort: otherwise the hourly tick or the next installer run does it."""
+    import subprocess
+    popen = popen or subprocess.Popen
+    try:
+        from .updates import _home
+        h = _home(home)
+        h.mkdir(parents=True, exist_ok=True)
+        with (h / LOG).open("a") as log:
+            popen([sys.executable, "-m", "wam", "fresh-apps", "--switched"], cwd=str(Path(__file__).resolve().parent.parent),
+                  stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+        return "started"
+    except OSError:
+        return None
+
+
+def switches() -> set[str]:
+    """Feature switch ids that gate a fresh-install app (feature_switches acts on their flip)."""
+    try:
+        return {str(r["switch"]) for r in rows() if r.get("switch")}
+    except (OSError, ValueError):
+        return set()

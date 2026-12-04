@@ -24,6 +24,8 @@ Wizard additions:
     [--report-only|--act]       the guardian repairs broken links by itself; --report-only keeps it to reporting
                                 (saved, kept across updates); --act turns repairs back on
   wam agent-runtime [--json] [--dry-run]  install/update the agent runtime helper the Agent Service creates agents with
+  wam fresh-apps [--switched]   install the fresh-install apps due now (a switched one, e.g. Messenger with switch
+                                wizard/messenger-default, once it is on; WAM#1281)
   wam human-handoff [--ensure] [--json]  Human Handoff for the host agent (switch wizard/human-handoff): status, or
                                 install/remove it to match the switch (wizard-os#775)
   wam app-updates [--apply [ids]|--ask|--auto|--hold id]  new versions of installed apps (hourly when Automatic;
@@ -1914,6 +1916,17 @@ def fresh_install_apps(c: Config, rt, before, done=()) -> dict | None:
     if given:
         out = {**(out or {}), "address_given": given}
     return out
+
+
+def fresh_apps_now(c: Config | None = None, only_switched: bool = False) -> dict | None:
+    """`wam fresh-apps` (WAM#1281): install the fresh-install apps due on this box now, outside an installer run: a
+    switched one (Messenger, wizard/messenger-default) the owner just turned on. `only_switched` (the hourly tick):
+    do nothing unless such a switch is on, so a box with every switch off reads one look.json and changes nothing."""
+    from . import fresh_apps
+    c = c or Config()
+    if only_switched and not fresh_apps.switched_on(c.home):
+        return None
+    return fresh_install_apps(c, c.runtipi(), None)
 
 
 def address_fresh_apps(c: Config, rt=None) -> list[str]:
@@ -4116,6 +4129,8 @@ def main(argv: list[str] | None = None) -> int:
                      help="the guardian only reports what it would fix (saved; kept across updates)")
     trg.add_argument("--act", dest="guardian", action="store_true", default=None,
                      help="the guardian repairs broken links by itself (the default)")
+    fap = sub.add_parser("fresh-apps", help="install the fresh-install apps due on this box now (WAM#1279, #1281)")
+    fap.add_argument("--switched", action="store_true", help="only when a switched one (e.g. Messenger) is on")
     hh = sub.add_parser("human-handoff", help="Human Handoff for the host agent (switch wizard/human-handoff)")
     hh.add_argument("--json", action="store_true")
     hh.add_argument("--ensure", action="store_true", help="install or remove it to match the switch")
@@ -4241,6 +4256,10 @@ def main(argv: list[str] | None = None) -> int:
         res = quick_update.run(args.quick_apply, auto=args.quick_auto)
         print(json.dumps(res, indent=2))
         return 0 if res.get("done") or res.get("fallback") else 1
+    if args.cmd == "fresh-apps":
+        res = fresh_apps_now(only_switched=args.switched)
+        print(json.dumps(res or {"installed": [], "failed": {}}, indent=2))
+        return 1 if (res or {}).get("failed") else 0
     if args.cmd == "human-handoff":
         from . import human_handoff as hh_
         res = hh_.ensure() if args.ensure else hh_.status()
@@ -4255,6 +4274,10 @@ def main(argv: list[str] | None = None) -> int:
             human_handoff.tick()
             from . import phone_sync        # and puts back a missing phone-sync timer, telling the owner (WAM#1242)
             phone_sync.timer_tick()
+            try:                            # and installs a switched fresh-install app turned on (WAM#1281)
+                fresh_apps_now(only_switched=True)
+            except Exception as e:  # noqa: BLE001 - never stops the update tick
+                print(f"note: fresh-install apps not checked ({str(e)[:160]})", file=sys.stderr)
         res = (au_.set_mode("auto") if args.auto else au_.set_mode("ask") if args.ask
                else au_.hold(args.hold) if args.hold else au_.hold(args.unhold, False) if args.unhold
                else au_.ensure_timer() if args.ensure_timer else au_.apply_if_auto() if args.apply_if_auto
