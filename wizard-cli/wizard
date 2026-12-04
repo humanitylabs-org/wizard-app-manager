@@ -1000,7 +1000,7 @@ def restart_due(home: Path, rec: dict) -> bool:
 def note_restart(home: Path, rec: dict, changed: bool, asked: bool) -> dict:
     """Record a change the gateway has not loaded, restart when asked and one is due, and say what happened."""
     import time as _t
-    if changed and rec.get('unloaded_since') is None:
+    if changed:   # the newest change: a gateway that started before it runs older bytes (Codex P2)
         rec['unloaded_since'] = _t.time()
         save_record(rec)
     due = restart_due(home, rec)
@@ -1322,6 +1322,7 @@ def cmd_link(ns) -> dict:
     out = {"ok": True, "hermes_home": str(home), "gateway": url, "record": str(p),
            "edits": [e["key"] for e in rec["edits"]], "env_added": rec["env_added"],
            "plugin_installed": rec["plugin_installed"], "notes": rec["notes"], "gateway_restarted": restarted,
+           "restart_needed": not restarted,
            "next": "" if restarted else "restart Hermes so it loads the plugin and the wizard MCP server: hermes gateway restart"}
     if recovered is not None:
         out["recovered_unfinished_link"] = recovered

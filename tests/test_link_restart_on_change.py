@@ -145,3 +145,15 @@ def test_gateway_start_time_comes_from_its_pid_file(tmp_path, cli):
     finally:
         proc.kill()
         proc.wait()
+
+
+def test_a_newer_change_is_not_taken_as_loaded_by_a_restart_before_it(relink):
+    """Codex P2: a pending change, then a restart, then another change: the restart loaded only the first one."""
+    w, calls, hh, started = relink
+    calls.busy = True
+    w.cmd_link(ns(hh, ref='bbbb'))                  # change 1, the restart is refused
+    started['at'] = time.time()                     # someone restarts the gateway (it loads bbbb)
+    time.sleep(0.01)
+    calls.busy = False
+    out = w.cmd_link(ns(hh, ref='cccc'))            # change 2 lands after that restart
+    assert out['gateway_restarted'] is True

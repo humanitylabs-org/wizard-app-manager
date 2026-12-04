@@ -384,7 +384,8 @@ def test_terminal_install_keeps_the_synchronous_restart(box, tmp_path):
     assert "systemd-run" not in box.log.read_text()
 
 
-def _install_alongside_block(tmp: Path, agent_safe: str, outer: str = "0") -> tuple[subprocess.CompletedProcess, str]:
+def _install_alongside_block(tmp: Path, agent_safe: str, outer: str = "0",
+                             link_out: str = "") -> tuple[subprocess.CompletedProcess, str]:
     """Run install.sh's alongside block (agent-safe gate .. bootstrap) with stub wam/wizard; return the call log."""
     src = INSTALL_SH.read_text()
     block = src[src.index("# Run by a Hermes agent"):src.index("# 3) Fill every empty")]
@@ -393,7 +394,8 @@ def _install_alongside_block(tmp: Path, agent_safe: str, outer: str = "0") -> tu
     log = tmp / "calls"
     for name in ("wam", "wizard"):
         (home / ".local/bin" / name).write_text(f"#!/bin/sh\necho \"{name} $*\" >> {log}\n"
-                                                "case \"$1\" in alongside) [ \"$2\" = --detect ] && echo '{\"api_origin\":\"http://127.0.0.1:9\"}';; esac\nexit 0\n")
+                                                "case \"$1\" in alongside) [ \"$2\" = --detect ] && echo '{\"api_origin\":\"http://127.0.0.1:9\"}';; "
+                                                f"link) printf '%s' '{link_out}';; esac\nexit 0\n")
         (home / ".local/bin" / name).chmod(0o755)
     stub = tmp / "sbin"; stub.mkdir()
     (stub / "systemd-run").write_text(f"#!/bin/sh\necho \"systemd-run $*\" >> {log}\n"); (stub / "systemd-run").chmod(0o755)
@@ -415,6 +417,16 @@ def test_install_sh_defers_the_link_restart_under_an_agent(tmp_path):
     assert "--user" in sched and "--on-active=20s" in sched and f"/opt/h/hermes' {GW} {RS}" in sched
     assert calls.index("wizard doctor") < calls.index("systemd-run"), "summary/doctor first, restart last"
     assert "RESTART_LATER=1" in p.stdout and "send any" in p.stdout
+
+
+def test_install_sh_under_an_agent_skips_the_restart_when_the_relink_changed_nothing(tmp_path):
+    """wizard-os#1345: a relink that changed nothing Hermes loads says restart_needed false; no restart is scheduled."""
+    p, calls = _install_alongside_block(tmp_path, "1", link_out='{"ok": true, "already_linked": true, "restart_needed": false}')
+    assert p.returncode == 0, p.stderr
+    assert "systemd-run" not in calls and "RESTART_LATER=\n" in p.stdout + "\n"
+    assert '"restart_needed": false' in p.stdout   # the link's own answer still shows in the install log
+    p, calls = _install_alongside_block(tmp_path / "2", "1", link_out='{"ok": true, "already_linked": true, "restart_needed": true}')
+    assert "RESTART_LATER=1" in p.stdout and "systemd-run" in calls
 
 
 def test_install_sh_restarts_synchronously_from_a_terminal(tmp_path):
