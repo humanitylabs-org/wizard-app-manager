@@ -475,6 +475,7 @@ describe('BackupArchive Linux filesystem security', () => {
       now.mockRestore();
 
       expect(warm && [...warm.files.keys()].sort()).toEqual([path.join(source, 'db.sqlite'), path.join(source, 'media', 'photo.bin')]);
+      const warmPhoto = (await fs.promises.stat(path.join(warmDir, 'media', 'photo.bin'))).ino;
       // while the app still ran: the database page changed in place (same size) and a new file came
       await new Promise((resolve) => setTimeout(resolve, 30));
       await fs.promises.writeFile(path.join(source, 'db.sqlite'), 'page-B');
@@ -488,10 +489,96 @@ describe('BackupArchive Linux filesystem security', () => {
       await expect(read('media/new.bin')).resolves.toBe('new');
       await expect(read('linked.txt')).resolves.toBe('linked');
       await expect(read('media/linked-too.txt')).resolves.toBe('linked');
-      // the unchanged photo was moved out of the warm copy, the changed database was not used
-      await expect(fs.promises.access(path.join(warmDir, 'media', 'photo.bin'))).rejects.toThrow();
-      await expect(fs.promises.readFile(path.join(warmDir, 'db.sqlite'), 'utf8')).resolves.toBe('page-A');
+      // #1215 (third round): the warm copy became the copy whole; the unchanged photo is the very copy it made
+      expect((await fs.promises.stat(path.join(destination, 'media', 'photo.bin'))).ino).toBe(warmPhoto);
+      await expect(fs.promises.access(warmDir)).rejects.toThrow();
+      expect(warm?.counts).toMatchObject({ kept: 1, copied: 4 });
       await expect(fs.promises.access(path.join(rootDir, 'content', '.backup-quarantine'))).rejects.toThrow();
+    } finally {
+      vi.restoreAllMocks();
+      await fs.promises.rm(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  // wizard-app-manager#1215 (third round): the stopped copy takes the warm copy over whole and brings it up to date
+  // where it is; the result is exactly the data, whatever changed between the two.
+  it.runIf(process.platform === 'linux')('brings the taken-over warm copy up to date to exactly the stopped data', async () => {
+    const rootDir = await fs.promises.mkdtemp('/tmp/runtipi-backup-warm-');
+    const source = path.join(rootDir, 'app-data');
+    const warmDir = path.join(rootDir, 'warm');
+    const destination = path.join(rootDir, 'content', 'app-data');
+    const logger = createLogger();
+    const manager = new BackupArchive(new FilesystemService(logger), logger);
+    const realNow = Date.now();
+    const big = crypto.randomBytes(2 * 1024 * 1024);
+    try {
+      await writeFile(path.join(source, 'media', 'a', 'kept.bin'), 'kept');
+      await writeFile(path.join(source, 'media', 'b', 'gone.bin'), 'gone');
+      await writeFile(path.join(source, 'media', 'b', 'stays.bin'), 'stays');
+      await writeFile(path.join(source, 'turns-folder'), 'file');
+      await writeFile(path.join(source, 'turns-file', 'inside.txt'), 'inside');
+      await writeFile(path.join(source, 'cache', 'thumb.bin'), 'thumb');
+      await fs.promises.mkdir(path.join(source, 'wal'));
+      await fs.promises.writeFile(path.join(source, 'db.big'), big);
+      await fs.promises.writeFile(path.join(source, 'wal', 'seg-1'), big);
+      await fs.promises.chmod(path.join(source, 'media', 'a'), 0o750);
+      const now = vi.spyOn(Date, 'now').mockReturnValue(realNow + 10_000);
+      const warm = await manager.prestageBackupDirectory(source, warmDir);
+      now.mockRestore();
+      expect(warm?.folders?.has(path.join(source, 'media', 'a'))).toBe(true);
+
+      // while the app stopped: a file deleted, types swapped, a folder now left out, a database page changed,
+      // a WAL segment renamed and changed, a link made
+      await fs.promises.rm(path.join(source, 'media', 'b', 'gone.bin'));
+      await fs.promises.rm(path.join(source, 'turns-folder'));
+      await writeFile(path.join(source, 'turns-folder', 'new.txt'), 'new');
+      await fs.promises.rm(path.join(source, 'turns-file'), { recursive: true });
+      await fs.promises.writeFile(path.join(source, 'turns-file'), 'now a file');
+      await fs.promises.writeFile(path.join(source, 'cache', NO_BACKUP_MARKER), '');
+      const changed = Buffer.from(big);
+      changed.fill(7, 8192, 16384);
+      await fs.promises.writeFile(path.join(source, 'db.big'), changed);
+      await fs.promises.rename(path.join(source, 'wal', 'seg-1'), path.join(source, 'wal', 'seg-2'));
+      const segment = await fs.promises.open(path.join(source, 'wal', 'seg-2'), 'r+');
+      await segment.write(Buffer.alloc(8192, 9), 0, 8192, 4 * 8192);
+      await segment.close();
+      await fs.promises.symlink('media/a/kept.bin', path.join(source, 'link'));
+      const listed = vi.spyOn(fs, 'readdirSync');
+
+      await manager.stageBackupDirectory(source, destination, 'app data', undefined, { warm, move: true, checkLater: true });
+
+      const tree = async (root: string, skip?: string): Promise<string[]> => {
+        const out: string[] = [];
+        const walk = async (dir: string, rel: string) => {
+          for (const name of (await fs.promises.readdir(dir)).sort()) {
+            const full = path.join(dir, name);
+            const entry = path.posix.join(rel, name);
+            if (entry === skip) continue;
+            const stats = await fs.promises.lstat(full);
+            if (stats.isSymbolicLink()) out.push(`${entry} -> ${await fs.promises.readlink(full)}`);
+            else if (stats.isDirectory()) {
+              out.push(`${entry}/ ${(stats.mode & 0o777).toString(8)}`);
+              await walk(full, entry);
+            } else
+              out.push(
+                `${entry} ${crypto
+                  .createHash('sha256')
+                  .update(await fs.promises.readFile(full))
+                  .digest('hex')}`,
+              );
+          }
+        };
+        await walk(root, '');
+        return out;
+      };
+      expect(await tree(destination)).toEqual(await tree(source, 'cache'));
+      await expect(fs.promises.access(warmDir)).rejects.toThrow();
+      expect(warm?.counts).toMatchObject({ kept: 2, synced: 2 });
+      // the WAL segment's copy was found again under its new name; only the changed pages were written
+      expect(warm?.counts?.bytesWritten).toBeLessThan(big.length);
+      // the unchanged folder was not listed again, neither in the data nor in the copy
+      const quarantineA = path.join(rootDir, 'content', '.backup-quarantine', 'app-data', 'media', 'a');
+      expect(listed.mock.calls.some(([where]) => String(where) === quarantineA)).toBe(false);
     } finally {
       vi.restoreAllMocks();
       await fs.promises.rm(rootDir, { recursive: true, force: true });

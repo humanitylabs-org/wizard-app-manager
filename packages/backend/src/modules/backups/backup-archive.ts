@@ -15,7 +15,17 @@ export const migrationMetadataFilename = 'runtipi-migrations.json';
 // `blocks` (#1215) holds a digest of each SYNC_BLOCK_BYTES block of a big file's copy, so bringing it up to date reads
 // only the source, never the copy.
 // `inodes` (#1215) finds a big file's copy again after the app renamed it (Postgres renames used WAL segments for reuse).
-export type WarmCopy = { files: Map<string, WarmFile>; counts?: CopyCounts; inodes?: Map<string, string> };
+// `root` (#1215, third round) is the folder the warm copy was made in: the stopped copy takes it over whole.
+// `folders` (#1215, third round) holds each folder the first warm pass copied whole, with its exact stats and entries
+// then. A folder whose stats are still the same (no entry added, removed or renamed since) is not listed again.
+export type WarmCopy = {
+  files: Map<string, WarmFile>;
+  counts?: CopyCounts;
+  inodes?: Map<string, string>;
+  root?: string;
+  folders?: Map<string, WarmFolder>;
+};
+type WarmFolder = { stats: ExactStats; entries: { name: string; folder: boolean }[] };
 type WarmFile = { copy: string; stats?: ExactStats; blocks?: Buffer; inode?: string };
 const inodeKey = (stats: { dev: bigint; ino: bigint }) => `${stats.dev}:${stats.ino}`;
 export type CopyCounts = { kept: number; synced: number; copied: number; bytesWritten: number; slowest: SlowFile[] };
@@ -49,10 +59,43 @@ const SYNC_BLOCK_BYTES = 8 * 1024;
 const DIGEST_BYTES = 16;
 // Wizard (#1215): the synchronous walk lets other work run after this many entries.
 const YIELD_EVERY = 256;
+// Wizard (#1215, third round): big files brought up to date at once while the stopped copy walks on, and how many may
+// wait (each holds its source file open) before the walk waits for them.
+const BIG_FILES_AT_ONCE = 4;
+const BIG_FILES_WAITING = 64;
 const readAt = (fd: number, buffer: Buffer, offset: number, length: number, position: number) =>
   new Promise<number>((resolve, reject) =>
     fs.read(fd, buffer, offset, length, position, (error, bytesRead) => (error ? reject(error) : resolve(bytesRead))),
   );
+// Wizard (#1215, third round): a block's digest in one call where Node has it (no hash object per 8 KiB block: the
+// stopped copy digests every block of a changed database file).
+const oneShot = (crypto as { hash?: (algorithm: string, data: Buffer, encoding: 'buffer') => Buffer }).hash;
+const blockDigest = (block: Buffer): Buffer =>
+  (oneShot ? oneShot('sha256', block, 'buffer') : crypto.createHash('sha256').update(block).digest()).subarray(0, DIGEST_BYTES);
+// Wizard (#1215, third round): fill `buffer` from `position` (a short read mid-file would shift every later block).
+const fillAt = async (fd: number, buffer: Buffer, position: number) => {
+  let filled = 0;
+  while (filled < buffer.length) {
+    const read = await readAt(fd, buffer, filled, buffer.length - filled, position + filled);
+    if (read === 0) break;
+    filled += read;
+  }
+  return filled;
+};
+// A read started ahead fails where it is waited for, never as an unhandled rejection in between.
+const ahead = <T>(promise: Promise<T>): Promise<T> => {
+  promise.catch(() => undefined);
+  return promise;
+};
+const fillFrom = async (file: fs.promises.FileHandle, buffer: Buffer, position: number) => {
+  let filled = 0;
+  while (filled < buffer.length) {
+    const { bytesRead } = await file.read(buffer, filled, buffer.length - filled, position + filled);
+    if (bytesRead === 0) break;
+    filled += bytesRead;
+  }
+  return filled;
+};
 type Limit = ReturnType<typeof pLimit>;
 const exactStats = (stats: fs.BigIntStats): ExactStats => ({
   dev: stats.dev,
@@ -63,7 +106,7 @@ const exactStats = (stats: fs.BigIntStats): ExactStats => ({
 });
 const sameStats = (a: ExactStats, b: ExactStats) =>
   a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
-type WarmMode = { record: WarmCopy; settledBefore: bigint } | { reuse: WarmCopy };
+type WarmMode = { record: WarmCopy; settledBefore: bigint; first?: boolean } | { reuse: WarmCopy };
 // Wizard (wizard-messenger#563): a folder inside the copied data that holds a regular file with this name is a cache the
 // app can rebuild (downloaded media copies, generated thumbnails). It is left out of the backup, so an update does not
 // walk it while the app is stopped. The copied folder itself is never left out, and no app has the file until it opts in.
@@ -210,7 +253,7 @@ export class BackupArchive {
   // copy. Best effort: any failure leaves no warm copy, and the stopped copy then takes everything as before.
   public async prestageBackupDirectory(source: string, destination: string, filter?: fs.CopyOptions['filter']): Promise<WarmCopy | undefined> {
     if (process.platform !== 'linux') return undefined;
-    const warm: WarmCopy = { files: new Map() };
+    const warm: WarmCopy = { files: new Map(), root: destination };
     try {
       // Wizard (#1215): a pass that took long left time for a live app to change files; the next pass (still running)
       // copies only those, so the stopped copy is left with what changed in the last few seconds.
@@ -218,7 +261,7 @@ export class BackupArchive {
         const started = Date.now();
         const settledBefore = BigInt(started) * 1_000_000n - WARM_SETTLED_NS;
         warm.counts = noCounts();
-        await this.copySourceToQuarantine(source, destination, filter, source, false, undefined, { record: warm, settledBefore });
+        await this.copySourceToQuarantine(source, destination, filter, source, false, undefined, { record: warm, settledBefore, first: pass === 1 });
         const took = Date.now() - started;
         this.logger.info(`Backup copy ahead, pass ${pass}: ${took / 1000} s, ${this.describeCounts(warm.counts)}`);
         if (took < WARM_REPEAT_AFTER_MS) break;
@@ -238,20 +281,32 @@ export class BackupArchive {
     filter?: fs.CopyOptions['filter'],
     // Wizard (#1074): `warm` files whose source is unchanged are moved into place instead of copied; `move` moves the
     // checked quarantine into place instead of copying it a second time.
-    options?: { warm?: WarmCopy; move?: boolean },
+    // `checkLater` (#1215, third round): the caller checks the copy itself once the app runs again (BackupManager
+    // checks every backup folder before it archives), so the app is not kept stopped for this check.
+    options?: { warm?: WarmCopy; move?: boolean; checkLater?: boolean },
   ) {
     const quarantine = path.join(path.dirname(destination), '.backup-quarantine', path.basename(destination));
     const started = Date.now();
     let linksDone = started;
     let copyDone = started;
     try {
-      // Wizard: hard links whose every name lives inside this folder (a uv/pip cache, a lock file) are the app's own
-      // data and are copied as plain files. A file also linked from outside the folder is still refused.
-      const internalLinks = await this.internalHardLinks(source, filter, quarantine);
-      const warm = options?.warm ? { reuse: options.warm } : undefined;
-      if (options?.warm) options.warm.counts = noCounts();
-      linksDone = Date.now();
-      await this.copySourceToQuarantine(source, quarantine, filter, source, false, internalLinks, warm);
+      // Wizard (#1215, third round): the warm copy becomes the copy, whole, and is brought up to date where it is.
+      // Moving each of Messenger's ~22,000 files into a new folder one by one, and checking hard links up front, kept
+      // it stopped for seconds of work that does not depend on what changed.
+      const inPlace = options?.warm && options.move ? this.takeOverWarmCopy(options.warm, quarantine) : false;
+      if (inPlace && options?.warm) {
+        options.warm.counts = noCounts();
+        linksDone = Date.now();
+        await this.refreshWarmCopy(source, quarantine, filter, options.warm);
+      } else {
+        // Wizard: hard links whose every name lives inside this folder (a uv/pip cache, a lock file) are the app's own
+        // data and are copied as plain files. A file also linked from outside the folder is still refused.
+        const internalLinks = await this.internalHardLinks(source, filter, quarantine);
+        const warm = options?.warm ? { reuse: options.warm } : undefined;
+        if (options?.warm) options.warm.counts = noCounts();
+        linksDone = Date.now();
+        await this.copySourceToQuarantine(source, quarantine, filter, source, false, internalLinks, warm);
+      }
       copyDone = Date.now();
     } catch (error) {
       this.logger.error(`Error copying ${name} to backup quarantine:`, error);
@@ -263,7 +318,7 @@ export class BackupArchive {
       throw new Error('Backup contains unsupported file types');
     }
 
-    await this.validateRestoreDirectory(quarantine, { allowSymlinks: true, rejectHardLinks: true });
+    if (!options?.checkLater) await this.validateRestoreDirectory(quarantine, { allowSymlinks: true, rejectHardLinks: true });
     if (options?.warm?.counts) {
       // Wizard (#1215): where the stopped time of an update's backup goes, in the update's log.
       const s = (from: number, to: number) => `${(to - from) / 1000} s`;
@@ -561,6 +616,7 @@ export class BackupArchive {
       }
       // Wizard: keep a folder's own mode (e.g. an app's 0700 private folder), as `cp -r` did before 4.11.
       fs.chmodSync(destination, Number(stats.mode & 0o7777n));
+      if (warm && 'record' in warm) this.noteWarmFolder(warm, filterSource, sourceFd, stats, [...files, ...folders]);
     } finally {
       try {
         fs.closeSync(sourceFd);
@@ -658,39 +714,347 @@ export class BackupArchive {
       ? fs.constants.O_RDWR | fs.constants.O_NOFOLLOW
       : fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | fs.constants.O_NOFOLLOW;
     const target = await fs.promises.open(destination, flags, 0o600);
+    // A read ahead is always waited for before the source can be closed.
+    let next: Promise<number> = Promise.resolve(0);
     try {
-      const chunk = Buffer.allocUnsafe(SYNC_READ_BYTES);
+      // Wizard (#1215, third round): the next chunk is read while this one is digested, and each run of changed blocks
+      // is written at once (one read, digest and write after the other took seconds per GB while the app was stopped).
+      const chunks = [Buffer.allocUnsafe(SYNC_READ_BYTES), Buffer.allocUnsafe(SYNC_READ_BYTES)];
       const digests: Buffer[] = [];
       let offset = 0;
       let written = 0;
+      let turn = 0;
+      next = ahead(fillAt(sourceFd, chunks[0] as Buffer, 0));
       for (;;) {
-        // Fill the whole chunk (a short read mid-file would shift every later block off its digest).
-        let bytesRead = 0;
-        while (bytesRead < SYNC_READ_BYTES) {
-          const read = await readAt(sourceFd, chunk, bytesRead, SYNC_READ_BYTES - bytesRead, offset + bytesRead);
-          if (read === 0) break;
-          bytesRead += read;
-        }
+        // Each chunk is filled whole (a short read mid-file would shift every later block off its digest).
+        const bytesRead = await next;
         if (bytesRead === 0) break;
-        for (let block = 0; block < bytesRead; block += SYNC_BLOCK_BYTES) {
-          const end = Math.min(block + SYNC_BLOCK_BYTES, bytesRead);
-          const digest = crypto.createHash('sha256').update(chunk.subarray(block, end)).digest().subarray(0, DIGEST_BYTES);
-          const index = (offset + block) / SYNC_BLOCK_BYTES;
-          digests.push(digest);
-          const at = index * DIGEST_BYTES;
-          if (known && at + DIGEST_BYTES <= known.length && digest.equals(known.subarray(at, at + DIGEST_BYTES))) continue;
-          let done = block;
-          while (done < end) {
-            const { bytesWritten } = await target.write(chunk, done, end - done, offset + done);
+        const chunk = chunks[turn] as Buffer;
+        turn = 1 - turn;
+        next = bytesRead === SYNC_READ_BYTES ? ahead(fillAt(sourceFd, chunks[turn] as Buffer, offset + bytesRead)) : Promise.resolve(0);
+        let run = -1;
+        const flush = async (until: number) => {
+          let done = run;
+          while (done < until) {
+            const { bytesWritten } = await target.write(chunk, done, until - done, offset + done);
             done += bytesWritten;
           }
-          written += end - block;
+          written += until - run;
+          run = -1;
+        };
+        for (let block = 0; block < bytesRead; block += SYNC_BLOCK_BYTES) {
+          const end = Math.min(block + SYNC_BLOCK_BYTES, bytesRead);
+          const digest = blockDigest(chunk.subarray(block, end));
+          const at = ((offset + block) / SYNC_BLOCK_BYTES) * DIGEST_BYTES;
+          digests.push(digest);
+          const same = known !== undefined && at + DIGEST_BYTES <= known.length && digest.equals(known.subarray(at, at + DIGEST_BYTES));
+          if (!same && run < 0) run = block;
+          else if (same && run >= 0) await flush(block);
         }
+        if (run >= 0) await flush(bytesRead);
         offset += bytesRead;
       }
       if (known) await target.truncate(offset);
       await target.chmod(mode);
       return { blocks: Buffer.concat(digests), written };
+    } finally {
+      await next.catch(() => 0);
+      await target.close().catch(() => undefined);
+    }
+  }
+
+  // Wizard (#1215, third round): the first warm pass notes a folder it copied whole while no entry of it was added,
+  // removed or renamed (the same exact stats before and after, settled like a file), with its entries; a later pass
+  // forgets a folder that changed since. The stopped copy then trusts that such a folder's copy holds exactly these
+  // entries, so it neither lists the folder nor its copy again.
+  private noteWarmFolder(
+    warm: { record: WarmCopy; settledBefore: bigint; first?: boolean },
+    filterSource: string,
+    sourceFd: number,
+    before: fs.BigIntStats,
+    entries: fs.Dirent[],
+  ) {
+    const known = warm.record.folders?.get(filterSource);
+    const after = exactStats(fs.fstatSync(sourceFd, { bigint: true }));
+    const settled = after.ctimeNs < warm.settledBefore && after.mtimeNs < warm.settledBefore;
+    if (warm.first && !known && settled && sameStats(exactStats(before), after)) {
+      (warm.record.folders ??= new Map()).set(filterSource, {
+        stats: after,
+        entries: entries.map((entry) => ({ name: entry.name, folder: entry.isDirectory() })),
+      });
+    } else if (known && !sameStats(known.stats, after)) {
+      warm.record.folders?.delete(filterSource);
+    }
+  }
+
+  // Wizard (#1215, third round): make the warm copy the quarantine with one rename, so the stopped copy only touches
+  // what changed. False (nothing moved) when there is no warm copy or it can't be moved; the copy is then made as before.
+  private takeOverWarmCopy(warm: WarmCopy, quarantine: string): boolean {
+    const root = warm.root;
+    if (process.platform !== 'linux' || !root) return false;
+    try {
+      fs.mkdirSync(path.dirname(quarantine), { recursive: true });
+      fs.renameSync(root, quarantine);
+    } catch {
+      return false;
+    }
+    warm.root = quarantine;
+    for (const file of warm.files.values()) {
+      if (file.copy.startsWith(`${root}${path.sep}`)) file.copy = quarantine + file.copy.slice(root.length);
+    }
+    return true;
+  }
+
+  // Wizard (#1215, third round): bring the taken-over warm copy at `quarantine` up to date with the stopped app's data
+  // at `root`, where it is. The result is the same exact copy the full copy makes (same files, folders, links and
+  // modes; nothing else): an unchanged file (same inode, size, modification and change time as when the warm copy
+  // took it) is left as it is, a changed big file is brought up to date block by block, a changed or new file is
+  // copied, and anything in the copy the data no longer holds is removed. Like the full copy, folders are opened
+  // without following links and only through their own handle, and a file linked from outside the data is refused.
+  // Big files are brought up to date alongside the walk, so a long one never holds up the rest.
+  private async refreshWarmCopy(root: string, quarantine: string, filter: fs.CopyOptions['filter'] | undefined, warm: WarmCopy): Promise<void> {
+    const counts = warm.counts ?? noCounts();
+    const bigFiles = pLimit(BIG_FILES_AT_ONCE);
+    const jobs: Promise<void>[] = [];
+    const waiting = new Set<Promise<boolean>>();
+    let internalLinks: Map<string, number> | undefined;
+    const folderFlags = fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK | (fs.constants.O_DIRECTORY ?? 0);
+    const fileFlags = fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK;
+    const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
+    const remove = (target: string) => fs.rmSync(target, { recursive: true, force: true });
+    // Open a regular file of the data without following a link, and make sure it is still the file the walk saw.
+    const openFile = (where: string, seen: fs.BigIntStats) => {
+      const fd = fs.openSync(where, fileFlags);
+      const now = fs.fstatSync(fd, { bigint: true });
+      if (!now.isFile() || now.ino !== seen.ino || now.dev !== seen.dev) {
+        fs.closeSync(fd);
+        throw new Error('Backup contains unsupported file types');
+      }
+      return fd;
+    };
+
+    // Returns false when the folder is not part of the copy (left out, or gone since it was listed).
+    const walk = async (folder: string, filterSource: string, destination: string, top: boolean): Promise<boolean> => {
+      let fd: number;
+      try {
+        fd = fs.openSync(folder, folderFlags);
+      } catch (error) {
+        if (!top && code(error) === 'ENOENT') return false;
+        if (code(error) === 'ELOOP' || code(error) === 'ENOTDIR') throw new Error('Backup contains unsupported file types');
+        throw error;
+      }
+      try {
+        const stats = fs.fstatSync(fd, { bigint: true });
+        if (!stats.isDirectory()) throw new Error('Backup contains unsupported file types');
+        const handle = `/proc/self/fd/${fd}`;
+        // A folder the first warm pass copied whole, unchanged since: its copy holds exactly its entries then, so
+        // neither it nor its copy is listed again (#1215: Messenger keeps each of its ~16,000 media files in a folder).
+        const known = warm.folders?.get(filterSource);
+        const unchanged = known !== undefined && sameStats(known.stats, exactStats(stats));
+        let copied: Map<string, fs.Dirent> | undefined;
+        let listed: { name: string; folder: boolean }[];
+        if (unchanged) {
+          listed = known.entries;
+        } else {
+          if (!top && this.leftOut(handle)) return false;
+          // The copy's folder: made when missing, and writable while it is brought up to date (its own mode comes last).
+          let made: fs.Stats | null = null;
+          try {
+            made = fs.lstatSync(destination);
+          } catch {}
+          if (made && !made.isDirectory()) {
+            remove(destination);
+            made = null;
+          }
+          if (!made) fs.mkdirSync(destination, { recursive: true });
+          else if ((made.mode & 0o700) !== 0o700) fs.chmodSync(destination, 0o700);
+          copied = new Map(made ? fs.readdirSync(destination, { withFileTypes: true }).map((entry) => [entry.name, entry] as const) : []);
+          listed = [];
+          for (const entry of fs.readdirSync(handle, { withFileTypes: true })) {
+            // Sockets are runtime state, never copied (as in the full copy).
+            if (!entry.isSocket()) listed.push({ name: entry.name, folder: entry.isDirectory() });
+          }
+        }
+
+        const keep = new Set<string>();
+        const folders: string[] = [];
+        for (const entry of listed) {
+          const childSource = path.join(filterSource, entry.name);
+          const childDestination = path.join(destination, entry.name);
+          if (filter && !(await filter(childSource, childDestination))) continue;
+          await this.yieldNow();
+          if (entry.folder) {
+            folders.push(entry.name);
+            continue;
+          }
+          const where = path.join(handle, entry.name);
+          let seen: fs.BigIntStats;
+          try {
+            seen = fs.lstatSync(where, { bigint: true });
+          } catch (error) {
+            if (code(error) === 'ENOENT') continue;
+            throw error;
+          }
+          if (seen.isSocket()) continue;
+          const old = copied?.get(entry.name);
+          if (seen.isSymbolicLink()) {
+            // An unchanged folder's copy never holds a link (the warm copy makes none) under this name.
+            if (old) remove(childDestination);
+            const target = fs.readlinkSync(where);
+            try {
+              fs.symlinkSync(target, childDestination);
+            } catch (error) {
+              if (code(error) !== 'EEXIST') throw error;
+              remove(childDestination);
+              fs.symlinkSync(target, childDestination);
+            }
+            keep.add(entry.name);
+            continue;
+          }
+          if (seen.isDirectory()) {
+            folders.push(entry.name);
+            continue;
+          }
+          if (!seen.isFile()) throw new Error('Backup contains unsupported file types');
+          keep.add(entry.name);
+
+          const record = warm.files.get(childSource);
+          if (record) warm.files.delete(childSource);
+          // A recorded copy is where the warm copy left it (it moves a copy only together with its record).
+          const recordHere = record !== undefined && record.copy === childDestination && (copied === undefined || old?.isFile() === true);
+          if (seen.nlink > 1n) {
+            internalLinks ??= await this.internalHardLinks(root, filter, quarantine);
+            if (internalLinks.get(`${Number(seen.dev)}:${Number(seen.ino)}`) !== Number(seen.nlink)) {
+              throw new Error('Backup contains unsupported file types');
+            }
+          } else if (recordHere && record.stats && sameStats(record.stats, exactStats(seen))) {
+            counts.kept += 1;
+            continue;
+          }
+
+          const started = Date.now();
+          if (seen.nlink === 1n && seen.size >= SYNC_MIN_BYTES) {
+            // A big file: its copy here, or its copy under the name the app gave it before (Postgres WAL), is the base.
+            const base = recordHere && record.blocks ? record : this.takeRenamed(warm, seen, childDestination, true);
+            if (!base && old) remove(childDestination);
+            while (waiting.size >= BIG_FILES_WAITING) await Promise.race(waiting);
+            const sourceFd = openFile(where, seen);
+            const job = bigFiles(async () => {
+              try {
+                if (base) {
+                  const mode = Number(seen.mode & 0o7777n);
+                  counts.bytesWritten += base.blocks
+                    ? (await this.syncFileFromHandle(sourceFd, childDestination, mode, true, base.blocks)).written
+                    : await this.syncAgainstCopy(sourceFd, childDestination, mode);
+                  counts.synced += 1;
+                } else {
+                  await this.copyFileFromHandle(`/proc/self/fd/${sourceFd}`, childDestination, true);
+                  counts.copied += 1;
+                  counts.bytesWritten += Number(seen.size);
+                }
+                noteSlow(counts, childSource, started, seen.size);
+              } finally {
+                fs.closeSync(sourceFd);
+              }
+            });
+            jobs.push(job);
+            const settled: Promise<boolean> = job.then(
+              (): boolean => waiting.delete(settled),
+              (): boolean => waiting.delete(settled),
+            );
+            waiting.add(settled);
+            continue;
+          }
+
+          if (old && !old.isFile()) remove(childDestination);
+          const sourceFd = openFile(where, seen);
+          try {
+            await this.copyFileFromHandle(`/proc/self/fd/${sourceFd}`, childDestination, true);
+          } finally {
+            fs.closeSync(sourceFd);
+          }
+          counts.copied += 1;
+          counts.bytesWritten += Number(seen.size);
+          noteSlow(counts, childSource, started, seen.size);
+        }
+
+        for (const name of folders) {
+          const childDestination = path.join(destination, name);
+          const old = copied?.get(name);
+          if (old && !old.isDirectory()) remove(childDestination);
+          if (await walk(path.join(handle, name), path.join(filterSource, name), childDestination, false)) keep.add(name);
+          // A sub-folder now left out (it can't be in an unchanged folder's copy otherwise).
+          else if (!copied) remove(childDestination);
+        }
+        if (copied) {
+          // Whatever the copy holds that the data no longer does (a deleted file, a copy of a file that changed under a
+          // new name, a folder now left out) is not part of the backup.
+          for (const name of copied.keys()) {
+            if (!keep.has(name)) remove(path.join(destination, name));
+          }
+          // Keep a folder's own mode (e.g. an app's 0700 private folder), as the full copy does. An unchanged folder's
+          // copy already has it.
+          fs.chmodSync(destination, Number(stats.mode & 0o7777n));
+        }
+        return true;
+      } finally {
+        try {
+          fs.closeSync(fd);
+        } catch {}
+      }
+    };
+
+    // Every big file that started is waited for (each holds its source open) before the copy fails or ends.
+    const walked = await walk(root, root, quarantine, true).then(
+      () => undefined,
+      (error: unknown) => ({ error }),
+    );
+    const done = await Promise.allSettled(jobs);
+    if (walked) throw walked.error;
+    const failed = done.find((result): result is PromiseRejectedResult => result.status === 'rejected');
+    if (failed) throw failed.reason;
+  }
+
+  // Wizard (#1215, third round): bring the copy at `destination` up to date with the open source, block by block,
+  // comparing each block with the copy itself (no digests to compute while the app is stopped). Only changed blocks
+  // are written, and the copy is cut to the source's length. Returns the bytes written.
+  private async syncAgainstCopy(sourceFd: number, destination: string, mode: number): Promise<number> {
+    const target = await fs.promises.open(destination, fs.constants.O_RDWR | fs.constants.O_NOFOLLOW);
+    try {
+      const chunk = Buffer.allocUnsafe(SYNC_READ_BYTES);
+      const copy = Buffer.allocUnsafe(SYNC_READ_BYTES);
+      let offset = 0;
+      let written = 0;
+      for (;;) {
+        // Read the source and the copy at once (#1215: one after the other, waiting on each, took seconds per GB).
+        const [bytesRead, copyRead] = await Promise.all([fillAt(sourceFd, chunk, offset), fillFrom(target, copy, offset)]);
+        if (bytesRead === 0) break;
+        // Most of a big file is unchanged: compare the whole chunk first, then block by block, and write each run of
+        // changed blocks at once.
+        if (copyRead !== bytesRead || !chunk.subarray(0, bytesRead).equals(copy.subarray(0, bytesRead))) {
+          let run = -1;
+          const flush = async (until: number) => {
+            let done = run;
+            while (done < until) {
+              const { bytesWritten } = await target.write(chunk, done, until - done, offset + done);
+              done += bytesWritten;
+            }
+            written += until - run;
+            run = -1;
+          };
+          for (let block = 0; block < bytesRead; block += SYNC_BLOCK_BYTES) {
+            const end = Math.min(block + SYNC_BLOCK_BYTES, bytesRead);
+            const changed = end > copyRead || !chunk.subarray(block, end).equals(copy.subarray(block, end));
+            if (changed && run < 0) run = block;
+            else if (!changed && run >= 0) await flush(block);
+          }
+          if (run >= 0) await flush(bytesRead);
+        }
+        offset += bytesRead;
+      }
+      await target.truncate(offset);
+      await target.chmod(mode);
+      return written;
     } finally {
       await target.close().catch(() => undefined);
     }

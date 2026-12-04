@@ -179,7 +179,8 @@ export class BackupManager implements OnModuleInit {
                 path.join(contentDirectory, 'app-data'),
                 'app data',
                 appDataFilter,
-                options.prestage ? { warm, move: true } : undefined,
+                // #1215 (third round): the app data copy is checked below, once the app runs again.
+                options.prestage ? { warm, move: true, checkLater: true } : undefined,
               );
 
               await manager.archiveFiles.stageBackupDirectory(appInstalledDir, path.join(contentDirectory, 'app'), 'app files', copyFilter);
