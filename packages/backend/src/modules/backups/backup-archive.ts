@@ -1,10 +1,10 @@
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pLimit } from '@/common/helpers/file-helpers';
 import type { ArchiveEntry } from '@/core/archive/archive.service';
 import type { FilesystemService } from '@/core/filesystem/filesystem.service';
 import type { LoggerService } from '@/core/logger/logger.service';
+import { digestPool, sharedChunk } from './page-digests';
 
 export const migrationMetadataFilename = 'runtipi-migrations.json';
 
@@ -67,11 +67,6 @@ const readAt = (fd: number, buffer: Buffer, offset: number, length: number, posi
   new Promise<number>((resolve, reject) =>
     fs.read(fd, buffer, offset, length, position, (error, bytesRead) => (error ? reject(error) : resolve(bytesRead))),
   );
-// Wizard (#1215, third round): a block's digest in one call where Node has it (no hash object per 8 KiB block: the
-// stopped copy digests every block of a changed database file).
-const oneShot = (crypto as { hash?: (algorithm: string, data: Buffer, encoding: 'buffer') => Buffer }).hash;
-const blockDigest = (block: Buffer): Buffer =>
-  (oneShot ? oneShot('sha256', block, 'buffer') : crypto.createHash('sha256').update(block).digest()).subarray(0, DIGEST_BYTES);
 // Wizard (#1215, third round): fill `buffer` from `position` (a short read mid-file would shift every later block).
 const fillAt = async (fd: number, buffer: Buffer, position: number) => {
   let filled = 0;
@@ -82,19 +77,18 @@ const fillAt = async (fd: number, buffer: Buffer, position: number) => {
   }
   return filled;
 };
+// Wizard (#1215, third round): a short run of changed pages (a database page here and there) is written right away:
+// thousands of scattered 8 KiB writes, each waiting on the thread pool, took a second per file while the app was
+// stopped. Long runs (a new file's whole chunks) still go through the thread pool, so the API is never held up.
+const SHORT_WRITE_BYTES = 64 * 1024;
+const writeRun = async (target: fs.promises.FileHandle, chunk: Buffer, from: number, length: number, position: number) =>
+  length <= SHORT_WRITE_BYTES
+    ? fs.writeSync(target.fd, chunk, from, length, position)
+    : (await target.write(chunk, from, length, position)).bytesWritten;
 // A read started ahead fails where it is waited for, never as an unhandled rejection in between.
 const ahead = <T>(promise: Promise<T>): Promise<T> => {
   promise.catch(() => undefined);
   return promise;
-};
-const fillFrom = async (file: fs.promises.FileHandle, buffer: Buffer, position: number) => {
-  let filled = 0;
-  while (filled < buffer.length) {
-    const { bytesRead } = await file.read(buffer, filled, buffer.length - filled, position + filled);
-    if (bytesRead === 0) break;
-    filled += bytesRead;
-  }
-  return filled;
 };
 type Limit = ReturnType<typeof pLimit>;
 const exactStats = (stats: fs.BigIntStats): ExactStats => ({
@@ -289,11 +283,12 @@ export class BackupArchive {
     const started = Date.now();
     let linksDone = started;
     let copyDone = started;
+    let inPlace = false;
     try {
       // Wizard (#1215, third round): the warm copy becomes the copy, whole, and is brought up to date where it is.
       // Moving each of Messenger's ~22,000 files into a new folder one by one, and checking hard links up front, kept
       // it stopped for seconds of work that does not depend on what changed.
-      const inPlace = options?.warm && options.move ? this.takeOverWarmCopy(options.warm, quarantine) : false;
+      inPlace = options?.warm && options.move ? this.takeOverWarmCopy(options.warm, quarantine) : false;
       if (inPlace && options?.warm) {
         options.warm.counts = noCounts();
         linksDone = Date.now();
@@ -318,7 +313,9 @@ export class BackupArchive {
       throw new Error('Backup contains unsupported file types');
     }
 
-    if (!options?.checkLater) await this.validateRestoreDirectory(quarantine, { allowSymlinks: true, rejectHardLinks: true });
+    // A copy brought up to date in place holds only what refreshWarmCopy made itself (plain files with one name, folders
+    // and links); its check is left to the caller like `checkLater`'s (BackupManager checks before it archives).
+    if (!options?.checkLater && !inPlace) await this.validateRestoreDirectory(quarantine, { allowSymlinks: true, rejectHardLinks: true });
     if (options?.warm?.counts) {
       // Wizard (#1215): where the stopped time of an update's backup goes, in the update's log.
       const s = (from: number, to: number) => `${(to - from) / 1000} s`;
@@ -719,7 +716,7 @@ export class BackupArchive {
     try {
       // Wizard (#1215, third round): the next chunk is read while this one is digested, and each run of changed blocks
       // is written at once (one read, digest and write after the other took seconds per GB while the app was stopped).
-      const chunks = [Buffer.allocUnsafe(SYNC_READ_BYTES), Buffer.allocUnsafe(SYNC_READ_BYTES)];
+      const chunks = [sharedChunk(SYNC_READ_BYTES), sharedChunk(SYNC_READ_BYTES)];
       const digests: Buffer[] = [];
       let offset = 0;
       let written = 0;
@@ -736,17 +733,18 @@ export class BackupArchive {
         const flush = async (until: number) => {
           let done = run;
           while (done < until) {
-            const { bytesWritten } = await target.write(chunk, done, until - done, offset + done);
-            done += bytesWritten;
+            done += await writeRun(target, chunk, done, until - done, offset + done);
           }
           written += until - run;
           run = -1;
         };
+        // The pages' digests come from worker threads while the next chunk is read.
+        const chunkDigests = await digestPool.digests(chunk, bytesRead, SYNC_BLOCK_BYTES, DIGEST_BYTES);
+        digests.push(Buffer.from(chunkDigests));
         for (let block = 0; block < bytesRead; block += SYNC_BLOCK_BYTES) {
-          const end = Math.min(block + SYNC_BLOCK_BYTES, bytesRead);
-          const digest = blockDigest(chunk.subarray(block, end));
+          const index = block / SYNC_BLOCK_BYTES;
+          const digest = chunkDigests.subarray(index * DIGEST_BYTES, (index + 1) * DIGEST_BYTES);
           const at = ((offset + block) / SYNC_BLOCK_BYTES) * DIGEST_BYTES;
-          digests.push(digest);
           const same = known !== undefined && at + DIGEST_BYTES <= known.length && digest.equals(known.subarray(at, at + DIGEST_BYTES));
           if (!same && run < 0) run = block;
           else if (same && run >= 0) await flush(block);
@@ -943,9 +941,7 @@ export class BackupArchive {
               try {
                 if (base) {
                   const mode = Number(seen.mode & 0o7777n);
-                  counts.bytesWritten += base.blocks
-                    ? (await this.syncFileFromHandle(sourceFd, childDestination, mode, true, base.blocks)).written
-                    : await this.syncAgainstCopy(sourceFd, childDestination, mode);
+                  counts.bytesWritten += (await this.syncFileFromHandle(sourceFd, childDestination, mode, true, base.blocks)).written;
                   counts.synced += 1;
                 } else {
                   await this.copyFileFromHandle(`/proc/self/fd/${sourceFd}`, childDestination, true);
@@ -1013,51 +1009,6 @@ export class BackupArchive {
     if (walked) throw walked.error;
     const failed = done.find((result): result is PromiseRejectedResult => result.status === 'rejected');
     if (failed) throw failed.reason;
-  }
-
-  // Wizard (#1215, third round): bring the copy at `destination` up to date with the open source, block by block,
-  // comparing each block with the copy itself (no digests to compute while the app is stopped). Only changed blocks
-  // are written, and the copy is cut to the source's length. Returns the bytes written.
-  private async syncAgainstCopy(sourceFd: number, destination: string, mode: number): Promise<number> {
-    const target = await fs.promises.open(destination, fs.constants.O_RDWR | fs.constants.O_NOFOLLOW);
-    try {
-      const chunk = Buffer.allocUnsafe(SYNC_READ_BYTES);
-      const copy = Buffer.allocUnsafe(SYNC_READ_BYTES);
-      let offset = 0;
-      let written = 0;
-      for (;;) {
-        // Read the source and the copy at once (#1215: one after the other, waiting on each, took seconds per GB).
-        const [bytesRead, copyRead] = await Promise.all([fillAt(sourceFd, chunk, offset), fillFrom(target, copy, offset)]);
-        if (bytesRead === 0) break;
-        // Most of a big file is unchanged: compare the whole chunk first, then block by block, and write each run of
-        // changed blocks at once.
-        if (copyRead !== bytesRead || !chunk.subarray(0, bytesRead).equals(copy.subarray(0, bytesRead))) {
-          let run = -1;
-          const flush = async (until: number) => {
-            let done = run;
-            while (done < until) {
-              const { bytesWritten } = await target.write(chunk, done, until - done, offset + done);
-              done += bytesWritten;
-            }
-            written += until - run;
-            run = -1;
-          };
-          for (let block = 0; block < bytesRead; block += SYNC_BLOCK_BYTES) {
-            const end = Math.min(block + SYNC_BLOCK_BYTES, bytesRead);
-            const changed = end > copyRead || !chunk.subarray(block, end).equals(copy.subarray(block, end));
-            if (changed && run < 0) run = block;
-            else if (!changed && run >= 0) await flush(block);
-          }
-          if (run >= 0) await flush(bytesRead);
-        }
-        offset += bytesRead;
-      }
-      await target.truncate(offset);
-      await target.chmod(mode);
-      return written;
-    } finally {
-      await target.close().catch(() => undefined);
-    }
   }
 
   private describeCounts(counts: CopyCounts): string {
