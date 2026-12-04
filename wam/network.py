@@ -1149,6 +1149,21 @@ def _run(docker: list[str], *args, check: bool = True, timeout: int = 60) -> sub
     return p
 
 
+def _inspect_present(docker: list[str], cmd: list[str], ids: list[str]) -> list:
+    """`docker <cmd> <ids>` for objects listed a moment ago. One that was removed in between (a container recreated
+    by an app update running at the same time) is skipped instead of failing the whole observation: Docker still
+    prints the objects it found and exits 1 with "no such object" for the vanished ones. Any other error raises."""
+    p = _run(docker, *cmd, *ids, check=False)
+    if p.returncode:
+        errs = [ln for ln in (p.stderr or "").splitlines() if ln.strip()]
+        if not errs or not all("no such" in ln.lower() for ln in errs):
+            raise NetworkError(f"docker {' '.join((cmd + ids)[:3])}: {(p.stderr or p.stdout).strip()[:300]}")
+    try:
+        return json.loads(p.stdout or "[]")
+    except ValueError as e:
+        raise NetworkError(f"docker {' '.join(cmd)}: unreadable output ({e})") from e
+
+
 def observe(docker: list[str], store: str = "wizardapps") -> dict:
     """Live state: every Docker network (name -> {labels, subnets, internal}) and every Runtipi app container
     (urn, service, running, networks -> aliases)."""
@@ -1156,14 +1171,14 @@ def observe(docker: list[str], store: str = "wizardapps") -> dict:
     ids = p.stdout.split()
     networks = {}
     if ids:
-        for n in json.loads(_run(docker, "network", "inspect", *ids).stdout or "[]"):
+        for n in _inspect_present(docker, ["network", "inspect"], ids):
             networks[n["Name"]] = {"labels": n.get("Labels") or {}, "internal": bool(n.get("Internal")),
                                    "subnets": [c.get("Subnet") for c in (n.get("IPAM") or {}).get("Config") or [] if c.get("Subnet")],
                                    "containers": sorted((v or {}).get("Name", k) for k, v in (n.get("Containers") or {}).items())}
     p = _run(docker, "ps", "-aq", "--filter", "label=runtipi.appurn")
     containers = []
     if p.stdout.split():
-        for c in json.loads(_run(docker, "inspect", *p.stdout.split()).stdout or "[]"):
+        for c in _inspect_present(docker, ["inspect"], p.stdout.split()):
             labels = (c.get("Config") or {}).get("Labels") or {}
             nets = ((c.get("NetworkSettings") or {}).get("Networks") or {})
             containers.append({
