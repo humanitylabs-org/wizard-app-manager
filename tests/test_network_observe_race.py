@@ -47,6 +47,27 @@ def test_network_removed_between_ls_and_inspect_is_skipped(monkeypatch):
     assert list(network.observe(["docker"])["networks"]) == ["files_wizardapps_network"]
 
 
+def test_network_removed_real_docker_wording_is_skipped(monkeypatch):
+    # Real Docker (29.x) words a vanished network as "Error response from daemon: network <id> not found".
+    nets = [{"Name": "files_wizardapps_network", "Labels": {}, "IPAM": {"Config": [{"Subnet": "10.1.0.0/24"}]}}]
+    _fake(monkeypatch, [
+        (["network", "ls"], (0, "n1\na959c8e1dfcc\n", "")),
+        (["network", "inspect"], (1, json.dumps(nets), "Error response from daemon: network a959c8e1dfcc not found\n")),
+        (["ps"], (0, "", "")),
+    ])
+    assert list(network.observe(["docker"])["networks"]) == ["files_wizardapps_network"]
+
+
+def test_not_found_for_something_else_still_fails(monkeypatch):
+    _fake(monkeypatch, [
+        (["network", "ls"], (0, "", "")),
+        (["ps"], (0, "aaaaaaaaaaaa\n", "")),
+        (["inspect"], (1, "", "Error response from daemon: context not found\n")),
+    ])
+    with pytest.raises(network.NetworkError):
+        network.observe(["docker"])
+
+
 def test_other_inspect_errors_still_fail(monkeypatch):
     _fake(monkeypatch, [
         (["network", "ls"], (0, "", "")),
