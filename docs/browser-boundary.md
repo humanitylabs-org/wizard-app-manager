@@ -97,10 +97,14 @@ origin, so the shell seals it), it is checked like any app.
   `state.json`). When an app would open blank the boundary is switched back off (blocks removed, the shell and the
   Agent Service recreated, `wam serve` restarted), the choice is forgotten and the reason held as above; a box that
   was already on before the run also gets one Notifications line saying apps open the old way again.
-- **Switched on:** the owner gets one Notifications line saying apps now open in a sealed window and that
-  `wam browser-boundary off` is the way back (`"told": true` in `state.json`; retried on later runs until taken).
+- **Switched on:** a box switched on as an existing box (`"why": "existing box"`) gets one Notifications line saying
+  apps now open in a sealed window and that, if an app ever looks blank, the owner can tell their Wizard (`"told": true`
+  in `state.json`; retried on later runs until taken). A box switched on as a new box never had apps open the old
+  way, so it gets no note: `"told": true` is recorded straight away (WAM#1280). Owner-facing notes never name a `wam`
+  command; the agent finds `wam browser-boundary off` in `wam --help`.
 - **An app installed or updated on a box with the boundary on** is checked; one that would open blank is named in
-  the install/update result (`browser_boundary.opens_blank`) and in one Notifications line with the way back. This
+  the install/update result (`browser_boundary.opens_blank`, `way_back`: `wam browser-boundary off` for the agent) and
+  in one Notifications line saying the owner can tell their Wizard. This
   never switches the boundary off by itself: an app must not be able to lower the wall by failing on purpose.
 - **The owner's own `wam browser-boundary on|off`** is never undone; `on` lists any app that would open blank
   (`would_open_blank`). Either clears `held.json`.

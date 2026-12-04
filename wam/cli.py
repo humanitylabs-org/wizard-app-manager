@@ -2026,10 +2026,12 @@ def settle_existing_browser_boundary(c: Config, rt, before) -> dict | None:
 
 
 _BOUNDARY_QUIET = False   # set while `wam bootstrap` runs: it checks every app window once, at its end
+# Owner-facing words: plain, never a command (WAM#1280). The agent finds `wam browser-boundary off` in `wam --help`;
+# the owner only needs to know who to ask.
 BOUNDARY_ON_NOTE = ("Apps now open in a sealed window",
                     "Your Wizard now opens each app in its own sealed window, so an app can't act as you anywhere else "
-                    "in Wizard. Every app on this Wizard was checked and opens in it. If an app ever looks blank, ask "
-                    "your Wizard to run `wam browser-boundary off` to open apps the old way again.")
+                    "in Wizard. Every app on this Wizard was checked and opens in it. If an app ever looks blank, tell "
+                    "your Wizard and it can switch the sealed windows off, so apps open the old way again.")
 
 
 def _boundary_core(c: Config) -> set:
@@ -2046,9 +2048,15 @@ def boundary_app_check(c: Config, only=None, wait_s: float = 0) -> dict:
 
 
 def tell_boundary_on(c: Config) -> bool:
-    """Once, in plain words, with the way back (WAM#1043). Retried on later installer runs until Notifications took it."""
+    """Once, in plain words, with the way back (WAM#1043). Retried on later installer runs until Notifications took it.
+    Only a box that ran Wizard before it was switched on hears it: a box the installer switched on as a new box has no
+    "before" to compare to, so it is recorded as told without a note (WAM#1280)."""
     from . import app_updates, browser_boundary as bb
-    if bb.state(c.home).get("told"):
+    st = bb.state(c.home)
+    if st.get("told"):
+        return True
+    if st.get("why") == "new box":
+        bb.note_state(c.home, told=True)
         return True
     if app_updates._notify(c, *BOUNDARY_ON_NOTE, required=True):
         bb.note_state(c.home, told=True)
@@ -2115,8 +2123,8 @@ def boundary_after_app(c: Config, app_id: str, verb: str = "installed") -> dict 
           file=sys.stderr)
     app_updates._notify(c, f"{b['name']} may open blank",
                         f"{b['name']} was {verb}, but its page doesn't load inside Wizard's sealed app windows, so it "
-                        "may open as a blank window until its maker fixes it. To open apps the old way meanwhile, ask "
-                        "your Wizard to run `wam browser-boundary off`.")
+                        "may open as a blank window until its maker fixes it. If you need it meanwhile, tell your "
+                        "Wizard and it can switch the sealed windows off, so apps open the old way again.")
     return {"opens_blank": True, "why": b["why"], "way_back": "wam browser-boundary off"}
 
 

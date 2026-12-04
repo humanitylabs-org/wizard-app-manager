@@ -381,7 +381,8 @@ def test_an_existing_box_stays_off_while_an_app_would_open_blank_and_follows_onc
     assert out["browser_boundary"]["on"] is True and out["browser_boundary"]["why"] == "existing box"
     assert sorted(recreated) == ["wizard-agent-service", "wizard-ux"]
     assert bb.held(c.home) is None and bb.state(c.home)["checked"] and bb.state(c.home)["told"] is True
-    assert [t for t, _ in told] == [cli.BOUNDARY_ON_NOTE[0]] and "wam browser-boundary off" in told[0][1]
+    assert [t for t, _ in told] == [cli.BOUNDARY_ON_NOTE[0]]
+    assert "tell your Wizard" in told[0][1] and "wam " not in told[0][1]   # plain words, never a command (WAM#1280)
     cli.bootstrap(c)
     assert len(told) == 1   # once
 
@@ -415,13 +416,27 @@ def test_a_new_box_whose_default_app_would_open_blank_ends_off(monkeypatch, tmp_
     assert not told   # a new box was never on for its owner: nothing to explain
 
 
-def test_a_new_box_whose_apps_open_stays_on_and_tells_the_owner(monkeypatch, tmp_path, apps):
+def test_a_new_box_whose_apps_open_stays_on_without_an_upgrade_note(monkeypatch, tmp_path, apps):
+    # WAM#1280: a fresh box never opened apps the old way, so its Inbox gets no "Apps now open in a sealed window"
     apps("files", "cors", "Files")
     c, recreated, told = _box(monkeypatch, tmp_path)
     monkeypatch.setattr(cli, "installed_ids", lambda rt: set())
     out = cli.bootstrap(c)
     assert out["browser_boundary"] == {"on": True, "why": "new box"}
-    assert bb.box_on(c.home) and bb.state(c.home)["checked"] and [t for t, _ in told] == [cli.BOUNDARY_ON_NOTE[0]]
+    assert bb.box_on(c.home) and bb.state(c.home)["checked"] and bb.state(c.home)["told"] is True
+    assert not told
+    cli.bootstrap(c)   # later installer runs (updates) don't send it either
+    assert not told
+
+
+def test_a_new_box_from_an_earlier_release_whose_note_was_still_pending_gets_none(monkeypatch, tmp_path, apps):
+    # switched on and checked as a new box, but Notifications never took the note (no `told`): no late upgrade note
+    apps("files", "cors", "Files")
+    c, recreated, told = _box(monkeypatch, tmp_path)
+    bb.set_box(c.home, c.runtipi_root, cli.STORE, ["wizard-ux", "wizard-agent-service"], True, why="new box")
+    bb.note_state(c.home, checked=1)
+    cli.bootstrap(c)
+    assert not told and bb.state(c.home)["told"] is True and bb.box_on(c.home)
 
 
 def test_an_owner_choice_is_never_undone(monkeypatch, tmp_path, apps):
@@ -451,7 +466,7 @@ def test_installing_an_app_that_would_open_blank_on_a_box_with_the_boundary_on_t
     bb.set_box(c.home, c.runtipi_root, cli.STORE, [], True)
     got = cli.boundary_after_app(c, "tg-style")
     assert got["opens_blank"] is True and got["way_back"] == "wam browser-boundary off"
-    assert told[0][0] == "TG style may open blank" and "wam browser-boundary off" in told[0][1]
+    assert told[0][0] == "TG style may open blank" and "tell your Wizard" in told[0][1] and "wam " not in told[0][1]
     assert bb.box_on(c.home)   # never lowered by an app
     apps("tg-style", "cors", "TG style")
     assert cli.boundary_after_app(c, "tg-style", "updated") is None
