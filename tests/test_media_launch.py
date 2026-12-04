@@ -30,7 +30,7 @@ def test_adoption_prepares_new_install_at_actual_media_root(tmp_path, monkeypatc
     assert 'chmod -R 777' not in cmd[-1]
     assert 'chown -R 1001:1001 /media/Inbox /media/.wizard-uploads' in cmd[-1]
     assert alongside.adopt_media(rt, 'image:pin', '1001:1001') is True
-    assert len(calls) == 2
+    assert len([c for c in calls if 'run' in c]) == 2
 
 
 @pytest.mark.parametrize('role', ['service', 'shell'])

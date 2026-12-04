@@ -331,17 +331,26 @@ elif [ "${WIZARD_MODE:-fresh}" = "alongside" ]; then
   # Active threads use the supported Hermes HTTP session reader. Keep archive/database sharing opt-in.
   # `wam alongside` also recreates connection apps (ChatGPT, Claude) whose agent address changed or whose running
   # containers still hold an old one (e.g. after a tailnet move); one it could not restart is reported.
-  if ! al_out="$("$HOME/.local/bin/wam" alongside ${WIZARD_SHELL_PORT:+--shell-port "$WIZARD_SHELL_PORT"})"; then
-    FAILED+=("could not record alongside mode (wam alongside)")
+  # Its stderr is kept so a failure says why (wizard-os#1251: the report only said "could not record alongside mode").
+  al_err="$(mktemp)"
+  if ! al_out="$("$HOME/.local/bin/wam" alongside ${WIZARD_SHELL_PORT:+--shell-port "$WIZARD_SHELL_PORT"} 2>"$al_err")"; then
+    al_why="$(grep -v '^[[:space:]]*$' "$al_err" | tail -n 1 | cut -c1-240)"
+    FAILED+=("could not record alongside mode (wam alongside)${al_why:+: $al_why}")
   else
+    # Folder hand-overs it could not do (a failed download, Docker) don't stop the update: the next run retries them.
     al_rec="$(printf '%s' "$al_out" | python3 -c 'import json,sys
-r = json.load(sys.stdin).get("recreated") or {}
+d = json.load(sys.stdin)
+r = d.get("recreated") or {}
 print(", ".join(a for a, v in r.items() if v == "recreated"))
-print("; ".join(f"{a} ({v})" for a, v in r.items() if str(v).startswith("error")))' 2>/dev/null || true)"
+print("; ".join(f"{a} ({v})" for a, v in r.items() if str(v).startswith("error")))
+print("; ".join(str(w).replace("\n", " ") for w in d.get("warnings") or []))' 2>/dev/null || true)"
     [ -z "$(printf '%s\n' "$al_rec" | sed -n 1p)" ] || echo "Restarted with the current agent address: $(printf '%s\n' "$al_rec" | sed -n 1p)"
     al_bad="$(printf '%s\n' "$al_rec" | sed -n 2p)"
     [ -z "$al_bad" ] || DEGRADED+=("these apps still run with an old agent address, so signing in through them may not reach your agent: $al_bad (fix: wam app restart <app>)")
+    al_warn="$(printf '%s\n' "$al_rec" | sed -n 3p)"
+    [ -z "$al_warn" ] || DEGRADED+=("alongside mode is recorded, but a folder hand-over did not run (tried again on the next update): $al_warn")
   fi
+  cat "$al_err" >&2; rm -f "$al_err"
   # One plugin pin for every mode (wam.agent_link.plugin_ref): the release's Agent Service commit, as on fresh boxes.
   # Without it `wizard link` reinstalled the commit the box was first linked with, so the plugin never moved
   # forward while the apps that read it did ("Hermes plugin wizard-os >=0.4.0 required").
