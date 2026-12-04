@@ -731,4 +731,24 @@ describe('BackupArchive Linux filesystem security', () => {
       await fs.promises.rm(rootDir, { recursive: true, force: true });
     }
   });
+  // Codex P2 on #1215: a warm copy that fills the disk is removed whole, so the stopped copy gets the space back.
+  it.runIf(process.platform === 'linux')('drops the whole warm copy when the disk fills up', async () => {
+    const rootDir = await fs.promises.mkdtemp('/tmp/runtipi-backup-sync-');
+    const source = path.join(rootDir, 'app-data');
+    const logger = createLogger();
+    const manager = new BackupArchive(new FilesystemService(logger), logger);
+    try {
+      await writeFile(path.join(source, 'small.txt'), 'small');
+      await fs.promises.writeFile(path.join(source, 'big.db'), crypto.randomBytes(2 * 1024 * 1024));
+      vi.spyOn(manager as unknown as { syncFileFromHandle: () => Promise<never> }, 'syncFileFromHandle').mockRejectedValue(
+        Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }),
+      );
+
+      await expect(manager.prestageBackupDirectory(source, path.join(rootDir, 'warm'))).resolves.toBeUndefined();
+      await expect(fs.promises.access(path.join(rootDir, 'warm'))).rejects.toThrow();
+    } finally {
+      vi.restoreAllMocks();
+      await fs.promises.rm(rootDir, { recursive: true, force: true });
+    }
+  });
 });

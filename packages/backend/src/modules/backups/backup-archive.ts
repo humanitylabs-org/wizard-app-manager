@@ -470,9 +470,17 @@ export class BackupArchive {
               counts.copied += 1;
               counts.bytesWritten += Number(stats.size);
             }
-          } catch {
+          } catch (error) {
+            // A full disk ends the warm copy: prestageBackupDirectory then removes it all, leaving the space to the
+            // stopped copy (Codex P2).
+            const code = (error as NodeJS.ErrnoException).code;
+            if (code === 'ENOSPC' || code === 'EDQUOT') throw error;
             // Best effort per file (#1215): whatever this pass could not copy (a file turned into a folder since the
-            // last pass, a vanished file) is left for the stopped copy, which takes everything not recorded.
+            // last pass, a vanished file) is left for the stopped copy, which takes everything not recorded. A partial
+            // copy is removed so it holds no space.
+            try {
+              fs.unlinkSync(destination);
+            } catch {}
             return;
           }
           noteSlow(counts, filterSource, fileStarted, stats.size);
