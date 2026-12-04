@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
@@ -103,18 +104,19 @@ describe('BackupArchive Linux filesystem security', () => {
     const stageBackupDirectory = (
       manager as unknown as { stageBackupDirectory: (source: string, destination: string, name: string) => Promise<void> }
     ).stageBackupDirectory.bind(manager);
-    const originalOpen = fs.promises.open;
-    const openSpy = vi.spyOn(fs.promises, 'open');
+    // #1215: the walk opens with synchronous calls.
+    const originalOpen = fs.openSync;
+    const openSpy = vi.spyOn(fs, 'openSync');
     let swapped = false;
 
     try {
       await writeFile(path.join(source, 'safe.txt'), 'safe');
       await writeFile(externalFile, 'external');
-      openSpy.mockImplementation(async (file, flags, mode) => {
+      openSpy.mockImplementation((file, flags, mode) => {
         if (!swapped && file === source) {
           swapped = true;
-          await fs.promises.rename(source, movedSource);
-          await fs.promises.symlink(externalDirectory, source);
+          fs.renameSync(source, movedSource);
+          fs.symlinkSync(externalDirectory, source);
         }
         return originalOpen(file, flags, mode);
       });
@@ -168,7 +170,7 @@ describe('BackupArchive Linux filesystem security', () => {
     const copySourceToQuarantine = (
       manager as unknown as { copySourceToQuarantine: (source: string, destination: string) => Promise<void> }
     ).copySourceToQuarantine.bind(manager);
-    const openSpy = vi.spyOn(fs.promises, 'open').mockImplementation(async () => {
+    const openSpy = vi.spyOn(fs, 'openSync').mockImplementation(() => {
       throw Object.assign(new Error('ENXIO: no such device or address'), { code: 'ENXIO' });
     });
 
@@ -191,14 +193,17 @@ describe('BackupArchive Linux filesystem security', () => {
     const destination = path.join(rootDir, 'backup', 'app-data');
     const logger = createLogger();
     const manager = new BackupArchive(new FilesystemService(logger), logger);
-    const originalOpen = fs.promises.open;
+    const originalOpen = fs.openSync;
     const gone = new Set(['state.db-journal', 'tmp-run', 'stale-link']);
-    const openSpy = vi.spyOn(fs.promises, 'open').mockImplementation(async (file, flags, mode) => {
+    const openSpy = vi.spyOn(fs, 'openSync').mockImplementation((file, flags, mode) => {
       const name = path.basename(String(file));
       if (gone.has(name)) {
         // the agent removes it right after the walk listed it
-        const real = await fs.promises.readlink(path.dirname(String(file))).catch(() => path.dirname(String(file)));
-        await fs.promises.rm(path.join(real, name), { recursive: true, force: true });
+        let real = path.dirname(String(file));
+        try {
+          real = fs.readlinkSync(real);
+        } catch {}
+        fs.rmSync(path.join(real, name), { recursive: true, force: true });
       }
       return originalOpen(file, flags, mode);
     });
@@ -281,7 +286,7 @@ describe('BackupArchive Linux filesystem security', () => {
     const destination = path.join(rootDir, 'backup', 'app-data');
     const logger = createLogger();
     const manager = new BackupArchive(new FilesystemService(logger), logger);
-    const originalReaddir = fs.promises.readdir;
+    const originalReaddir = fs.readdirSync;
     let swapped = false;
     const swap = () => {
       if (swapped) return;
@@ -290,8 +295,8 @@ describe('BackupArchive Linux filesystem security', () => {
       fs.symlinkSync(outside, swappedDir);
     };
     // Swap right after the source folder itself is listed (by path or through its handle), before the scan reaches `d`.
-    const readdirSpy = vi.spyOn(fs.promises, 'readdir').mockImplementation((async (...args: Parameters<typeof originalReaddir>) => {
-      const result = await originalReaddir(...args);
+    const readdirSpy = vi.spyOn(fs, 'readdirSync').mockImplementation(((...args: Parameters<typeof originalReaddir>) => {
+      const result = originalReaddir(...args);
       if (!swapped && fs.realpathSync(String(args[0])) === source) swap();
       return result;
     }) as typeof originalReaddir);
@@ -587,6 +592,140 @@ describe('BackupArchive Linux filesystem security', () => {
         await expect(fs.promises.readFile(path.join(destination, `media/${i % 3}/f${i}.bin`), 'utf8')).resolves.toBe(`file ${i}`);
       }
       await expect(fs.promises.readFile(path.join(destination, 'top.txt'), 'utf8')).resolves.toBe('top');
+    } finally {
+      vi.restoreAllMocks();
+      await fs.promises.rm(rootDir, { recursive: true, force: true });
+    }
+  });
+  // wizard-app-manager#1215 (second round): a live database's big files changed while the app stopped (Postgres writes
+  // pages all over its tables at shutdown), and the stopped copy copied each of them again in full: ~90 s for Messenger.
+  it.runIf(process.platform === 'linux')('brings a big changed file up to date in place, writing only the changed pages', async () => {
+    const rootDir = await fs.promises.mkdtemp('/tmp/runtipi-backup-sync-');
+    const source = path.join(rootDir, 'app-data');
+    const destination = path.join(rootDir, 'content', 'app-data');
+    const db = path.join(source, 'pg', 'table');
+    const logger = createLogger();
+    const manager = new BackupArchive(new FilesystemService(logger), logger);
+    const realNow = Date.now();
+    try {
+      await writeFile(path.join(source, 'small.txt'), 'small');
+      await fs.promises.mkdir(path.dirname(db), { recursive: true });
+      await fs.promises.writeFile(db, crypto.randomBytes(3 * 1024 * 1024));
+      const now = vi.spyOn(Date, 'now').mockReturnValue(realNow + 10_000);
+      const warm = await manager.prestageBackupDirectory(source, path.join(rootDir, 'warm'));
+      now.mockRestore();
+      expect(warm?.files.get(db)?.blocks?.length).toBe(((3 * 1024 * 1024) / 8192) * 16);
+
+      // the app changes two pages and grows the file, then stops
+      const handle = await fs.promises.open(db, 'r+');
+      await handle.write(Buffer.from('page one changed'), 0, 16, 100);
+      await handle.write(Buffer.from('page two changed'), 0, 16, 2 * 1024 * 1024 + 5);
+      await handle.write(crypto.randomBytes(3000), 0, 3000, 3 * 1024 * 1024);
+      await handle.close();
+      const copyFile = vi.spyOn(fs.promises, 'copyFile');
+
+      await manager.stageBackupDirectory(source, destination, 'app data', undefined, { warm, move: true });
+
+      expect((await fs.promises.readFile(path.join(destination, 'pg', 'table'))).equals(await fs.promises.readFile(db))).toBe(true);
+      await expect(fs.promises.readFile(path.join(destination, 'small.txt'), 'utf8')).resolves.toBe('small');
+      expect(copyFile.mock.calls.map(([from]) => String(from))).toEqual([]);
+      expect(warm?.counts).toMatchObject({ kept: 1, synced: 1, copied: 0 });
+      expect(warm?.counts?.bytesWritten).toBeLessThanOrEqual(3 * 8192);
+    } finally {
+      vi.restoreAllMocks();
+      await fs.promises.rm(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it.runIf(process.platform === 'linux')('keeps a big file that never stopped changing as a base and syncs it, also when it shrank', async () => {
+    const rootDir = await fs.promises.mkdtemp('/tmp/runtipi-backup-sync-');
+    const source = path.join(rootDir, 'app-data');
+    const destination = path.join(rootDir, 'content', 'app-data');
+    const db = path.join(source, 'live.sqlite');
+    const logger = createLogger();
+    const manager = new BackupArchive(new FilesystemService(logger), logger);
+    try {
+      await writeFile(path.join(source, 'keep.txt'), 'keep');
+      await fs.promises.writeFile(db, crypto.randomBytes(2 * 1024 * 1024 + 123));
+
+      // written just now: never an exact copy, but kept as a base with its page digests
+      const warm = await manager.prestageBackupDirectory(source, path.join(rootDir, 'warm'));
+      expect(warm?.files.get(db)?.stats).toBeUndefined();
+      expect(warm?.files.get(db)?.blocks).toBeDefined();
+
+      await fs.promises.truncate(db, 1024 * 1024 + 7);
+      const handle = await fs.promises.open(db, 'r+');
+      await handle.write(Buffer.from('changed'), 0, 7, 8192 * 3);
+      await handle.close();
+
+      await manager.stageBackupDirectory(source, destination, 'app data', undefined, { warm, move: true });
+
+      expect((await fs.promises.readFile(path.join(destination, 'live.sqlite'))).equals(await fs.promises.readFile(db))).toBe(true);
+      await expect(fs.promises.readFile(path.join(destination, 'keep.txt'), 'utf8')).resolves.toBe('keep');
+      expect(warm?.counts?.synced).toBe(1);
+    } finally {
+      vi.restoreAllMocks();
+      await fs.promises.rm(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  // wizard-app-manager#1215 (second round): a second warm pass failed on any symlink (its first pass had made it), which
+  // threw the whole warm copy away and left everything for the stopped copy.
+  it.runIf(process.platform === 'linux')('repeats a slow warm copy over symlinks and keeps it', async () => {
+    const rootDir = await fs.promises.mkdtemp('/tmp/runtipi-backup-warm-');
+    const source = path.join(rootDir, 'app-data');
+    const destination = path.join(rootDir, 'content', 'app-data');
+    const logger = createLogger();
+    const manager = new BackupArchive(new FilesystemService(logger), logger);
+    const realNow = Date.now();
+    try {
+      await writeFile(path.join(source, 'bridge', 'config.yaml'), 'config');
+      await fs.promises.symlink('config.yaml', path.join(source, 'bridge', 'current.yaml'));
+      // pass 1 takes 10 s (repeat), pass 2 takes 1 s (done)
+      const clock = [realNow + 10_000, realNow + 20_000, realNow + 30_000, realNow + 31_000];
+      vi.spyOn(Date, 'now').mockImplementation(() => clock.shift() ?? realNow + 31_000);
+
+      const warm = await manager.prestageBackupDirectory(source, path.join(rootDir, 'warm'));
+      vi.restoreAllMocks();
+
+      expect(warm).toBeDefined();
+      expect([...(warm?.files.keys() ?? [])]).toEqual([path.join(source, 'bridge', 'config.yaml')]);
+      await manager.stageBackupDirectory(source, destination, 'app data', undefined, { warm, move: true });
+      await expect(fs.promises.readlink(path.join(destination, 'bridge', 'current.yaml'))).resolves.toBe('config.yaml');
+      await expect(fs.promises.readFile(path.join(destination, 'bridge', 'config.yaml'), 'utf8')).resolves.toBe('config');
+    } finally {
+      vi.restoreAllMocks();
+      await fs.promises.rm(rootDir, { recursive: true, force: true });
+    }
+  });
+  // wizard-app-manager#1215: Postgres renames used WAL segments for reuse; each renamed 16 MB segment was copied again in full.
+  it.runIf(process.platform === 'linux')('finds the copy of a big file the app renamed and updates only its changed pages', async () => {
+    const rootDir = await fs.promises.mkdtemp('/tmp/runtipi-backup-sync-');
+    const source = path.join(rootDir, 'app-data');
+    const destination = path.join(rootDir, 'content', 'app-data');
+    const oldName = path.join(source, 'pg_wal', '0001');
+    const newName = path.join(source, 'pg_wal', '0009');
+    const logger = createLogger();
+    const manager = new BackupArchive(new FilesystemService(logger), logger);
+    const realNow = Date.now();
+    try {
+      await fs.promises.mkdir(path.dirname(oldName), { recursive: true });
+      await fs.promises.writeFile(oldName, crypto.randomBytes(2 * 1024 * 1024));
+      const now = vi.spyOn(Date, 'now').mockReturnValue(realNow + 10_000);
+      const warm = await manager.prestageBackupDirectory(source, path.join(rootDir, 'warm'));
+      now.mockRestore();
+
+      await fs.promises.rename(oldName, newName);
+      const handle = await fs.promises.open(newName, 'r+');
+      await handle.write(Buffer.from('new record'), 0, 10, 4096);
+      await handle.close();
+
+      await manager.stageBackupDirectory(source, destination, 'app data', undefined, { warm, move: true });
+
+      expect((await fs.promises.readFile(path.join(destination, 'pg_wal', '0009'))).equals(await fs.promises.readFile(newName))).toBe(true);
+      await expect(fs.promises.readdir(path.join(destination, 'pg_wal'))).resolves.toEqual(['0009']);
+      expect(warm?.counts).toMatchObject({ synced: 1, copied: 0 });
+      expect(warm?.counts?.bytesWritten).toBe(8192);
     } finally {
       vi.restoreAllMocks();
       await fs.promises.rm(rootDir, { recursive: true, force: true });
