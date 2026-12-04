@@ -23,6 +23,16 @@ Expected/observed pins are the installer's recorded readback, not a new Docker
 inspect: the report intentionally does not query container configuration or auth
 stores. Review before sharing. Tests: `python3 -m unittest tests/test_launch_audit_cli.py`.
 
+## Repeat links restart Hermes only when needed
+
+Every WizardOS update relinks an alongside box (`wizard link --restart` in `install.sh`). A repeat link restarts the
+Hermes gateway only while a change it made to what Hermes loads at start (the wizard-os plugin's files, `config.yaml`,
+the `.env`) is not loaded yet: the change is recorded as `unloaded_since` in the link record and counts as loaded once
+the gateway started after it (its `gateway.pid` and `/proc`), whoever restarted it. An update that changes none of
+them leaves the gateway running and says so (`gateway_restart_skipped`); a refused restart (a live chat turn) is tried
+again by the next update (wizard-os#1345: one box got a restart for every For testers release, about 48 in ten
+hours). Tests: `tests/test_link_restart_on_change.py`.
+
 ## Gateway token repair (feature switch, off by default)
 
 With the feature switch `wizard/link-token-repair` on (Settings, Try new features, For testers), a repeat
