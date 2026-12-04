@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { digestPool, pageDigests, sharedChunk } from '../page-digests';
+import { digestPool, pageDigests, sharedChunk } from '../backup-archive';
 
 describe('page digests (wizard-app-manager#1215)', () => {
   it('worker threads give the same page digests as the main thread', async () => {
