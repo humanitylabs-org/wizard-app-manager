@@ -1152,11 +1152,16 @@ def _run(docker: list[str], *args, check: bool = True, timeout: int = 60) -> sub
 def _inspect_present(docker: list[str], cmd: list[str], ids: list[str]) -> list:
     """`docker <cmd> <ids>` for objects listed a moment ago. One that was removed in between (a container recreated
     by an app update running at the same time) is skipped instead of failing the whole observation: Docker still
-    prints the objects it found and exits 1 with "no such object" for the vanished ones. Any other error raises."""
+    prints the objects it found and exits 1 with one line per vanished one ("error: no such object: <id>" for a
+    container, "Error response from daemon: network <id> not found" for a network). Any other error raises."""
     p = _run(docker, *cmd, *ids, check=False)
     if p.returncode:
         errs = [ln for ln in (p.stderr or "").splitlines() if ln.strip()]
-        if not errs or not all("no such" in ln.lower() for ln in errs):
+
+        def vanished(ln: str) -> bool:
+            low = ln.lower()
+            return ("no such" in low or "not found" in low) and any(i and i.lower() in low for i in ids)
+        if not errs or not all(vanished(ln) for ln in errs):
             raise NetworkError(f"docker {' '.join((cmd + ids)[:3])}: {(p.stderr or p.stdout).strip()[:300]}")
     try:
         return json.loads(p.stdout or "[]")
