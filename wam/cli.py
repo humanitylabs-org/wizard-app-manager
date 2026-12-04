@@ -1264,6 +1264,19 @@ def _app_image(c: Config, st: dict, app_id: str) -> str:
     return imgs[0] if imgs else ""
 
 
+def _app_fallback_images(c: Config, st: dict, app_id: str) -> list[str]:
+    """Images of an app other than its pin that may already be on the box: the one its installed compose runs (the
+    alongside override names the pin, the recipe the image before alongside mode), then the previous pin."""
+    out = []
+    comp = c.runtipi_root / "apps" / STORE / app_id / "docker-compose.yml"
+    try:
+        out += private.images(yaml.safe_load(comp.read_text()) or {})
+    except (OSError, ValueError, yaml.YAMLError):
+        pass
+    out.append(str((st.get("previous_images") or {}).get(app_id) or ""))
+    return [i for i in out if i]
+
+
 def alongside_cmd(c: Config, detect_only: bool, off: bool, hermes_home: str | None, shell_port: int | None,
                   share_history: bool | None = None, share_sessions: bool | None = None) -> dict:
     home = alongside.hermes_home(hermes_home)
@@ -1302,10 +1315,19 @@ def alongside_cmd(c: Config, detect_only: bool, off: bool, hermes_home: str | No
         for app_id, role in apps.items():
             alongside.write_shell_override(c.runtipi_root, STORE, app_id, c.home, role)
             if role != "shell":   # it now runs as the owner: hand it the state the recipe's uid wrote
-                if alongside.adopt_state(c.runtipi_root, STORE, app_id, _app_image(c, st, app_id)):
-                    out.setdefault("state_adopted", []).append(app_id)
-                if alongside.adopt_media(c.runtipi_root, _app_image(c, st, app_id), alongside.container_user(st["agent"])):
-                    out.setdefault("media_adopted", []).append(app_id)
+                # Folder hand-overs are upkeep every earlier run already did: one that fails (a download, Docker)
+                # is reported and retried on the next run, never a reason to stop the whole update (wizard-os#1251).
+                image, spare = _app_image(c, st, app_id), _app_fallback_images(c, st, app_id)
+                for key, step in (("state_adopted", lambda: alongside.adopt_state(
+                                       c.runtipi_root, STORE, app_id, image, fallbacks=spare)),
+                                  ("media_adopted", lambda: alongside.adopt_media(
+                                       c.runtipi_root, image, alongside.container_user(st["agent"]), fallbacks=spare))):
+                    try:
+                        if step():
+                            out.setdefault(key, []).append(app_id)
+                    except (SystemExit, subprocess.SubprocessError, OSError) as e:
+                        why = e.code if isinstance(e, SystemExit) else e
+                        out.setdefault("warnings", []).append(f"{app_id}: {str(why)[:400]}")
         order = sorted(apps, key=lambda a: apps[a] != "service") if apps else []   # the service first
         dash = host_dashboard_cmd(c, rt)
         if dash.get("state") != "skipped":

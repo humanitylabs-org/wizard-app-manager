@@ -466,29 +466,76 @@ def docker_rootless() -> bool:
     return "rootless" in out
 
 
-def adopt_state(runtipi_root: Path, store: str, app_id: str, image: str, rootless: bool | None = None) -> bool:
+_IMAGE_RE = re.compile(r"[A-Za-z0-9._/:@-]+")
+
+
+def _images(image: str, fallbacks) -> list[str]:
+    """The pinned image first, then the fallbacks (the image the app runs now, the previous pin), valid and unique."""
+    out = []
+    for i in [image, *(fallbacks or ())]:
+        if i and _IMAGE_RE.fullmatch(i) and i not in out:
+            out.append(i)
+    return out
+
+
+def local_image(argv: list[str], images: list[str]) -> str:
+    """The first of `images` already on this box ("" when none is). The folder hand-overs below only need a shell,
+    so any image of the app will do: an update that brings a new image then needs no download in this step, which
+    failed whole WizardOS updates whenever the registry dropped the connection (wizard-os#1251)."""
+    import subprocess
+    for i in images:
+        try:
+            if subprocess.run(argv + ["image", "inspect", "--format", "{{.Id}}", i], capture_output=True, text=True,
+                              timeout=30).returncode == 0:
+                return i
+        except (OSError, subprocess.SubprocessError):
+            return ""
+    return ""
+
+
+def _why(stderr: str) -> str:
+    """Docker's own reason, short: its last error line (the first line is "Unable to find image ... locally")."""
+    lines = [ln.strip() for ln in (stderr or "").strip().splitlines()
+             if ln.strip() and not ln.strip().startswith(("Run '", "See '"))]   # docker's usage hints
+    errors = [ln for ln in lines if "error" in ln.lower()]
+    why = (errors or lines)[-1] if lines else "no reason given"
+    return why if len(why) <= 240 else "..." + why[-237:]   # the cause ("connection refused") ends the line
+
+
+def _helper_run(argv: list[str], what: str):
+    import subprocess
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=300)
+    except subprocess.TimeoutExpired:
+        raise SystemExit(f"{what}: Docker did not finish within 5 minutes") from None
+    if r.returncode:
+        raise SystemExit(f"{what}: {_why(r.stderr)}")
+
+
+def adopt_state(runtipi_root: Path, store: str, app_id: str, image: str, rootless: bool | None = None,
+                fallbacks: tuple | list = ()) -> bool:
     """Switching an existing Agent Service to the owner's identity on rootless Docker (container uid 0): its saved
     state was written by the recipe's uid 1000, and it can't chmod files it doesn't own, so it crash-looped on
-    start. Hand the folder to 0:1000 (group-writable) once, with a throwaway container of the app's own image.
-    Rootful Docker and fresh installs need nothing. Returns True when ownership was changed."""
-    import subprocess
+    start. Hand the folder to 0:1000 (group-writable) once, with a throwaway container of the app's own image
+    (one already on the box when there is one: `fallbacks`). Rootful Docker and fresh installs need nothing.
+    Returns True when ownership was changed."""
     if not (docker_rootless() if rootless is None else rootless):
         return False
     data = Path(runtipi_root) / "app-data" / store / app_id / "data"
-    if not data.is_dir() or not image or not re.fullmatch(r"[A-Za-z0-9._/:@-]+", image):
+    images = _images(image, fallbacks)
+    if not data.is_dir() or not image or not _IMAGE_RE.fullmatch(image):
         return False
     if not _SAFE_PATH.match(str(data)):
         raise SystemExit(f"app data path {str(data)!r} has characters a command can't carry safely")
-    r = subprocess.run(["docker", "run", "--rm", "--pull", "missing", "--network", "none", "--user", "0:0",
-                        "--entrypoint", "sh", "-v", f"{data}:/state", image, "-c",
-                        "chown -R 0:1000 /state && chmod -R g+rwX /state"],
-                       capture_output=True, text=True, timeout=300)
-    if r.returncode:
-        raise SystemExit(f"could not hand {app_id}'s saved state to the owner: {r.stderr.strip()[:200]}")
+    use = local_image(["docker"], images) or image
+    _helper_run(["docker", "run", "--rm", "--pull", "missing", "--network", "none", "--user", "0:0",
+                 "--entrypoint", "sh", "-v", f"{data}:/state", use, "-c",
+                 "chown -R 0:1000 /state && chmod -R g+rwX /state"],
+                f"could not hand {app_id}'s saved state to the owner")
     return True
 
 
-def adopt_media(runtipi_root: Path, image: str, user: str) -> bool:
+def adopt_media(runtipi_root: Path, image: str, user: str, fallbacks: tuple | list = ()) -> bool:
     """Attachments land in the shared media folder (Inbox/<date>/, staged in .wizard-uploads/), but the Agent Service
     runs as the owner (`user`), and Runtipi made that folder for its own uid. An owner who is not that uid (any user
     but the first on rootful Docker) got EACCES on every upload, which the phone shows as "Wizard Files is
@@ -496,26 +543,27 @@ def adopt_media(runtipi_root: Path, image: str, user: str) -> bool:
     apps still read them), idempotently, with a throwaway container of the app's own image. Create them before a
     fresh service install too. Only the media root gets gid 1000 + group access (not recursive); Files may repair
     that root's ownership later, so the service override also retains supplementary gid 1000. Returns True when it ran."""
-    # The image is the release pin, which an upgrade has not pulled yet (`wam app update` comes after this), so
-    # pull the pinned image when it is missing; `--pull never` failed every upgrade with "No such image".
-    import subprocess
+    # The image is the release pin, which an upgrade has not pulled yet (`wam app update` comes after this). Any image
+    # of the app has the shell this needs, so use one already on the box (`fallbacks`: the image it runs now, the
+    # previous pin) and pull only when none is (a fresh install): downloading the new pin here stopped whole WizardOS
+    # updates whenever the registry dropped the connection (wizard-os#1251); `--pull never` alone failed every upgrade.
     media = host_media_root(runtipi_root)
-    if not image or not re.fullmatch(r"[A-Za-z0-9._/:@-]+", image) or not re.fullmatch(r"\d+:\d+", user):
+    if not image or not _IMAGE_RE.fullmatch(image) or not re.fullmatch(r"\d+:\d+", user):
         return False
     if not _SAFE_PATH.match(str(media)):
         raise SystemExit(f"media path {str(media)!r} has characters a command can't carry safely")
     # A sudo-capable existing Hermes owner may not belong to docker at all. install.sh already uses
     # sudo for that case; reuse the noninteractive, local-socket selector rather than granting a group.
     from .backup.dockercli import docker
-    r = subprocess.run(docker() + ["run", "--rm", "--pull", "missing", "--network", "none", "--user", "0:0",
-                        "--entrypoint", "sh", "-v", f"{media}:/media", image, "-c",
+    argv = docker()
+    use = local_image(argv, _images(image, fallbacks)) or image
+    _helper_run(argv + ["run", "--rm", "--pull", "missing", "--network", "none", "--user", "0:0",
+                        "--entrypoint", "sh", "-v", f"{media}:/media", use, "-c",
                         "mkdir -p /media/Inbox /media/.wizard-uploads"
                         " && chgrp 1000 /media && chmod g+rwx /media"
                         f" && chown -R {user} /media/Inbox /media/.wizard-uploads"
                         " && chmod -R u+rwX,g+rwX /media/Inbox /media/.wizard-uploads"],
-                       capture_output=True, text=True, timeout=300)
-    if r.returncode:
-        raise SystemExit(f"could not give the Agent Service its attachment folders: {r.stderr.strip()[:200]}")
+                "could not give the Agent Service its attachment folders")
     return True
 
 

@@ -250,8 +250,9 @@ def test_alongside_rerun_recreates_running_connection_apps(tmp_path, monkeypatch
 
 def _alongside_block():
     src = (Path(__file__).resolve().parents[1] / "install.sh").read_text()
-    start = src.index('  if ! al_out="$("$HOME/.local/bin/wam" alongside')
-    return src[start:src.index("\n  fi\n", start) + 6]
+    start = src.index('  al_err="$(mktemp)"')
+    end = src.index('rm -f "$al_err"\n', start)
+    return src[start:end + len('rm -f "$al_err"\n')]
 
 
 def test_install_reports_apps_it_could_not_recreate(tmp_path):
