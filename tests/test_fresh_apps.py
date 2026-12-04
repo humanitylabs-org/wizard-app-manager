@@ -3,9 +3,23 @@ sign-in at once instead of installing it first. Once per box; an owner's uninsta
 import json
 from types import SimpleNamespace
 
+import pytest
+
 from wam import cli, fresh_apps, release_pins, slots
 
 DEFAULTS = ["wizard-ux", "wizard-agent-service", "hermes-agent", "wizard-chatgpt", "wizard-claude", "files"]
+
+
+@pytest.fixture(autouse=True)
+def _switch_off(monkeypatch):
+    """Every box here has the Messenger switch off (no look.json read) unless a test turns it on."""
+    monkeypatch.delenv("WIZARD_MESSENGER_DEFAULT", raising=False)
+    from wam import feature_switches
+    monkeypatch.setattr(feature_switches, "is_on", lambda tid, *a, **k: tid in ON)
+    ON.clear()
+
+
+ON: set = set()
 
 
 def test_defaults_json_lists_tinfoil_from_its_first_party_repo():
@@ -35,7 +49,7 @@ def boot(monkeypatch, tmp_path, installed, fail=()):
         calls.append(ref)
         if ref in fail:
             raise SystemExit(f"{ref}: the index could not be reached")
-        app = ref.split("/")[-1]
+        app = "messenger" if ref == MESSENGER else ref.split("/")[-1]   # the repo's app id
         installed.add(app)
         return {"id": app}
     monkeypatch.setattr(cli, "install", install)
@@ -182,3 +196,108 @@ def test_apps_the_owner_installed_themselves_are_not_touched(tmp_path, monkeypat
     c, state, restarted = tinfoil_box(tmp_path, monkeypatch, tailnet=HOST)
     (c.home / fresh_apps.STATE).write_text(json.dumps({"new_box": False, "due": [], "done": []}))
     assert cli.address_fresh_apps(c, rt=object()) == [] and restarted == [] and user_env(c) == {}
+
+
+# WAM#1281: Messenger as a default app, behind switch wizard/messenger-default (off by default).
+MESSENGER = "humanitylabs-org/wizard-messenger"
+
+
+def test_defaults_json_lists_messenger_behind_its_switch_and_installer_setting():
+    row = [r for r in fresh_apps.rows() if r["app"] == "messenger"]
+    assert row == [{"app": "messenger", "repo": MESSENGER, "switch": "wizard/messenger-default",
+                    "env": "WIZARD_MESSENGER_DEFAULT", "issues": ["humanitylabs-org/wizard-app-manager#1281"]}]
+    assert "messenger" not in slots.system_apps(json.loads(slots.DEFAULTS_FILE.read_text())["slots"])
+    assert fresh_apps.switches() == {"wizard/messenger-default"}
+
+
+def test_switch_off_a_fresh_install_is_exactly_as_before(monkeypatch, tmp_path):
+    installed = set()
+    out, calls = boot(monkeypatch, tmp_path, installed)
+    assert calls == [*DEFAULTS, "humanitylabs-org/wizard-tinfoil"] and "messenger" not in installed
+    assert json.loads((tmp_path / fresh_apps.STATE).read_text())["due"] == ["wizard-tinfoil"]
+
+
+def test_the_installer_setting_puts_messenger_on_a_fresh_box_after_tinfoil(monkeypatch, tmp_path):
+    monkeypatch.setenv("WIZARD_MESSENGER_DEFAULT", "1")
+    installed = set()
+    out, calls = boot(monkeypatch, tmp_path, installed)
+    assert calls == [*DEFAULTS, "humanitylabs-org/wizard-tinfoil", MESSENGER]
+    assert out["fresh_install_apps"] == {"installed": ["wizard-tinfoil", "messenger"], "failed": {}}
+    assert out["failed"] == {}
+    # an update reruns the installer (setting gone or not): an owner's uninstall holds
+    installed.discard("messenger")
+    _, calls = boot(monkeypatch, tmp_path, installed)
+    assert calls == [] and "messenger" not in installed
+
+
+def test_a_failed_messenger_install_is_a_note_and_is_tried_again(monkeypatch, tmp_path):
+    monkeypatch.setenv("WIZARD_MESSENGER_DEFAULT", "1")
+    installed = set()
+    out, calls = boot(monkeypatch, tmp_path, installed, fail=(MESSENGER,))
+    assert out["failed"] == {} and list(out["fresh_install_apps"]["failed"]) == ["messenger"]
+    out, calls = boot(monkeypatch, tmp_path, installed)
+    assert calls == [MESSENGER] and "messenger" in installed
+
+
+def test_the_next_installer_run_retries_it_without_the_setting(monkeypatch, tmp_path):
+    """Codex P2: the setting is only in the first install's environment; a Stable box can't turn the box switch on."""
+    monkeypatch.setenv("WIZARD_MESSENGER_DEFAULT", "1")
+    installed = set()
+    boot(monkeypatch, tmp_path, installed, fail=(MESSENGER,))
+    monkeypatch.delenv("WIZARD_MESSENGER_DEFAULT")
+    out, calls = boot(monkeypatch, tmp_path, installed)   # a later update reruns the installer, no setting
+    assert calls == [MESSENGER] and "messenger" in installed
+    assert out["fresh_install_apps"] == {"installed": ["messenger"], "failed": {}}
+
+
+def test_the_box_switch_gives_a_box_that_already_runs_wizard_messenger_once(monkeypatch, tmp_path):
+    installed = set(DEFAULTS)
+    _, calls = boot(monkeypatch, tmp_path, installed)
+    assert calls == []                                    # switch off: an old box gets nothing
+    ON.add("wizard/messenger-default")                    # the owner turns it on (For testers)
+    _, calls = boot(monkeypatch, tmp_path, installed)
+    assert calls == [MESSENGER] and "messenger" in installed
+    installed.discard("messenger")
+    _, calls = boot(monkeypatch, tmp_path, installed)
+    assert calls == []                                    # uninstalled: never put back
+
+
+def test_messenger_already_installed_is_left_alone(monkeypatch, tmp_path):
+    ON.add("wizard/messenger-default")
+    installed = set(DEFAULTS) | {"messenger"}
+    _, calls = boot(monkeypatch, tmp_path, installed)
+    assert calls == []
+    assert "messenger" in json.loads((tmp_path / fresh_apps.STATE).read_text())["done"]
+
+
+def test_switched_off_again_before_it_installed_installs_nothing(monkeypatch, tmp_path):
+    ON.add("wizard/messenger-default")
+    installed = set(DEFAULTS)
+    boot(monkeypatch, tmp_path, installed, fail=(MESSENGER,))   # due, not installed
+    ON.clear()
+    _, calls = boot(monkeypatch, tmp_path, installed)
+    assert calls == [] and "messenger" not in installed
+
+
+def test_the_hourly_tick_and_wam_fresh_apps_act_only_when_the_switch_is_on(monkeypatch, tmp_path):
+    ran = []
+    monkeypatch.setattr(cli, "fresh_install_apps", lambda c, rt, before: ran.append(before) or {"installed": []})
+    c = SimpleNamespace(runtipi=lambda: None, home=tmp_path)
+    assert cli.fresh_apps_now(c, only_switched=True) is None and ran == []
+    ON.add("wizard/messenger-default")
+    assert cli.fresh_apps_now(c, only_switched=True) == {"installed": []} and ran == [None]
+
+
+def test_turning_the_switch_on_starts_the_install_at_once(monkeypatch, tmp_path):
+    from wam import feature_switches
+    started = []
+    monkeypatch.setattr(fresh_apps, "spawn", lambda home=None: started.append(home))
+    feature_switches._after_switch("wizard/messenger-default", tmp_path)
+    feature_switches._after_switch("wizard/other", tmp_path)
+    assert started == [tmp_path]
+
+
+def test_spawn_runs_wam_fresh_apps_switched_detached(tmp_path):
+    seen = []
+    assert fresh_apps.spawn(tmp_path, popen=lambda a, **k: seen.append((a, k))) == "started"
+    assert seen[0][0][-3:] == ["wam", "fresh-apps", "--switched"] and seen[0][1]["start_new_session"] is True
