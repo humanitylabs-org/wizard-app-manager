@@ -2950,6 +2950,9 @@ class StoreHandler(BaseHTTPRequestHandler):
             ts = (json.loads(lp.read_text()) if lp.is_file() else {}).get("host")
             origins = si.served_origins(ts) if ts else set()
         owner = si.owner_login()
+        if not owner and not self.gateway and si.mac_window(self.headers):
+            # The Mac window before a Tailscale sign-in (try-wizard#296): its door names the Mac's local owner.
+            owner, origins = si.MAC_WINDOW_OWNER, {si.MAC_WINDOW_ORIGIN}
         if method == "POST":
             why = si.check_request(self.headers, owner, origins)
         else:
