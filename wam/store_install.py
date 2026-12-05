@@ -72,6 +72,32 @@ FROM_BOX = ("changes are refused from this Wizard itself: its apps reach Tailsca
             "Use your phone or computer, or `wam` on the server")
 
 
+# The Mac window (try-wizard#296). On try-wizard's Linux VM on a Mac, the Mac window reaches this listener through its
+# own door: a root nginx (try-wizard local-proxy.conf + wizard-local-routes) behind a root-only socket that only the Mac
+# app's vsock bridge uses. It copies Serve's table, names the owner the way Serve does and sets X-Forwarded-For to
+# MAC_WINDOW_HOP for the window only. Before the owner signs in to Tailscale there is no tailnet owner, no Serve and no
+# tailnet address, so nobody could ever be the owner and the Mac's Store, Updates and switches stayed shut. Until that
+# sign-in, a request through that door is the owner, by the Mac's own local name and the window's own origin.
+# Programs in the VM can't use the door (root-only socket; app containers' peers are not root), and from the first
+# Tailscale sign-in on the tailnet owner and Serve's origin count again, exactly as before.
+MAC_WINDOW_HOP = "wizard-mac-window"
+MAC_WINDOW_OWNER = "owner@wizard.local"
+MAC_WINDOW_ORIGIN = "http://127.0.0.1:48023"
+
+
+def _last_hop(headers) -> str:
+    return (headers.get("X-Forwarded-For") or "").split(",")[-1].strip()
+
+
+def mac_window(headers, guest=None) -> bool:
+    """True when the request came through the Mac window's door of a Mac guest (try-wizard#296)."""
+    if _last_hop(headers) != MAC_WINDOW_HOP:
+        return False
+    if guest is None:
+        from .browser_boundary import mac_guest as guest
+    return bool(guest())
+
+
 def from_box(headers, ips: set[str]) -> bool:
     """True when the request reached Tailscale Serve from this box itself (or the client is unknown).
 
@@ -80,7 +106,9 @@ def from_box(headers, ips: set[str]) -> bool:
     including every app container (rootless Docker connects out from the host), therefore arrives as the owner,
     from the node's own address. Only the owner's other devices have another address. Fails closed: without this
     node's addresses (Tailscale didn't answer) nothing can be told apart, so every request counts as the box's."""
-    hop = (headers.get("X-Forwarded-For") or "").split(",")[-1].strip()
+    hop = _last_hop(headers)
+    if not ips and mac_window(headers):   # before a Tailscale sign-in: the owner's own Mac, not a program on the box
+        return False
     return not ips or not hop or hop in LOOPBACK or hop in ips
 
 
