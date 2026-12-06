@@ -60,12 +60,13 @@ def boot(monkeypatch, tmp_path, installed, fail=()):
 def test_a_fresh_install_installs_tinfoil_after_the_default_apps(monkeypatch, tmp_path):
     installed = set()
     out, calls = boot(monkeypatch, tmp_path, installed)
-    assert calls == [*DEFAULTS, "humanitylabs-org/wizard-tinfoil"]   # after hermes-agent: it reads the agent's login
+    # after hermes-agent: it reads the agent's login; then Messenger, on every new box (try-wizard#308)
+    assert calls == [*DEFAULTS, "humanitylabs-org/wizard-tinfoil", MESSENGER]
     assert "wizard-tinfoil" in installed
-    assert out["fresh_install_apps"] == {"installed": ["wizard-tinfoil"], "failed": {}}
+    assert out["fresh_install_apps"] == {"installed": ["wizard-tinfoil", "messenger"], "failed": {}}
     assert out["failed"] == {}
     state = json.loads((tmp_path / fresh_apps.STATE).read_text())
-    assert state["new_box"] is True and state["done"] == ["wizard-tinfoil"]
+    assert state["new_box"] is True and state["done"] == ["wizard-tinfoil", "messenger"]
 
 
 def test_an_owner_who_uninstalls_tinfoil_never_gets_it_back(monkeypatch, tmp_path):
@@ -102,7 +103,7 @@ def test_a_failed_first_inventory_still_finds_the_new_box(monkeypatch, tmp_path)
     first = []
     monkeypatch.setattr(cli, "_installed_or_none", lambda rt: None if not first and not first.append(1) else real(rt))
     out, calls = boot(monkeypatch, tmp_path, installed)
-    assert calls[-1] == "humanitylabs-org/wizard-tinfoil" and "wizard-tinfoil" in installed
+    assert calls[-2:] == ["humanitylabs-org/wizard-tinfoil", MESSENGER] and "wizard-tinfoil" in installed
 
 
 def test_already_installed_counts_as_done(monkeypatch, tmp_path):
@@ -198,23 +199,58 @@ def test_apps_the_owner_installed_themselves_are_not_touched(tmp_path, monkeypat
     assert cli.address_fresh_apps(c, rt=object()) == [] and restarted == [] and user_env(c) == {}
 
 
-# WAM#1281: Messenger as a default app, behind switch wizard/messenger-default (off by default).
+# WAM#1281: Messenger as a default app, switch wizard/messenger-default; try-wizard#308: on every new box.
 MESSENGER = "humanitylabs-org/wizard-messenger"
 
 
-def test_defaults_json_lists_messenger_behind_its_switch_and_installer_setting():
+def test_defaults_json_lists_messenger_for_every_new_box_with_its_switch_and_installer_setting():
     row = [r for r in fresh_apps.rows() if r["app"] == "messenger"]
     assert row == [{"app": "messenger", "repo": MESSENGER, "switch": "wizard/messenger-default",
-                    "env": "WIZARD_MESSENGER_DEFAULT", "issues": ["humanitylabs-org/wizard-app-manager#1281"]}]
+                    "env": "WIZARD_MESSENGER_DEFAULT", "new_box": True,
+                    "issues": ["humanitylabs-org/wizard-app-manager#1281", "humanitylabs-org/try-wizard#308"]}]
+    assert [r["app"] for r in fresh_apps.new_box_defaults()] == ["messenger"]
     assert "messenger" not in slots.system_apps(json.loads(slots.DEFAULTS_FILE.read_text())["slots"])
     assert fresh_apps.switches() == {"wizard/messenger-default"}
 
 
-def test_switch_off_a_fresh_install_is_exactly_as_before(monkeypatch, tmp_path):
+def test_switch_off_a_fresh_install_still_gets_messenger_once(monkeypatch, tmp_path):
+    """try-wizard#308 (Miguel): Messenger is preinstalled on every new Wizard, no switch or setting needed."""
     installed = set()
     out, calls = boot(monkeypatch, tmp_path, installed)
+    assert calls == [*DEFAULTS, "humanitylabs-org/wizard-tinfoil", MESSENGER] and "messenger" in installed
+    assert json.loads((tmp_path / fresh_apps.STATE).read_text())["due"] == ["wizard-tinfoil", "messenger"]
+    installed.discard("messenger")                        # the owner uninstalls it: never put back
+    _, calls = boot(monkeypatch, tmp_path, installed)
+    assert calls == [] and "messenger" not in installed
+
+
+def test_switch_off_a_failed_messenger_install_on_a_new_box_is_tried_again(monkeypatch, tmp_path):
+    installed = set()
+    out, _ = boot(monkeypatch, tmp_path, installed, fail=(MESSENGER,))
+    assert out["failed"] == {} and list(out["fresh_install_apps"]["failed"]) == ["messenger"]
+    _, calls = boot(monkeypatch, tmp_path, installed)
+    assert calls == [MESSENGER] and "messenger" in installed
+
+
+def test_the_installer_setting_0_leaves_messenger_off_a_new_box(monkeypatch, tmp_path):
+    """The Mac disk build: Messenger makes its own keys, so each Mac installs it at its first start instead."""
+    monkeypatch.setenv("WIZARD_MESSENGER_DEFAULT", "0")
+    installed = set()
+    _, calls = boot(monkeypatch, tmp_path, installed)
     assert calls == [*DEFAULTS, "humanitylabs-org/wizard-tinfoil"] and "messenger" not in installed
     assert json.loads((tmp_path / fresh_apps.STATE).read_text())["due"] == ["wizard-tinfoil"]
+    monkeypatch.delenv("WIZARD_MESSENGER_DEFAULT")
+    _, calls = boot(monkeypatch, tmp_path, installed)    # a later installer run (an update): still nothing
+    assert calls == [] and "messenger" not in installed
+
+
+def test_a_box_decided_before_messenger_was_a_new_box_default_gets_nothing(monkeypatch, tmp_path):
+    """A box whose fresh-install record was written before this change (Tinfoil only) is not a new box any more."""
+    installed = set(DEFAULTS) | {"wizard-tinfoil"}
+    (tmp_path / fresh_apps.STATE).write_text(json.dumps({"new_box": True, "due": ["wizard-tinfoil"],
+                                                         "done": ["wizard-tinfoil"]}))
+    _, calls = boot(monkeypatch, tmp_path, installed)
+    assert calls == [] and "messenger" not in installed
 
 
 def test_the_installer_setting_puts_messenger_on_a_fresh_box_after_tinfoil(monkeypatch, tmp_path):

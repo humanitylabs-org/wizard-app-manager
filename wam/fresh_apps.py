@@ -14,6 +14,11 @@ switch is on. A new box is on For everyone and has no switches yet, so for a fre
 setting (`WIZARD_MESSENGER_DEFAULT=1`, forwarded by get.sh) turns it on; on a For testers box the owner's switch does.
 While on, the box gets that app once the same way, also a box that already ran Wizard (the switch means "this box gets
 it like a new box"). While off, nothing about it is read or installed, and a due-but-not-installed one waits.
+
+A switched row with `"new_box": true` (Messenger, try-wizard#308: "preinstall it on every new Wizard") is also due on
+every new box with its switch off, exactly like an unswitched row; the switch still gives it to a box that already ran
+Wizard. Its installer setting set to 0 (`WIZARD_MESSENGER_DEFAULT=0`) leaves it off that new box (the Mac disk build:
+Messenger makes its own keys, so each Mac installs it at its first start instead of sharing the disk's).
 """
 from __future__ import annotations
 
@@ -38,6 +43,16 @@ def rows(path: Path = slots.DEFAULTS_FILE) -> list[dict]:
 def env_on(row: dict) -> bool:
     """The row's installer setting is 1 in this run (e.g. WIZARD_MESSENGER_DEFAULT=1)."""
     return bool(row.get("env")) and os.environ.get(str(row["env"]), "").strip() == "1"
+
+
+def env_off(row: dict) -> bool:
+    """The row's installer setting is 0 in this run (e.g. WIZARD_MESSENGER_DEFAULT=0)."""
+    return bool(row.get("env")) and os.environ.get(str(row["env"]), "").strip() == "0"
+
+
+def new_box_defaults(path: Path = slots.DEFAULTS_FILE) -> list[dict]:
+    """Switched rows every new box gets even with the switch off (`new_box: true`), unless this run's setting is 0."""
+    return [r for r in rows(path) if r.get("switch") and r.get("new_box") is True and not env_off(r)]
 
 
 def switch_on(row: dict, home=None) -> bool:
@@ -93,17 +108,19 @@ def run(home, before, core, defaults, install, installed_now, apps: list[dict] |
     """Install the due fresh-install apps. `before`: app ids installed before this installer run (None = unknown,
     then nothing is decided). `install(ref)` installs one app (raises on failure); `installed_now()` lists app ids.
     Returns {installed, failed} for this run, or None when nothing was due. Never raises for one app's failure."""
-    switched_off = set()
+    switched_off, defaulted = set(), []
     if apps is None:
         apps = wanted(home=home)
         switched_off = {r["app"] for r in rows() if r.get("switch")} - {a["app"] for a in apps}
+        defaulted = [r for r in new_box_defaults() if r["app"] in switched_off]
     doc = _read(home)
     if doc is None:
-        if before is None or not apps:
+        if before is None or not (apps or defaulted):
             return None
         new = is_new_box(before, core, defaults)
+        due = [a["app"] for a in apps if new or a.get("switch")]
         doc = {"new_box": new, "decided_at": int(time.time()),
-               "due": [a["app"] for a in apps if new or a.get("switch")], "done": []}
+               "due": due + [r["app"] for r in defaulted if new and r["app"] not in due], "done": []}
     else:
         # A switched app whose switch is on now (WAM#1281): due once, whenever this box was decided.
         doc["due"] = [*(doc.get("due") or []), *(a["app"] for a in apps if a.get("switch")
@@ -116,8 +133,10 @@ def run(home, before, core, defaults, install, installed_now, apps: list[dict] |
         doc["asked"] = [*(doc.get("asked") or []), *asked]
     if doc != _read(home):
         _write(home, doc)
+    # A new-box default (try-wizard#308) stays due on the new box it was decided for, switch or not.
+    kept = {r["app"] for r in defaulted} if doc.get("new_box") else set()
     due = [a for a in doc.get("due") or [] if a not in (doc.get("done") or [])
-           and (a not in switched_off or a in (doc.get("asked") or []))]
+           and (a not in switched_off or a in (doc.get("asked") or []) or a in kept)]
     if not due:
         return None
     rows_by_id = {**{r["app"]: r for r in rows()}, **{a["app"]: a for a in apps}}
