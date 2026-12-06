@@ -244,6 +244,15 @@ def test_the_installer_setting_0_leaves_messenger_off_a_new_box(monkeypatch, tmp
     assert calls == [] and "messenger" not in installed
 
 
+def test_the_installer_setting_0_wins_over_a_switch_that_is_on(monkeypatch, tmp_path):
+    """Codex P2: an image carrying a look.json with the switch on must still keep Messenger off when built with 0."""
+    monkeypatch.setenv("WIZARD_MESSENGER_DEFAULT", "0")
+    ON.add("wizard/messenger-default")
+    installed = set()
+    _, calls = boot(monkeypatch, tmp_path, installed)
+    assert MESSENGER not in calls and "messenger" not in installed
+
+
 def test_a_box_decided_before_messenger_was_a_new_box_default_gets_nothing(monkeypatch, tmp_path):
     """A box whose fresh-install record was written before this change (Tinfoil only) is not a new box any more."""
     installed = set(DEFAULTS) | {"wizard-tinfoil"}

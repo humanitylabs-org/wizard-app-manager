@@ -63,6 +63,8 @@ def switch_on(row: dict, home=None) -> bool:
         return True
     if env_on(row):
         return True
+    if env_off(row):   # an explicit 0 (the Mac disk build) wins over a switch an image may carry
+        return False
     from . import feature_switches
     return feature_switches.is_on(str(tid), home, timeout=4)
 
