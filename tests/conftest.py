@@ -152,6 +152,7 @@ def _no_fresh_install_apps(request, monkeypatch):
         return
     from wam import fresh_apps
     monkeypatch.setattr(fresh_apps, "wanted", lambda *a, **k: [])
+    monkeypatch.setattr(fresh_apps, "new_box_defaults", lambda *a, **k: [])   # Messenger on every new box (try-wizard#308)
     # WAM#1281: no test reads a box switch for Messenger or starts a detached `wam fresh-apps`
     monkeypatch.setattr(fresh_apps, "switched_on", lambda *a, **k: [])
     monkeypatch.setattr(fresh_apps, "spawn", lambda *a, **k: None)
