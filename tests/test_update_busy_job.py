@@ -163,11 +163,11 @@ def test_status_busy_with_no_job_waits_for_the_app_and_asks_again():
     assert req == {"requestId": "mine"} and calls == {"sent": 2, "waits": 1}
 
 
-def test_status_busy_with_no_job_follows_an_update_that_moved_the_app():
-    rt, calls = _status_rt(settles_on=428)
+def test_status_busy_with_no_job_never_takes_another_operation_for_this_update():
+    """A restore (Runtipi's queue, no job) can change the recorded version too: never report that as our update."""
+    rt, calls = _status_rt(settles_on=426)
     req = cli.request_update(rt, URN, lambda: rt.update(URN), 424, 600)
-    assert req == {"followed": True} and calls == {"sent": 1, "waits": 1}   # never asked twice
-    assert cli.update_job(rt, URN, req, 600) is None   # nothing to follow by id: the caller reads the status
+    assert req == {"requestId": "mine"} and calls == {"sent": 2, "waits": 1}   # asked again once it settled
 
 
 def test_the_real_client_turns_the_status_409_into_a_wait_not_a_failure(monkeypatch):

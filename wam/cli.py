@@ -3629,9 +3629,9 @@ def request_update(rt, urn: str, send, from_version, timeout: float, *, sleep=No
     """`send()` (rt.update), but a Runtipi that is busy with another operation on this app (409 "already has an active
     job", #1218, or "Wait for the current app operation to finish.", #1418) is not a failed update: wait for that job
     (or, with no job to follow, the app's status) to end (within `timeout`), then
-      - that job was an update that already moved the app off `from_version` (or, with no job, the app settled on
-        another version): follow it as this update (its requestId comes back when there is one, so update_job reads
-        its end; nothing is asked twice);
+      - that job was an update that already moved the app off `from_version`: follow it as this update (its
+        requestId comes back, so update_job reads its end; nothing is asked twice). An operation with no job
+        (a restore runs through Runtipi's queue) is never taken for an update, even when it changed the version;
       - otherwise: ask once more.
     Still busy after that: RuntipiBusy. Nothing was changed by this update then, so callers report it as busy,
     never as a failure, never roll back."""
@@ -3657,17 +3657,14 @@ def request_update(rt, urn: str, send, from_version, timeout: float, *, sleep=No
             rt.wait_status(urn, {"running", "stopped", "update_error", "missing"}, timeout)
         except Exception:  # noqa: BLE001 - asking again below says what Runtipi thinks
             pass
-    # #1418: with no job to follow, an app that settled on another version was moved by the operation we waited for
-    other_update = (job.get("command") == "update" and job.get("status") == "succeeded" and rid) \
-        if isinstance(job, dict) else True
-    if other_update:
+    if isinstance(job, dict) and job.get("command") == "update" and job.get("status") == "succeeded" and rid:
         try:
             now = ((rt.app(urn) or {}).get("app") or {}).get("version")
         except (RuntipiError, OSError, ValueError, AttributeError):
             now = None
         if now is not None and str(now) != str(from_version):
             print(f"{urn}: the other job was an update and it finished; using its result", file=sys.stderr, flush=True)
-            return {"requestId": rid, "followed": True} if rid else {"followed": True}
+            return {"requestId": rid, "followed": True}
     try:
         return send()
     except RuntipiBusy as e:
