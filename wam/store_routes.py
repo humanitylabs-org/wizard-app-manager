@@ -42,17 +42,41 @@ def host(c) -> str:
     return ts["host"] if ts.get("state") == "Running" else ""
 
 
+def shell_port(c) -> int:
+    """The shell's loopback port: alongside.json on alongside boxes, else the saved apps.json (no Runtipi call)."""
+    from . import alongside, store_data
+    al = alongside.load(c.home)
+    if al:
+        return int((al.get("shell") or {}).get("port") or 0)
+    try:
+        reg = json.loads((c.home / "apps.json").read_text())
+    except (OSError, ValueError):
+        return 0
+    return store_data.fresh_ports(reg)[0] if isinstance(reg, dict) else 0
+
+
 def missing(c) -> bool:
-    """True when Tailscale is Running and no Serve site of this box carries the Store Get handler."""
-    from . import links, store_install
+    """True when Tailscale is Running and any owner shell port (the shell's own plus aliases) lacks one of the Store
+    routes (Store data or Store Get). A different handler already on a path is not "missing": it is never replaced,
+    so retrying it would change nothing."""
+    from . import links, store_data
     ts = links.tailnet()
     if ts.get("state") != "Running" or not ts.get("host"):
         return False
-    return not store_install.served_origins(ts["host"])
+    port = shell_port(c)
+    if not port:
+        return False
+    try:
+        cfg = links.serve_status()
+    except ValueError:   # Serve unreadable this time: says nothing about the routes
+        return False
+    return any(links.route_status(cfg, ts["host"], p, path, target) == "missing"
+               for p in links.gateway_shell_ports(cfg, ts["host"], port)
+               for path, target, _ in store_data.wanted_routes())
 
 
 def heal(c, now: float | None = None, log=None) -> dict | None:
-    """Publish the Store routes when they are missing and Tailscale is Running. None when nothing was tried (routes
+    """Publish the Store routes when any is missing and Tailscale is Running. None when nothing was tried (routes
     there, signed out, another attempt running, or one was made less than MIN_GAP_S ago); else store_data_cmd's result."""
     now = time.monotonic() if now is None else now
     if not _lock.acquire(blocking=False):

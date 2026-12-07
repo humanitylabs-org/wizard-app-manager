@@ -35,6 +35,7 @@ class Box:
         self.cfg = {"TCP": {}, "Web": {}}
         self.handlers = handlers or {"/": "http://127.0.0.1:8796"}
         self.store_data_runs = 0
+        self.serve_fails = False
 
     def sign_in(self):
         """What phone setup does: Tailscale Running, the shell's own Serve site (AS POST /v1/serve)."""
@@ -47,6 +48,8 @@ class Box:
 
     def run(self, args, timeout=None):
         if args[:3] == ["tailscale", "serve", "--bg"]:
+            if self.serve_fails:
+                return subprocess.CompletedProcess(args, 1, "", "tailscaled busy")
             port, path = args[3].split("=", 1)[1], args[4].split("=", 1)[1]
             self.cfg["Web"].setdefault(f"{HOST}:{port}", {"Handlers": {}})["Handlers"][path] = {"Proxy": args[5]}
             return subprocess.CompletedProcess(args, 0, "", "")
@@ -78,6 +81,7 @@ def box(monkeypatch, tmp_path):
         return {"state": "ready", "commit": SHA, "port": store_data.PORT}
     monkeypatch.setattr(store_data, "ensure", ensure)
     b.c = SimpleNamespace(home=tmp_path, runtipi=lambda: None, index="x")
+    (tmp_path / "apps.json").write_text(json.dumps(REG))   # the App Manager's saved registry
     yield b
     store_routes._last["at"] = None
 
@@ -139,23 +143,47 @@ def test_another_origin_is_still_refused(box, listener):
     assert listener("https://evil.example") == (403, {"error": "wrong origin"})
 
 
-def test_a_different_handler_on_the_path_is_never_replaced_and_retries_are_once_a_minute(box, listener, monkeypatch):
+def test_a_different_handler_on_the_path_is_never_replaced(box, listener):
     box.handlers = {"/": "http://127.0.0.1:8796", GET_ROUTE: "http://127.0.0.1:9999"}
     install_signed_out(box)
     box.sign_in()
+    assert listener() == (403, {"error": "wrong origin"})
+    assert box.handler()[GET_ROUTE] == {"Proxy": "http://127.0.0.1:9999"}    # left untouched
+    assert store_routes.heal(box.c, now=9e9) is None                         # and not retried: nothing it may fix
+
+
+def test_a_failed_attempt_is_retried_at_most_once_a_minute(box, listener, monkeypatch):
+    install_signed_out(box)
+    box.sign_in()
+    box.serve_fails = True
     clock = [5000.0]
     monkeypatch.setattr(store_routes.time, "monotonic", lambda: clock[0])
     assert listener() == (403, {"error": "wrong origin"})
-    assert box.handler()[GET_ROUTE] == {"Proxy": "http://127.0.0.1:9999"}    # left untouched
     runs = box.store_data_runs
     for _ in range(5):                                       # more taps within the minute: no new attempt
         clock[0] += 10
         assert listener() == (403, {"error": "wrong origin"})
     assert box.store_data_runs == runs
-    clock[0] += 60                                           # a minute after the last attempt: one more
-    assert listener() == (403, {"error": "wrong origin"})
+    box.serve_fails = False
+    clock[0] += 60                                           # a minute after the last attempt: one more, and it works
+    assert listener() == (200, {"reached": "_updates"})
     assert box.store_data_runs == runs + 1
-    assert box.handler()[GET_ROUTE] == {"Proxy": "http://127.0.0.1:9999"}
+
+
+def test_a_partial_publish_keeps_healing_every_route_on_every_shell_port(box):
+    """Store Get on the shell port alone isn't healed: Store data and an owner alias (443) still lack routes."""
+    install_signed_out(box)
+    box.sign_in()
+    box.cfg["TCP"]["443"] = {"HTTPS": True}
+    box.cfg["Web"][f"{HOST}:443"] = {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8796"}}}
+    box.handler()[GET_ROUTE] = {"Proxy": "http://127.0.0.1:7791"}
+    assert si.served_origins(HOST) == {ORIGIN}
+    assert store_routes.missing(box.c)
+    out = store_routes.heal(box.c, now=100.0)
+    assert out["ports"] == [443, 8796] and out["get"] == out["tailnet"] == "routed", out
+    for port in (443, 8796):
+        assert {"/wizard-os-home/store-data", GET_ROUTE} <= set(box.handler(port))
+    assert not store_routes.missing(box.c)
 
 
 def test_attempts_are_single_flight(box):
