@@ -17,7 +17,7 @@ storage layout, DECISIONS #79/#80):
 To stock (`check`, then `to-stock` while the App Manager still runs, then `finish` once stock Runtipi runs):
   - refuses before changing anything when an installed app is not in the stock store, or when the store would move
     the Hermes engine (hermes-agent at another commit than the box runs: that pin is James's);
-  - keeps a copy of every app folder, the store folder and the image override, and records each app's version, so
+  - keeps a copy of every app folder, the fork's store folder and the image override, and records each app's version, so
     the way back restores exactly what ran;
   - after the swap, puts the store's copy in each app folder and restarts the running ones.
 Back to the fork (`to-fork` before the App Manager starts, then `settle` once it runs):
@@ -37,7 +37,7 @@ from pathlib import Path
 
 STORE = "wizardapps"
 STATE = "stock-move.json"                 # in the Wizard home: the last move and what it saved
-SAVE_DIR = ".wizard-stock-move"           # under the Runtipi root: saved app folders, one folder per move
+SAVE_DIR = "state/wizard-stock-move"      # under the Runtipi root (mounted in the runtipi container): one folder per move
 HERMES = "hermes-agent"
 ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 MANAGER_MARK = "wizard-app-manager"
@@ -276,11 +276,13 @@ def to_stock(root: Path, home: Path, box, url: str, stamp: str | None = None) ->
     root, home = Path(root), Path(home)
     stamp = stamp or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     p, clone = check(root, box, url, stamp)
+    # Saved where the runtipi container mounts it (Runtipi's state folder): /data itself is the container's own
+    # filesystem, gone when the image changes.
     save = f"{SAVE_DIR}/{stamp}"
     box.sh('mkdir -p "$1" && if [ -d "$2" ]; then cp -a "$2" "$1/apps"; fi', box.data(save), box.data(f"apps/{STORE}"))
-    fork_repo = f"repos/.{STORE}-fork-{stamp}"
+    fork_repo = f"{save}/repo"
     if (root / "repos" / STORE).exists():
-        box.sh('mv "$1" "$2"', box.data(f"repos/{STORE}"), box.data(fork_repo))
+        box.sh('cp -a "$1" "$2" && rm -rf "$1"', box.data(f"repos/{STORE}"), box.data(fork_repo))
     else:
         fork_repo = None
     box.sh('mv "$1" "$2"', box.data(f"repos/.{STORE}-stock-{stamp}"), box.data(f"repos/{STORE}"))
@@ -371,8 +373,9 @@ def to_fork(root: Path, home: Path, box) -> dict:
     fork_repo = state.get("fork_repo") if moved_here else None
     if (root / "repos" / STORE).exists():
         box.sh('mv "$1" "$2"', box.data(f"repos/{STORE}"), box.data(f"repos/.{STORE}-stock-{stamp}"))
-    if fork_repo and (root / fork_repo).exists():
-        box.sh('mv "$1" "$2"', box.data(fork_repo), box.data(f"repos/{STORE}"))
+    if fork_repo:
+        box.sh('[ -d "$1" ] || exit 0; [ ! -e "$2" ] || exit 0; cp -a "$1" "$2"', box.data(fork_repo),
+               box.data(f"repos/{STORE}"))
     out = {"direction": "to-fork", "phase": "swapped", "at": stamp, "restored": restored, "kept": kept,
            "unshared": unshared, "restart": sorted(set(restored) | set(unshared)), "previous": state or None}
     write_state(home, out)

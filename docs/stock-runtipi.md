@@ -28,8 +28,8 @@ curl -fsSL https://aiwizards.com/os.sh | WIZARD_STOCK_RUNTIPI=0 bash   # stock R
 To stock (`wam stock-move check`, `to-stock`, `finish`; the installer runs them):
 - Checked first, nothing changed when refused: the box's Runtipi base must be 4.12, every installed Wizard app must be
   in the stock store, and hermes-agent must be at the commit the box runs (a move never moves the Hermes engine).
-- Saves every app folder (`<runtipi>/.wizard-stock-move/<stamp>/apps`), the fork's store folder
-  (`repos/.wizardapps-fork-<stamp>`), the image override (`tipi-compose.yml.fork-<stamp>`) and each app's version
+- Saves every app folder (`<runtipi>/state/wizard-stock-move/<stamp>/apps`), the fork's store folder
+  (`.../<stamp>/repo`), the image override (`tipi-compose.yml.fork-<stamp>`) and each app's version
   (`~/.wizard-os/stock-move.json`).
 - Points `wizardapps` at the stock store (its folder becomes the store clone), takes the App Manager image and its
   release-index sidecar out of the override, and starts Runtipi's own image. App containers keep running.

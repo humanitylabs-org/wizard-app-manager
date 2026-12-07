@@ -99,7 +99,8 @@ def test_move_to_stock_and_back_keeps_every_app_and_its_data(box):
     st = sm.to_stock(root, home, fb, URL, stamp="S1")
     assert fb.store_url == URL
     assert sorted(st["apps"]) == ["files", "hermes-agent", "notes"]          # the other git store is left alone
-    assert (root / "repos" / ".wizardapps-fork-S1" / "apps" / "files").is_dir()
+    assert (root / "state" / "wizard-stock-move" / "S1" / "repo" / "apps" / "files").is_dir()
+    assert (root / "state" / "wizard-stock-move" / "S1" / "apps" / "notes" / "docker-compose.yml").is_file()
     assert "stock hermes" in (root / "repos" / "wizardapps" / "apps" / "hermes-agent" / "docker-compose.yml").read_text()
     ovr = (root / "user-config" / "tipi-compose.yml").read_text()
     assert "wizard-app-manager" not in ovr and "wizard-release-index" not in ovr and "127.0.0.1:8480:80" in ovr
