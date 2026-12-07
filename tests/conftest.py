@@ -61,6 +61,13 @@ def _no_real_host_dashboard(request, tmp_path, monkeypatch):
     if request.module.__name__.rsplit(".", 1)[-1] != "test_runtipi_up":
         monkeypatch.setattr(runtipi_up, "_inspect", lambda name: None)
         monkeypatch.setattr(runtipi_up, "start_watch", lambda c, every=60.0: None)
+    # WAM#1392: the Store listener heals missing Serve routes and falls back to the real Tailscale's host name;
+    # elsewhere it reads links.json only and never publishes.
+    from wam import store_routes
+    if request.module.__name__.rsplit(".", 1)[-1] != "test_store_routes":
+        monkeypatch.setattr(store_routes, "heal", lambda *a, **k: None)
+        monkeypatch.setattr(store_routes, "start_watch", lambda *a, **k: None)
+        monkeypatch.setattr(store_routes, "host", lambda c: store_routes.saved_host(c))
     # WAM#1278: `wam doctor` asks the real Tailscale where apps open; tests of that row inject a tailnet.
     from wam import own_address
     if request.module.__name__.rsplit(".", 1)[-1] != "test_own_address":

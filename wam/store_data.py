@@ -231,12 +231,18 @@ def ensure(reg: dict, data_root: Path | None = None, unit_dir: Path | None = Non
     return out
 
 
+def wanted_routes(port: int = PORT) -> tuple[tuple[str, str, str], ...]:
+    """(path, target, result key) of every Serve route each owner shell port carries."""
+    from . import store_install
+    return ((PREFIX, f"http://127.0.0.1:{port}{PREFIX}", "tailnet"),
+            (store_install.PREFIX, f"http://127.0.0.1:{store_install.PORT}", "get"))
+
+
 def publish_routes(host: str, shell_port: int, port: int = PORT) -> dict:
     """Route the Store data prefix and the Store Get listener on every owner shell port (the shell's own port plus
     owner-configured aliases). An existing different handler is never replaced; readback must match exactly."""
-    from . import links, store_install
-    wanted = ((PREFIX, f"http://127.0.0.1:{port}{PREFIX}", "tailnet"),
-              (store_install.PREFIX, f"http://127.0.0.1:{store_install.PORT}", "get"))
+    from . import links
+    wanted = wanted_routes(port)
     out: dict = {"tailnet": "routed", "get": "routed", "ports": []}
     try:
         ports = links.gateway_shell_ports(links.serve_status(), host, shell_port)
