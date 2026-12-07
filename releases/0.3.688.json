@@ -1,0 +1,190 @@
+{
+  "version": "0.3.688",
+  "name": "WizardOS 0.3.688 \u2014 0.3.687 with Wizard UX 867f757b -> b7cb87d4 (fixes)",
+  "date": "2026-12-07",
+  "about": "Latest 0.3.687 with Wizard UX 867f757b -> b7cb87d4. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2491 Recommended fix: a menu inside an app in a Chats + Messenger column keeps its taps; humanitylabs-org/wizard-ux#2493 Recommended fix: a notification's picture shows in Chats instead of its raw MEDIA: path; humanitylabs-org/wizard-ux#2495 Recommended fix: a tag's chat list has the new-chat button; humanitylabs-org/wizard-ux#2497 Recommended fix: an app opened from its own icon dictates into its focused text field (orb; humanitylabs-org/wizard-ux#2499 Recommended fix: the orb borrows a Recorder meeting that records in another window; humanitylabs-org/wizard-ux#2500 Recommended fix: an app's own window loads a new Wizard by itself, so the blue dictation o; humanitylabs-org/wizard-ux#2509 Recommended fix: phone Music pauses when the Bluetooth speaker or headphones go away; humanitylabs-org/wizard-ux#2513 Recommended fix: nothing sits under the Mac window buttons (media viewer \u00d7 clear of them); humanitylabs-org/wizard-ux#2516 Recommended fix: phone bar Agents and Messages use the approved speech-bubble shapes; humanitylabs-org/wizard-ux#2521 Recommended fix: phone connect can be brief, one short line per state with the rest under ; humanitylabs-org/wizard-ux#2526 Recommended fix: About & updates offers Sign in to Tailscale when the Wizard is signed out; humanitylabs-org/wizard-ux#2529 Recommended fix: Save on the Android app saves the photo, never the share sheet; humanitylabs-org/wizard-ux#2530 Recommended fix: reply shortcuts end with a blank line, ready to type; humanitylabs-org/wizard-ux#2531 Recommended fix: a phone paired during Mac setup opens that one setup, never a second Welc; humanitylabs-org/wizard-ux#2532 Recommended fix: a back swipe moves the whole chat as one page in the phone app; humanitylabs-org/wizard-ux#2533 Recommended fix: hosted apps' pop-ups are opaque (shell sends --wz-panel, kit swap under a; humanitylabs-org/wizard-ux#2534 Recommended fix: the phone sends finished recordings to the Private agent in the backgroun; humanitylabs-org/wizard-ux#2537 Recommended fix: Smart inbox learns that builder-filing replies don't need you, whatever t; humanitylabs-org/wizard-ux#2539 Recommended fix: reply shortcuts always add at the bottom of the reply box, two empty line; humanitylabs-org/wizard-ux#2540 Recommended fix: the desktop orb never sits on a sealed app's message box (browser boundar; humanitylabs-org/wizard-ux#2543 Recommended fix: the Messages badge sits as high as the Agents badge on the phone bar; humanitylabs-org/wizard-ux#2546 Recommended fix: default reply shortcuts are short phrases saying their own word; humanitylabs-org/wizard-agent-service#865 Recommended fix: a scheduled run's own notify call is noted, so Notifications doesn't post; humanitylabs-org/wizard-agent-service#870 Recommended fix: an owner's attached picture no longer shows \"[file: \u2026 unavailable]\" under; humanitylabs-org/wizard-agent-service#872 Recommended fix: scheduled runs start while another agent is down, and keep the real reaso; humanitylabs-org/wizard-agent-service#876 Recommended fix: Claude Fable replies no longer show Needs retry; humanitylabs-org/wizard-agent-service#877 Recommended fix: the vote list says which reply each vote was on (Refs humanitylabs-org/wi; humanitylabs-org/wizard-app-manager#1379 Recommended fix: Messenger on every new Wizard, no switch needed (Refs try-wizard#308); humanitylabs-org/wizard-app-manager#1393 Recommended fix: Settings changes work after a Tailscale sign-in that comes after setup (S; humanitylabs-org/wizard-app-manager#1407 Recommended fix: removing an app keeps its volumes/ data too, so a reinstall finds it. Stable stays 0.3.656 until the installed upgrade test passes.",
+  "install": {
+    "command": "curl -fsSL aiwizards.com/os.sh | bash",
+    "agent": {
+      "start": "curl -fsSL https://aiwizards.com/os.sh | bash -s start",
+      "status": "curl -fsSL https://aiwizards.com/os.sh | bash -s status",
+      "check": "curl -fsSL https://aiwizards.com/os.sh | WIZARD_CHECK=1 bash"
+    },
+    "modes": {
+      "fresh": "blank Ubuntu/Debian box: Runtipi + App Manager + the default app in every spot (including hermes-agent)",
+      "alongside": "box that already runs Hermes (run as its owner): App Manager + apps + the Wizard shell pointed at that Hermes; `wizard link` connects it, `wizard unlink` reverses it byte for byte"
+    },
+    "note": "Fresh and alongside installs both take every default app at the source commit pinned below, and the Wizard UX and Agent Service images at the digests above; the installer reads back what runs (a default app on another source commit fails; index versions are informational and reported as drift). No catalog release is changed by this snapshot."
+  },
+  "components": {
+    "wizard-app-manager": {
+      "repo": "humanitylabs-org/wizard-app-manager",
+      "commit": "5a5630c16b4ea7211999b92bbcc2c67476963f3e",
+      "branch": "main",
+      "note": "Official main at 5a5630c1 (release train): carries humanitylabs-org/wizard-app-manager#1379 Recommended fix: Messenger on every new Wizard, no switch needed (Refs try-wizard#308); humanitylabs-org/wizard-app-manager#1393 Recommended fix: Settings changes work after a Tailscale sign-in that comes after setup (S; humanitylabs-org/wizard-app-manager#1407 Recommended fix: removing an app keeps its volumes/ data too, so a reinstall finds it"
+    },
+    "wizard-troubleshooter": {
+      "repo": "humanitylabs-org/wizard-troubleshooter",
+      "commit": "1baa1a5520d59eb230bc979ee9989fa8b5487562",
+      "branch": "main",
+      "note": "Host tooling, no image: installed by `wam troubleshooter` from exactly this commit. Official main at 1baa1a55 (release train): carries humanitylabs-org/wizard-troubleshooter#44 Recommended fix: the Troubleshooter answers its own sandboxed repair page (browser owner b; humanitylabs-org/wizard-troubleshooter#45 Recommended fix: the sign-in recovery card works on a sandboxed repair page (browser owner; humanitylabs-org/wizard-troubleshooter#48 Recommended fix: a repeat outage is not called fixed; the guardian asks for the cause; humanitylabs-org/wizard-troubleshooter#51 Recommended fix: a usage-limit mark expires on its own and a working Claude shows ready ag; humanitylabs-org/wizard-troubleshooter#52 Recommended fix: Troubleshooter says when Wizard's screens serve an older policy that stop; humanitylabs-org/wizard-troubleshooter#63 Recommended fix: the Troubleshooter goes red when chats can't get a reply, and names the s; humanitylabs-org/wizard-troubleshooter#66 Recommended fix: the Troubleshooter opens as the owner in the Mac window; humanitylabs-org/wizard-troubleshooter#67 Recommended fix: the guardian never restarts the agent while it is working on replies; humanitylabs-org/wizard-troubleshooter#70 Recommended fix: the guardian posts to your chat only when you must act, once per problem; humanitylabs-org/wizard-troubleshooter#71 Recommended fix: a clean wam links that leaves an app address as it is stops the repairs (; humanitylabs-org/wizard-troubleshooter#72 Recommended fix: the Troubleshooter names a stopped app installer (runtipi) and starts it "
+    },
+    "wizard-agent-service": {
+      "repo": "humanitylabs-org/wizard-agent-service",
+      "commit": "e627ed919c18cce1476a8cff44790c0bad69f726",
+      "branch": "main",
+      "note": "Official main at e627ed91 (release train): carries humanitylabs-org/wizard-agent-service#865 Recommended fix: a scheduled run's own notify call is noted, so Notifications doesn't post; humanitylabs-org/wizard-agent-service#870 Recommended fix: an owner's attached picture no longer shows \"[file: \u2026 unavailable]\" under; humanitylabs-org/wizard-agent-service#872 Recommended fix: scheduled runs start while another agent is down, and keep the real reaso; humanitylabs-org/wizard-agent-service#876 Recommended fix: Claude Fable replies no longer show Needs retry; humanitylabs-org/wizard-agent-service#877 Recommended fix: the vote list says which reply each vote was on (Refs humanitylabs-org/wi"
+    },
+    "wizard-ux": {
+      "repo": "humanitylabs-org/wizard-ux",
+      "commit": "b7cb87d433e026fde0854010312e6edb4257bb32",
+      "branch": "main",
+      "note": "Official main at b7cb87d4 (release train): carries humanitylabs-org/wizard-ux#2491 Recommended fix: a menu inside an app in a Chats + Messenger column keeps its taps; humanitylabs-org/wizard-ux#2493 Recommended fix: a notification's picture shows in Chats instead of its raw MEDIA: path; humanitylabs-org/wizard-ux#2495 Recommended fix: a tag's chat list has the new-chat button; humanitylabs-org/wizard-ux#2497 Recommended fix: an app opened from its own icon dictates into its focused text field (orb; humanitylabs-org/wizard-ux#2499 Recommended fix: the orb borrows a Recorder meeting that records in another window; humanitylabs-org/wizard-ux#2500 Recommended fix: an app's own window loads a new Wizard by itself, so the blue dictation o; humanitylabs-org/wizard-ux#2509 Recommended fix: phone Music pauses when the Bluetooth speaker or headphones go away; humanitylabs-org/wizard-ux#2513 Recommended fix: nothing sits under the Mac window buttons (media viewer \u00d7 clear of them); humanitylabs-org/wizard-ux#2516 Recommended fix: phone bar Agents and Messages use the approved speech-bubble shapes; humanitylabs-org/wizard-ux#2521 Recommended fix: phone connect can be brief, one short line per state with the rest under ; humanitylabs-org/wizard-ux#2526 Recommended fix: About & updates offers Sign in to Tailscale when the Wizard is signed out; humanitylabs-org/wizard-ux#2529 Recommended fix: Save on the Android app saves the photo, never the share sheet; humanitylabs-org/wizard-ux#2530 Recommended fix: reply shortcuts end with a blank line, ready to type; humanitylabs-org/wizard-ux#2531 Recommended fix: a phone paired during Mac setup opens that one setup, never a second Welc; humanitylabs-org/wizard-ux#2532 Recommended fix: a back swipe moves the whole chat as one page in the phone app; humanitylabs-org/wizard-ux#2533 Recommended fix: hosted apps' pop-ups are opaque (shell sends --wz-panel, kit swap under a; humanitylabs-org/wizard-ux#2534 Recommended fix: the phone sends finished recordings to the Private agent in the backgroun; humanitylabs-org/wizard-ux#2537 Recommended fix: Smart inbox learns that builder-filing replies don't need you, whatever t; humanitylabs-org/wizard-ux#2539 Recommended fix: reply shortcuts always add at the bottom of the reply box, two empty line; humanitylabs-org/wizard-ux#2540 Recommended fix: the desktop orb never sits on a sealed app's message box (browser boundar; humanitylabs-org/wizard-ux#2543 Recommended fix: the Messages badge sits as high as the Agents badge on the phone bar; humanitylabs-org/wizard-ux#2546 Recommended fix: default reply shortcuts are short phrases saying their own word"
+    }
+  },
+  "images": {
+    "wizard-app-manager": {
+      "ref": "ghcr.io/humanitylabs-org/wizard-app-manager:v4.12.0-wizard.2198-590956aa",
+      "digest": "sha256:54b56526c5e6d7e52e1d94d48855eb0cf8764bcc2a053bc89e6fa6cf75f160d7",
+      "built_from": "wizard-app-manager",
+      "architectures": [
+        "amd64",
+        "arm64"
+      ],
+      "ci_run": "https://github.com/humanitylabs-org/wizard-app-manager/actions/runs/47399126582",
+      "source_commit": "590956aa9c4849aac95136529ba3acc82959fe93",
+      "image_inputs": [
+        "packages/**",
+        "Dockerfile",
+        ".dockerignore",
+        "package.json",
+        "bun.lock",
+        "turbo.json",
+        "wam/hermes-lock.json",
+        "releases/hermes-lock.json",
+        ".github/workflows/image.yml"
+      ]
+    },
+    "wizard-ux": {
+      "ref": "ghcr.io/humanitylabs-org/wizard-ux:sha-b7cb87d433e026fde0854010312e6edb4257bb32",
+      "digest": "sha256:1d29338defe3aa69a2f4a9423f4563ab24531470577fb4797abcaaae1723619a",
+      "built_from": "wizard-ux",
+      "architectures": [
+        "amd64",
+        "arm64"
+      ],
+      "ci_run": "https://github.com/humanitylabs-org/wizard-ux/actions/runs/47898608358"
+    },
+    "wizard-agent-service": {
+      "ref": "ghcr.io/humanitylabs-org/wizard-agent-service:sha-e627ed919c18cce1476a8cff44790c0bad69f726",
+      "digest": "sha256:53d2b33c4d3cb91a39dfaf708a3843af79fdbf358b0cf1edb24e782cf63ea305",
+      "built_from": "wizard-agent-service",
+      "architectures": [
+        "amd64",
+        "arm64"
+      ],
+      "ci_run": "https://github.com/humanitylabs-org/wizard-agent-service/actions/runs/47881668901"
+    }
+  },
+  "default_apps": {
+    "shell": {
+      "app": "wizard-ux",
+      "repo": "humanitylabs-org/wizard-ux",
+      "index_version": "0.3.0-candidate.20261012",
+      "commit": "b7cb87d433e026fde0854010312e6edb4257bb32",
+      "note": "Alongside installs use the immutable official image above; index drift is informational."
+    },
+    "agent-service": {
+      "app": "wizard-agent-service",
+      "repo": "humanitylabs-org/wizard-agent-service",
+      "index_version": "0.3.0-candidate.20261012",
+      "commit": "e627ed919c18cce1476a8cff44790c0bad69f726"
+    },
+    "agent": {
+      "app": "hermes-agent",
+      "repo": "oscarhenrycollins/hermes-agent",
+      "index_version": "0.23.3-wizard3",
+      "alongside": "external: host Hermes",
+      "commit": "63df40f03ebbb80040932328835be596f7974c6a"
+    },
+    "ai-connection": {
+      "app": "wizard-chatgpt",
+      "repo": "humanitylabs-org/chatgpt-connection",
+      "index_version": "0.2.23",
+      "commit": "84f51077e2681b6fdaf720661a7c06081a8f9710",
+      "note": "chatgpt-connection #25: engine ghcr.io/humanitylabs-org/wizard-chatgpt:0.2.28@sha256:ccf95ad740e5089dc6a0647fa76a48b099eccad06fdd142ee36995bd48dd633a (wizard-app-store #99: connection status answers in under a second when the agent dashboard can't be reached). Refs humanitylabs-org/chatgpt-connection#24."
+    },
+    "claude-subscription": {
+      "app": "wizard-claude",
+      "repo": "humanitylabs-org/claude-connection",
+      "index_version": "0.2.24",
+      "commit": "ddf1ce68fe9e216067e88f1ad1405ecbc6630e0a",
+      "note": "claude-connection #24: engine ghcr.io/humanitylabs-org/wizard-claude:0.2.26@sha256:bb4812461d21852967e3d89187c66c89e8c45a82878dbf81ad6972d7eef83ee1 (wizard-app-store #78: sandboxed sign-in page, private-first sign-in to the standard agent). Refs humanitylabs-org/wizard-app-manager#807."
+    },
+    "files": {
+      "app": "files",
+      "repo": "humanitylabs-org/files",
+      "index_version": "2.63.23-wizard3",
+      "commit": "623c69118b209452d6f1c82b6392980222004a45",
+      "note": "oscarhenrycollins/files main 623c6911 (merge of #2): requests through Tailscale Serve reach File Browser only as exactly one Tailscale-User-Login, the box owner's when WIZARD_OWNER_LOGINS is set (written at install, and on update by App Manager #408). Images unchanged from 8a4dd8ac."
+    },
+    "transcription": {
+      "app": "transcriber",
+      "repo": "humanitylabs-org/transcriber",
+      "index_version": "0.9.0-rc.3.cpu",
+      "commit": "b8d1170a3f97e1d6eed8abc874bdebdf7e9f21dc"
+    },
+    "browser": {
+      "app": "browser",
+      "repo": "oscarhenrycollins/browser",
+      "index_version": "155.0.8059.40",
+      "commit": "4c313284bc73e0af20b7faba7a2554bff1b63513"
+    },
+    "secrets": {
+      "app": "secret-drop",
+      "repo": "humanitylabs-org/secret-drop",
+      "index_version": "0.1.1",
+      "commit": "690b277619847405cffc711917abafd85223f10b",
+      "note": "secret-drop #1: the engine image is pinned by its multi-arch digest (secret-drop:0.1.1@sha256:29ebc6a7\u2026c03302), the same bytes as the 0.1.1 tag in 0.3.19."
+    },
+    "notifications": {
+      "app": "notifications",
+      "repo": "humanitylabs-org/notifications",
+      "index_version": "2.29.0-wizard29",
+      "commit": "1cc652feb960466f44c1158c4acda45875c2d939",
+      "note": "oscarhenrycollins/notifications main 1cc652fe: wizard18-wizard29 after 46cd17cf. wizard18: notification routes stored on the box (Chats, Badge, Daily or Off per source) and api/daily for the Morning Report's Overnight section; wizard19: api/routes names each source; wizard20: Morning Report sections get routes (report:<section id>); wizard21: phone router - Chats-routed items stream to the WizardOS Android app over Tailscale (SSE, since-cursor catch-up, no Google push), first app feed shows quietly; wizard22: scheduled jobs and agent notes can name the app they are about (CRON_JOB_APPS, notify app=<id>); wizard23: friendlier phone inbox layout; wizard24: fixes wizard23's restart loop (minimal view shipped zlib+base64 so the inlined front stays under Linux's 128 KiB per-argument limit); wizard25: scheduled-job relay drops runs that end in [SILENT] on their own line; wizard26: the agent's own notifications always wait in Chats; wizard27: CRON_TRUSTED_JOBS (agent review jobs are not failures for mentioning 'failed') and [CRON_FAILURE] honored; wizard28: compose passes CRON_TRUSTED_JOBS; wizard29: a run ending in NO_CHANGE is silent like [SILENT]. Images unchanged from 46cd17cf (same digest-pinned front python:3.12-alpine@sha256:1b668429b3511ab407d8e00648891631b0b1a4d7e15e3ca70f38ab5b91ad4ab4 and engine binwiederhier/ntfy:v2.29.0@sha256:4c599cf0818965782f93f652bd843e92714992e84d6b88ad17713dc0951cda1f). No migration: volumes unchanged (${APP_DATA_DIR}/inbox:/data, hermes-cron read-only, ${APP_DATA_DIR}/data:/var/lib/ntfy); routes.json and phone.sqlite3 are created on first use inside the existing /data volume; new optional settings (CRON_JOB_APPS, CRON_TRUSTED_JOBS, PHONE_OWNER_LOGIN) default to empty."
+    },
+    "voice": {
+      "app": "wizard-voice-service",
+      "repo": "humanitylabs-org/wizard-voice-service",
+      "index_version": "0.2.2-rc1.app1",
+      "commit": "d28c5f7cd29040ab1df3b5a945a81486f53e445a"
+    },
+    "connection-router": {
+      "app": "wizard-connection-router",
+      "repo": "humanitylabs-org/wizard-connection-router",
+      "index_version": "0.1.4",
+      "commit": "f46a867207deb6e3a465bf86241dd3fe76a6ce5f"
+    },
+    "agent-history": null
+  },
+  "hermes": {
+    "tag": "v0.23.3",
+    "commit": "caafe5389ae585ef77387a962aee05b1bcf17029",
+    "image": {
+      "ref": "docker.io/nousresearch/hermes-agent:v0.23.3",
+      "digest": "sha256:3e9fe4c6ef36490f43aa0d0d80f9df64e9c92a576eee3042f1a97c8813c05355",
+      "commit": "caafe5389ae585ef77387a962aee05b1bcf17029"
+    },
+    "test_record": "docs/acceptance/hermes-v0.23.3.md",
+    "rollback": {
+      "tag": "v2026.9.24",
+      "commit": "f97608f178d1ffeca59860195ab7da295f7c8e5f",
+      "image": {
+        "ref": "docker.io/nousresearch/hermes-agent:v2026.9.24",
+        "digest": "sha256:fca358f12efd65bfaaca05884166f15c0e2788375ca30d77061ac1ebc96452b7"
+      }
+    }
+  },
+  "notes": "Latest. Exactly 0.3.687 except Wizard UX 867f757b -> b7cb87d4."
+}
