@@ -17,7 +17,34 @@ curl -fsSL https://aiwizards.com/os.sh | WIZARD_STOCK_RUNTIPI=1 bash
   `WIZARD_STOCK_STORE=<git store url>` points a box at another branch (a trial store).
 - The installer writes `~/.wizard-os/stock-runtipi.json` (`{"on": true, "store": ...}`), so every rerun and every
   `wam` command stays stock. `WIZARD_STOCK_RUNTIPI=0` turns wam's stock paths off whatever the file says.
-- A box that already runs the App Manager refuses the switch (the installer stops before changing anything).
+
+## Moving an existing box, and back (`wam/stock_move.py`)
+
+```sh
+curl -fsSL https://aiwizards.com/os.sh | WIZARD_STOCK_RUNTIPI=1 bash   # App Manager -> stock Runtipi
+curl -fsSL https://aiwizards.com/os.sh | WIZARD_STOCK_RUNTIPI=0 bash   # stock Runtipi -> App Manager
+```
+
+To stock (`wam stock-move check`, `to-stock`, `finish`; the installer runs them):
+- Checked first, nothing changed when refused: the box's Runtipi base must be 4.12, every installed Wizard app must be
+  in the stock store, and hermes-agent must be at the commit the box runs (a move never moves the Hermes engine).
+- Saves every app folder (`<runtipi>/state/wizard-stock-move/<stamp>/apps`), the fork's store folder
+  (`.../<stamp>/repo`), the image override (`tipi-compose.yml.fork-<stamp>`) and each app's version
+  (`~/.wizard-os/stock-move.json`).
+- Points `wizardapps` at the stock store (its folder becomes the store clone), takes the App Manager image and its
+  release-index sidecar out of the override, and starts Runtipi's own image. App containers keep running.
+- A move that fails before Runtipi's own image runs is undone at once (store folder, store URL, override back), and
+  one that was killed half-way is undone by the next installer run without the switch (`wam stock-move undo`).
+- Then each app folder becomes the store's compiled copy (data stays in app-data, same layout as the fork's file
+  storage), its version the store's, and the apps that were running restart on it. Grants, networks and shares
+  continue from the same files (wam's stock paths, above).
+
+Back (`wam stock-move to-fork`, `settle`):
+- The stock switch is turned off (`stock-runtipi.json` renamed `.off-<stamp>`), every app not updated on stock gets
+  its saved folder and version back (an updated one keeps its newer folder, which the App Manager runs as it is),
+  wam's `x-wizard-shares` blocks are removed (the App Manager mounts shares itself), the fork's store folder comes
+  back, then the usual installer path puts the App Manager image back and the restored apps restart.
+- A box installed stock from the start has nothing saved: its apps keep the stock folders.
 
 ## What wam does instead of the fork
 
