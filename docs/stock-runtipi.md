@@ -33,6 +33,8 @@ To stock (`wam stock-move check`, `to-stock`, `finish`; the installer runs them)
   (`~/.wizard-os/stock-move.json`).
 - Points `wizardapps` at the stock store (its folder becomes the store clone), takes the App Manager image and its
   release-index sidecar out of the override, and starts Runtipi's own image. App containers keep running.
+- A move that fails before Runtipi's own image runs is undone at once (store folder, store URL, override back), and
+  one that was killed half-way is undone by the next installer run without the switch (`wam stock-move undo`).
 - Then each app folder becomes the store's compiled copy (data stays in app-data, same layout as the fork's file
   storage), its version the store's, and the apps that were running restart on it. Grants, networks and shares
   continue from the same files (wam's stock paths, above).

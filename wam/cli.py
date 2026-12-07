@@ -1533,6 +1533,8 @@ def stock_move_cmd(c: Config, step: str) -> int:
             res = sm.to_stock(c.runtipi_root, c.home, box, stock_runtipi.store_url())
         elif step == "finish":
             res = sm.finish(c.runtipi_root, c.home, box, restart=restart)
+        elif step == "undo":
+            res = sm.undo(c.runtipi_root, c.home, box)
         elif step == "to-fork":
             res = sm.to_fork(c.runtipi_root, c.home, box)
         else:
@@ -4130,7 +4132,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("runtipi-start", help="start the App Manager container (runtipi) when it is down (WAM#1165)")
     sm = sub.add_parser("stock-move", help="move this box between the App Manager and stock Runtipi (wizard-os#822; "
                         "the installer runs it)")
-    sm.add_argument("step", choices=["check", "to-stock", "finish", "to-fork", "settle"])
+    sm.add_argument("step", choices=["check", "to-stock", "finish", "undo", "to-fork", "settle"])
     ho = sub.add_parser("hand-overrides", help="retire box overrides written by hand (also runs on every installer run)")
     ho.add_argument("--dry-run", action="store_true")
     ss = sub.add_parser("shell-split", help="move this box from the wizard-shell bundle to the split Agent Service + shell")

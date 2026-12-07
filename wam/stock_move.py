@@ -76,6 +76,14 @@ class Box:
     def data(self, rel: str) -> str:
         return "/data/" + rel.strip("/")
 
+    def read(self, rel: str) -> str | None:
+        from .app_rename import rt_read
+        try:
+            b = rt_read(self.data(rel))
+        except Exception:  # noqa: BLE001 - unreadable = unknown
+            return None
+        return b.decode(errors="replace") if b is not None else None
+
     def put_tree(self, local: Path, rel: str) -> None:
         """Copy a folder of the owner's into Runtipi's root as root, unless `rel` already exists (a tar stream into
         the runtipi container; built beside the target and renamed into place)."""
@@ -139,7 +147,7 @@ def fork_box(root: Path) -> bool:
 
 # ------------------------------------------------------------------ the plan (pure)
 
-def plan(root: Path, store_dir: Path, apps: list[dict]) -> dict:
+def plan(root: Path, store_dir: Path, apps: list[dict], read=None) -> dict:
     """What a move to the stock store would do with each installed Wizard app, or why it can't.
     {ok, move: [{id, version, store_version, commit, store_commit}], missing: [ids], hermes: reason|None}"""
     root, store_dir = Path(root), Path(store_dir)
@@ -152,8 +160,13 @@ def plan(root: Path, store_dir: Path, apps: list[dict]) -> dict:
             missing.append(a["id"])
             continue
         here = _commit(root / "apps" / STORE / a["id"])
+        if not here and read:              # a root-only folder: read it as root through the runtipi container
+            here = (read(f"apps/{STORE}/{a['id']}/.wizard-commit") or "").strip()
         there = _commit(src)
-        if a["id"] == HERMES and here and there and here != there:
+        if a["id"] == HERMES and not here:
+            hermes = ("the Hermes engine's installed commit can't be read, so the move can't show it keeps the "
+                      "engine where it is")
+        elif a["id"] == HERMES and there and here != there:
             hermes = (f"the stock store carries the Hermes engine at {there[:12]}, this box runs {here[:12]}; "
                       "moving it would move the engine (James's call), so the box stays as it is")
         move.append({"id": a["id"], "version": a["version"], "store_version": _tipi(src) or a["version"],
@@ -220,7 +233,7 @@ def write_state(home: Path, doc: dict) -> None:
 
 # ------------------------------------------------------------------ the image override
 
-def strip_manager(path: Path) -> bool:
+def strip_manager(path: Path, stamp: str | None = None) -> bool:
     """Take the App Manager out of user-config/tipi-compose.yml (its image on `runtipi`, the release-index env and
     sidecar); everything else (box-only proxy ports, owner lines) stays. True when the file changed."""
     from .network import dump_yaml, load_yaml
@@ -254,7 +267,7 @@ def strip_manager(path: Path) -> bool:
     out = dump_yaml(doc)
     if out == text:
         return False
-    path.with_name(path.name + f".fork-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}").write_text(text)
+    path.with_name(path.name + f".fork-{stamp or time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}").write_text(text)
     path.write_text(out)
     return True
 
@@ -270,7 +283,7 @@ def check(root: Path, home: Path, box, url: str, stamp: str) -> tuple[dict, Path
                           f"Wizard store runs on Runtipi {STOCK_BASE} (update the box first)")
     clone = Path(home) / f"stock-move-store-{stamp}"
     clone_store(url, clone)
-    p = plan(root, clone, installed(box))
+    p = plan(root, clone, installed(box), read=getattr(box, "read", None))
     why = refusal(p)
     if why:
         shutil.rmtree(clone, ignore_errors=True)
@@ -295,8 +308,10 @@ def to_stock(root: Path, home: Path, box, url: str, stamp: str | None = None) ->
     # filesystem, gone when the image changes.
     save = f"{SAVE_DIR}/{stamp}"
     fork_repo = f"{save}/repo"
-    state = state or {"direction": "to-stock", "phase": "swapping", "at": stamp, "store": url, "saved": save,
-                      "fork_repo": fork_repo, "apps": {m["id"]: m for m in p["move"]}}
+    if not state:
+        prev = (box.psql(f"SELECT url FROM app_store WHERE slug={_q(STORE)};").strip().splitlines() or [""])[0]
+        state = {"direction": "to-stock", "phase": "swapping", "at": stamp, "store": url, "saved": save,
+                 "fork_repo": fork_repo, "previous_url": prev, "apps": {m["id"]: m for m in p["move"]}}
     write_state(home, state)
     try:
         box.sh('mkdir -p "$1" && if [ ! -d "$1/apps" ] && [ -d "$2" ]; then cp -a "$2" "$1/apps.wam-new" && '
@@ -308,12 +323,43 @@ def to_stock(root: Path, home: Path, box, url: str, stamp: str | None = None) ->
         box.put_tree(clone, f"repos/{STORE}")
         box.psql(f"UPDATE app_store SET url={_q(url)}, hash=encode(sha256({_q(url)}::bytea),'hex'), enabled=true "
                  f"WHERE slug={_q(STORE)};")
-        strip_manager(root / "user-config" / "tipi-compose.yml")
+        strip_manager(root / "user-config" / "tipi-compose.yml", stamp)
+    except BaseException:
+        # Put the App Manager's store back as it was, so the box keeps running as it did; the installer stops.
+        try:
+            undo(root, home, box)
+        except Exception:  # noqa: BLE001 - the state stays `swapping`: the next installer run undoes it
+            pass
+        raise
     finally:
         shutil.rmtree(clone, ignore_errors=True)
     state["phase"] = "swapped"
     write_state(home, state)
     return state
+
+
+def undo(root: Path, home: Path, box) -> dict:
+    """Undo a move to stock that stopped before Runtipi's own image ran (state `swapping`): the App Manager's store
+    folder, the store's URL and the image override come back; app folders were not touched yet. Idempotent."""
+    root, home = Path(root), Path(home)
+    state = read_state(home)
+    if state.get("direction") != "to-stock" or state.get("phase") != "swapping":
+        return {"undone": False}
+    fork_repo = state.get("fork_repo")
+    if fork_repo:
+        box.sh('[ -d "$2" ] || exit 0; if [ -e "$1" ] && [ ! -e "$1/.git" ]; then exit 0; fi; rm -rf "$1" && '
+               'cp -a "$2" "$1.wam-new" && mv "$1.wam-new" "$1"', box.data(f"repos/{STORE}"), box.data(fork_repo))
+    prev = state.get("previous_url")
+    if prev:
+        box.psql(f"UPDATE app_store SET url={_q(prev)}, hash=encode(sha256({_q(prev)}::bytea),'hex') "
+                 f"WHERE slug={_q(STORE)};")
+    ovr = root / "user-config" / "tipi-compose.yml"
+    saved = ovr.with_name(f"{ovr.name}.fork-{state.get('at')}")
+    if saved.is_file() and MANAGER_MARK not in (_read(ovr) or ""):
+        ovr.write_text(saved.read_text())
+    state["phase"] = "undone"
+    write_state(home, state)
+    return {"undone": True}
 
 
 def finish(root: Path, home: Path, box, restart=None) -> dict:

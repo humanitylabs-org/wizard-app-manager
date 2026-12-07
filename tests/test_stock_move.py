@@ -35,6 +35,8 @@ class FakeBox:
         self.store_url = "https://apps.aiwizards.com"
 
     def psql(self, sql: str) -> str:
+        if sql.startswith("SELECT url FROM app_store"):
+            return self.store_url + "\n"
         if sql.startswith("SELECT"):
             return "".join(f"{a['id']}|{a['store']}|{a['version']}|{a['status']}\n" for a in self.apps.values())
         m = re.match(r"UPDATE app SET version=(\d+) WHERE app_name='([^']+)'", sql)
@@ -198,22 +200,45 @@ def test_a_failed_restart_keeps_the_step_retryable(box):
     assert got == ["files", "hermes-agent", "notes"] and sm.read_state(home)["phase"] == "done"
 
 
-def test_a_move_that_stopped_half_way_is_finished_by_the_next_run(box, monkeypatch):
+def test_a_move_that_fails_half_way_puts_the_app_manager_back(box, monkeypatch):
     root, home, _, fb = box
+    ovr = (root / "user-config" / "tipi-compose.yml").read_text()
     real = sm.strip_manager
-    monkeypatch.setattr(sm, "strip_manager", lambda p: (_ for _ in ()).throw(OSError("disk full")))
+
+    def broken(p, stamp=None):
+        real(p, stamp)                                   # the override is already rewritten when it fails
+        raise OSError("disk full")
+    monkeypatch.setattr(sm, "strip_manager", broken)
     with pytest.raises(OSError):
         sm.to_stock(root, home, fb, URL, stamp="S6")
-    st = sm.read_state(home)
-    assert st["phase"] == "swapping" and st["saved"].endswith("S6")
-    assert not list(home.glob("stock-move-store-*"))                         # the download is never left behind
+    assert sm.read_state(home)["phase"] == "undone"
+    assert fb.store_url == "https://apps.aiwizards.com"
+    assert (root / "user-config" / "tipi-compose.yml").read_text() == ovr
+    assert "fork index copy" in (root / "repos" / "wizardapps" / "apps" / "files" / "docker-compose.yml").read_text()
+    assert not list(home.glob("stock-move-store-*"))
     monkeypatch.setattr(sm, "strip_manager", real)
-    st = sm.to_stock(root, home, fb, URL, stamp="S7")
-    assert st["at"] == "S6" and st["phase"] == "swapped"
-    assert (root / "state" / "wizard-stock-move" / "S6" / "repo" / "apps" / "files").is_dir()   # the fork's, not the clone
-    assert not (root / "state" / "wizard-stock-move" / "S6" / "repo" / ".git").exists()
-    assert "wizard-app-manager" not in (root / "user-config" / "tipi-compose.yml").read_text()
-    sm.finish(root, home, fb)
-    back = sm.to_fork(root, home, fb)
-    assert sorted(back["restored"]) == ["files", "hermes-agent", "notes"]
-    assert sm.to_fork(root, home, fb) == back                                # a rerun before settle changes nothing
+    assert sm.to_stock(root, home, fb, URL, stamp="S7")["phase"] == "swapped"    # a new try starts over
+
+
+def test_a_killed_move_is_undone_by_the_next_run_without_the_switch(box, monkeypatch):
+    root, home, _, fb = box
+    monkeypatch.setattr(sm, "strip_manager", lambda p, stamp=None: (_ for _ in ()).throw(KeyboardInterrupt()))
+    monkeypatch.setattr(sm, "undo", lambda *a: (_ for _ in ()).throw(RuntimeError("killed")))
+    with pytest.raises(KeyboardInterrupt):
+        sm.to_stock(root, home, fb, URL, stamp="S8")
+    monkeypatch.undo()
+    st = sm.read_state(home)
+    assert st["phase"] == "swapping" and fb.store_url == URL
+    assert (root / "repos" / "wizardapps" / ".git").is_dir()
+    assert sm.undo(root, home, fb) == {"undone": True}
+    assert fb.store_url == "https://apps.aiwizards.com"
+    assert not (root / "repos" / "wizardapps" / ".git").exists()
+    assert "fork index copy" in (root / "repos" / "wizardapps" / "apps" / "files" / "docker-compose.yml").read_text()
+    assert sm.undo(root, home, fb) == {"undone": False}
+
+
+def test_an_unreadable_hermes_commit_refuses_the_move(box):
+    root, home, _, fb = box
+    (root / "apps" / "wizardapps" / "hermes-agent" / ".wizard-commit").unlink()
+    with pytest.raises(sm.MoveRefused, match="can't be read"):
+        sm.to_stock(root, home, fb, URL, stamp="S9")
