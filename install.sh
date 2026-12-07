@@ -41,12 +41,7 @@ STOCK="$(cd "$HERE" && python3 -c 'from wam import stock_runtipi as s; print(1 i
 # stock box moves it back to the App Manager. The move is checked first: a box it can't move keeps running as it is.
 MOVE=""
 if [ "$STOCK" = 1 ] && grep -qs 'wizard-app-manager' "$RUNTIPI_ROOT/user-config/tipi-compose.yml"; then
-  if ! (cd "$HERE" && python3 -m wam stock-move check >/dev/null); then
-    echo "WizardOS install stopped before changing anything: this box can't move to stock Runtipi (the reason is above)." >&2
-    echo "Run the command without WIZARD_STOCK_RUNTIPI to update it as it is." >&2
-    exit 1
-  fi
-  MOVE=to-stock
+  MOVE=to-stock   # checked below, once the Python with PyYAML is picked and before Runtipi is touched
 fi
 case "${WIZARD_STOCK_RUNTIPI:-}" in
   0|false|off|no)
@@ -140,6 +135,11 @@ pick_py() {
 PY="$(pick_py)" || { sudo apt-get install -y python3-yaml >/dev/null; PY="$(pick_py)"; } \
   || { echo "WizardOS needs Python 3 with PyYAML (apt-get install -y python3-yaml), then run the command again." >&2; exit 1; }
 command -v git >/dev/null || sudo apt-get install -y git
+if [ "$MOVE" = to-stock ] && ! (cd "$HERE" && "$PY" -m wam stock-move check >/dev/null); then
+  echo "WizardOS install stopped before changing the box: it can't move to stock Runtipi (the reason is above)." >&2
+  echo "Run the command without WIZARD_STOCK_RUNTIPI to update it as it is." >&2
+  exit 1
+fi
 # An existing sudo user who isn't in the docker group yet (Runtipi's setup installs Docker but doesn't add
 # the user) gets "permission denied" from plain `docker`. Use sudo for Docker then.
 DOCKER=(docker)

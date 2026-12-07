@@ -134,7 +134,7 @@ def test_move_to_stock_and_back_keeps_every_app_and_its_data(box):
     assert (root / "app-data" / "wizardapps" / "files" / "data" / "owner.txt").read_text() == "kept"
 
     got = []
-    assert sm.settle(home, restart=lambda ids: got.extend(ids) or {})["restarted"] == {}
+    assert sm.settle(home, restart=lambda ids: got.extend(ids) or {})["failed"] == {}
     assert got == ["files", "hermes-agent"]
     assert sm.settle(home, restart=lambda ids: pytest.fail("settled twice"))["note"] == "nothing to settle"
 
@@ -177,3 +177,17 @@ def test_a_box_installed_stock_goes_back_without_a_saved_copy(box):
 def test_store_url_reads_like_runtipi():
     assert sm.split_store_url(URL) == ("https://github.com/humanitylabs-org/wizard-app-store", "stock")
     assert sm.split_store_url("https://github.com/o/r") == ("https://github.com/o/r", None)
+
+
+def test_a_failed_restart_keeps_the_step_retryable(box):
+    root, home, _, fb = box
+    sm.to_stock(root, home, fb, URL, stamp="S5")
+    res = sm.finish(root, home, fb, restart=lambda ids: {i: "error: busy" if i == "files" else "recreated" for i in ids})
+    assert res["failed"] == {"files": "error: busy"}
+    again = sm.finish(root, home, fb, restart=lambda ids: {i: "recreated" for i in ids})
+    assert again["failed"] == {} and sm.read_state(home)["phase"] == "done"
+    sm.to_fork(root, home, fb)
+    assert sm.settle(home, restart=lambda ids: {i: "error: down" for i in ids})["failed"]
+    got = []
+    assert sm.settle(home, restart=lambda ids: got.extend(ids) or {i: "recreated" for i in ids})["failed"] == {}
+    assert got == ["files", "hermes-agent", "notes"] and sm.read_state(home)["phase"] == "done"

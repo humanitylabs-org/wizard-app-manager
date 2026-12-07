@@ -318,6 +318,8 @@ def finish(root: Path, home: Path, box, restart=None) -> dict:
         except Exception as e:  # noqa: BLE001 - reported per app; the rest still moves
             failed[app_id] = str(e)[:200] or type(e).__name__
     restarted = restart(running) if restart and running else {}
+    # A restart that failed leaves the app on its old containers: report it and keep the step retryable.
+    failed.update({i: r for i, r in restarted.items() if str(r).startswith("error")})
     state.update(phase="done" if not failed else "finishing", moved=moved, failed=failed, restarted=restarted)
     write_state(home, state)
     return {"moved": moved, "failed": failed, "restarted": restarted}
@@ -388,6 +390,8 @@ def settle(home: Path, restart=None) -> dict:
     if state.get("direction") != "to-fork" or state.get("phase") != "swapped":
         return {"restarted": {}, "note": "nothing to settle"}
     res = restart(state.get("restart") or []) if restart else {}
-    state.update(phase="done", restarted=res)
+    failed = {i: r for i, r in res.items() if str(r).startswith("error")}
+    # Only the apps that failed are tried again on the next run.
+    state.update(phase="swapped" if failed else "done", restarted=res, failed=failed, restart=sorted(failed))
     write_state(home, state)
-    return {"restarted": res}
+    return {"restarted": res, "failed": failed}
