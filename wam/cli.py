@@ -1734,7 +1734,8 @@ def resolve_any(c: Config, ref: str, *, pin_repo: str | None = None) -> dict:
 
 
 def uninstall(c: Config, app_id: str, force: bool = False, delete_data: bool = False) -> dict:
-    """Remove an app. Its data (`app-data/<store>/<id>/data`) stays and a reinstall finds it again (#1137, keep_data);
+    """Remove an app. Its data (`app-data/<store>/<id>/data` and `volumes`) stays and a reinstall finds it again
+    (#1137, #1404, keep_data);
     only `delete_data` (`wam uninstall <id> --delete-data`) deletes it."""
     from . import keep_data
     rt = c.runtipi()
@@ -1763,8 +1764,8 @@ def uninstall(c: Config, app_id: str, force: bool = False, delete_data: bool = F
                     data = "kept"
                 else:
                     data = "kept aside"
-                    print(f"note: {app_id} was still uninstalling; its data waits in app-data/{keep_data.ASIDE}/"
-                          f"{STORE}/{app_id} and goes back on the next `wam install {app_id}`", file=sys.stderr)
+                    print(f"note: {app_id} was still uninstalling; its data waits in {keep_data.where(STORE, app_id)} "
+                          f"and goes back on the next `wam install {app_id}`", file=sys.stderr)
     elif delete_data:   # removed earlier with its data kept: delete that now
         _keep_step(keep_data.drop_aside, app_id)
         _keep_step(keep_data.drop_retained, app_id)
@@ -1790,7 +1791,7 @@ def _keep_back(app_id: str) -> None:
             keep_data.put_back(STORE, app_id)
             print(f"{app_id}: found its earlier data again", file=sys.stderr)
         except Exception as e:  # noqa: BLE001 - never lose it; the install goes on and the copy stays aside
-            print(f"note: {app_id}'s earlier data stays in app-data/{keep_data.ASIDE}/{STORE}/{app_id} ({e})",
+            print(f"note: {app_id}'s earlier data stays in {keep_data.where(STORE, app_id)} ({e})",
                   file=sys.stderr)
 
 
