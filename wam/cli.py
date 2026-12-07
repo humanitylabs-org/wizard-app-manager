@@ -1526,7 +1526,7 @@ def stock_move_cmd(c: Config, step: str) -> int:
     try:
         if step == "check":
             stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-            p, clone = sm.check(c.runtipi_root, box, stock_runtipi.store_url(), stamp)
+            p, clone = sm.check(c.runtipi_root, c.home, box, stock_runtipi.store_url(), stamp)
             shutil.rmtree(clone, ignore_errors=True)
             res = p
         elif step == "to-stock":

@@ -76,6 +76,14 @@ class Box:
     def data(self, rel: str) -> str:
         return "/data/" + rel.strip("/")
 
+    def put_tree(self, local: Path, rel: str) -> None:
+        """Copy a folder of the owner's into Runtipi's root as root, unless `rel` already exists (a tar stream into
+        the runtipi container; built beside the target and renamed into place)."""
+        from .app_rename import _ok, _sh
+        data = subprocess.run(["tar", "-C", str(local), "-cf", "-", "."], capture_output=True, timeout=600, check=True).stdout
+        _ok(_sh('[ ! -e "$1" ] || exit 0; rm -rf "$1.wam-new"; mkdir -p "$1.wam-new" && tar -xf - -C "$1.wam-new" && '
+                'mv "$1.wam-new" "$1"', self.data(rel), stdin=data), f"copy the stock store into {rel}")
+
 
 def _q(s: str) -> str:
     return "'" + str(s).replace("'", "''") + "'"
@@ -253,13 +261,14 @@ def strip_manager(path: Path) -> bool:
 
 # ------------------------------------------------------------------ to stock
 
-def check(root: Path, box, url: str, stamp: str) -> tuple[dict, Path]:
-    """Download the stock store next to Runtipi's and compare it with what is installed. Changes nothing on the box."""
+def check(root: Path, home: Path, box, url: str, stamp: str) -> tuple[dict, Path]:
+    """Download the stock store into the Wizard home (the owner's own folder: Runtipi's repos folder can be
+    root-owned) and compare it with what is installed. Changes nothing on the box."""
     base = base_version(root)
     if not base.startswith(STOCK_BASE):
         raise MoveRefused(f"this box stays on the App Manager: its Runtipi base is {base or 'unknown'}, and the stock "
                           f"Wizard store runs on Runtipi {STOCK_BASE} (update the box first)")
-    clone = Path(root) / "repos" / f".{STORE}-stock-{stamp}"
+    clone = Path(home) / f"stock-move-store-{stamp}"
     clone_store(url, clone)
     p = plan(root, clone, installed(box))
     why = refusal(p)
@@ -272,25 +281,37 @@ def check(root: Path, box, url: str, stamp: str) -> tuple[dict, Path]:
 def to_stock(root: Path, home: Path, box, url: str, stamp: str | None = None) -> dict:
     """While the App Manager still runs: save what the way back needs, point `wizardapps` at the stock store (its
     folder becomes the store clone) and take the App Manager image out of the override. The installer then starts
-    Runtipi's own image and runs `finish`."""
+    Runtipi's own image and runs `finish`. The state is written before the first change and every step is skipped
+    when already done, so a run that stopped half-way is finished by the next installer run (or undone by to-fork)."""
     root, home = Path(root), Path(home)
-    stamp = stamp or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-    p, clone = check(root, box, url, stamp)
+    state = read_state(home)
+    if state.get("direction") == "to-stock" and state.get("phase") == "swapping":
+        stamp = state["at"]                          # an earlier run stopped half-way: same saves, same steps
+    else:
+        state = {}
+        stamp = stamp or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    p, clone = check(root, home, box, url, stamp)
     # Saved where the runtipi container mounts it (Runtipi's state folder): /data itself is the container's own
     # filesystem, gone when the image changes.
     save = f"{SAVE_DIR}/{stamp}"
-    box.sh('mkdir -p "$1" && if [ -d "$2" ]; then cp -a "$2" "$1/apps"; fi', box.data(save), box.data(f"apps/{STORE}"))
     fork_repo = f"{save}/repo"
-    if (root / "repos" / STORE).exists():
-        box.sh('cp -a "$1" "$2" && rm -rf "$1"', box.data(f"repos/{STORE}"), box.data(fork_repo))
-    else:
-        fork_repo = None
-    box.sh('mv "$1" "$2"', box.data(f"repos/.{STORE}-stock-{stamp}"), box.data(f"repos/{STORE}"))
-    box.psql(f"UPDATE app_store SET url={_q(url)}, hash=encode(sha256({_q(url)}::bytea),'hex'), enabled=true "
-             f"WHERE slug={_q(STORE)};")
-    strip_manager(root / "user-config" / "tipi-compose.yml")
-    state = {"direction": "to-stock", "phase": "swapped", "at": stamp, "store": url, "saved": save,
-             "fork_repo": fork_repo, "apps": {m["id"]: m for m in p["move"]}}
+    state = state or {"direction": "to-stock", "phase": "swapping", "at": stamp, "store": url, "saved": save,
+                      "fork_repo": fork_repo, "apps": {m["id"]: m for m in p["move"]}}
+    write_state(home, state)
+    try:
+        box.sh('mkdir -p "$1" && if [ ! -d "$1/apps" ] && [ -d "$2" ]; then cp -a "$2" "$1/apps.wam-new" && '
+               'mv "$1/apps.wam-new" "$1/apps"; fi', box.data(save), box.data(f"apps/{STORE}"))
+        # The App Manager's own store folder (no .git: it is made from the index) goes to the saves; a folder that
+        # already is the stock clone (an earlier half run) stays.
+        box.sh('[ -d "$1" ] && [ ! -e "$1/.git" ] || exit 0; [ -e "$2" ] || { cp -a "$1" "$2.wam-new" && '
+               'mv "$2.wam-new" "$2"; } && rm -rf "$1"', box.data(f"repos/{STORE}"), box.data(fork_repo))
+        box.put_tree(clone, f"repos/{STORE}")
+        box.psql(f"UPDATE app_store SET url={_q(url)}, hash=encode(sha256({_q(url)}::bytea),'hex'), enabled=true "
+                 f"WHERE slug={_q(STORE)};")
+        strip_manager(root / "user-config" / "tipi-compose.yml")
+    finally:
+        shutil.rmtree(clone, ignore_errors=True)
+    state["phase"] = "swapped"
     write_state(home, state)
     return state
 
@@ -336,6 +357,8 @@ def to_fork(root: Path, home: Path, box) -> dict:
     from .stock_grants import write_share_overlay, Files
     root, home = Path(root), Path(home)
     state = read_state(home)
+    if state.get("direction") == "to-fork" and state.get("phase") == "swapped":
+        return state                                 # done by an earlier run whose App Manager start didn't finish
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     marker = home / stock_runtipi.FILE
     if marker.exists():

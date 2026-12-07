@@ -55,6 +55,10 @@ class FakeBox:
     def data(self, rel: str) -> str:
         return str(self.root / rel.strip("/"))
 
+    def put_tree(self, local, rel: str) -> None:
+        if not (self.root / rel).exists():
+            shutil.copytree(local, self.root / rel)
+
 
 def _app(folder: Path, commit: str, tipi: int, compose: str):
     folder.mkdir(parents=True)
@@ -78,6 +82,7 @@ def box(tmp_path, monkeypatch):
     (root / "app-data" / "wizardapps" / "files" / "data").mkdir(parents=True)
     (root / "app-data" / "wizardapps" / "files" / "data" / "owner.txt").write_text("kept")
     # The generated stock store: compiled copies.
+    (store / ".git").mkdir(parents=True)
     _app(store / "apps" / "files", "c1", 5, "stock files: ${APP_DATA_DIR}/volumes/data\n")
     _app(store / "apps" / "hermes-agent", "h1", 9, "stock hermes\n")
     _app(store / "apps" / "notes", "n2", 12, "stock notes\n")
@@ -147,7 +152,7 @@ def test_an_app_missing_from_the_stock_store_keeps_the_box_as_it_is(box):
         sm.to_stock(root, home, fb, URL, stamp="S2")
     assert (root / "user-config" / "tipi-compose.yml").read_text() == before
     assert fb.store_url == "https://apps.aiwizards.com"
-    assert not list((root / "repos").glob(".wizardapps-*"))
+    assert not list(home.glob("stock-move-store-*"))
     assert not (home / sm.STATE).exists()
 
 
@@ -191,3 +196,24 @@ def test_a_failed_restart_keeps_the_step_retryable(box):
     got = []
     assert sm.settle(home, restart=lambda ids: got.extend(ids) or {i: "recreated" for i in ids})["failed"] == {}
     assert got == ["files", "hermes-agent", "notes"] and sm.read_state(home)["phase"] == "done"
+
+
+def test_a_move_that_stopped_half_way_is_finished_by_the_next_run(box, monkeypatch):
+    root, home, _, fb = box
+    real = sm.strip_manager
+    monkeypatch.setattr(sm, "strip_manager", lambda p: (_ for _ in ()).throw(OSError("disk full")))
+    with pytest.raises(OSError):
+        sm.to_stock(root, home, fb, URL, stamp="S6")
+    st = sm.read_state(home)
+    assert st["phase"] == "swapping" and st["saved"].endswith("S6")
+    assert not list(home.glob("stock-move-store-*"))                         # the download is never left behind
+    monkeypatch.setattr(sm, "strip_manager", real)
+    st = sm.to_stock(root, home, fb, URL, stamp="S7")
+    assert st["at"] == "S6" and st["phase"] == "swapped"
+    assert (root / "state" / "wizard-stock-move" / "S6" / "repo" / "apps" / "files").is_dir()   # the fork's, not the clone
+    assert not (root / "state" / "wizard-stock-move" / "S6" / "repo" / ".git").exists()
+    assert "wizard-app-manager" not in (root / "user-config" / "tipi-compose.yml").read_text()
+    sm.finish(root, home, fb)
+    back = sm.to_fork(root, home, fb)
+    assert sorted(back["restored"]) == ["files", "hermes-agent", "notes"]
+    assert sm.to_fork(root, home, fb) == back                                # a rerun before settle changes nothing

@@ -45,9 +45,11 @@ if [ "$STOCK" = 1 ] && grep -qs 'wizard-app-manager' "$RUNTIPI_ROOT/user-config/
 fi
 case "${WIZARD_STOCK_RUNTIPI:-}" in
   0|false|off|no)
-    if [ -f "$HOME/.wizard-os/stock-runtipi.json" ] && [ -f "$RUNTIPI_ROOT/.env" ] \
+    if { [ -f "$HOME/.wizard-os/stock-runtipi.json" ] || [ -f "$HOME/.wizard-os/stock-move.json" ]; } && [ -f "$RUNTIPI_ROOT/.env" ] \
         && ! grep -qs 'wizard-app-manager' "$RUNTIPI_ROOT/user-config/tipi-compose.yml"; then MOVE=to-fork; fi ;;
 esac
+# A move whose last step didn't run (the base answered no health check in time) is finished by this run.
+[ -n "$MOVE" ] || [ ! -f "$HOME/.wizard-os/stock-move.json" ] || MOVE=resume
 
 # Default private-access provider is native Tailscale. Existing tailnets are preserved; Cloudflare is opt-in.
 if [ "${WIZARD_MODE:-fresh}" = fresh ]; then
@@ -268,8 +270,8 @@ for _ in $(seq 1 "${WIZARD_HEALTH_TRIES:-60}"); do curl -fsS -o /dev/null "http:
 # shell / Agent Service and every app the owner left running; owner-stopped apps stay stopped. No-op when all run.
 if [ "$healthy" = 1 ] && [ -n "$MOVE" ]; then
   # The moved box's apps: on stock, each app folder becomes the store's copy and the running apps restart on it;
-  # back on the App Manager, the restored apps restart so it starts them its way.
-  if [ "$MOVE" = to-stock ]; then mv_step=finish; else mv_step=settle; fi
+  # back on the App Manager, the restored apps restart so it starts them its way. Both do nothing once done.
+  if [ "$STOCK" = 1 ]; then mv_step=finish; else mv_step=settle; fi
   "$HOME/.local/bin/wam" stock-move "$mv_step" || DEGRADED+=("some apps did not move cleanly (wam stock-move $mv_step; see ~/.wizard-os/stock-move.json)")
 fi
 if [ "$healthy" = 1 ]; then
