@@ -50,9 +50,15 @@ case "${WIZARD_STOCK_RUNTIPI:-}" in
 esac
 # A move whose last step didn't run (the base answered no health check in time) is finished by this run; a move to
 # stock that stopped before Runtipi's own image ran is undone by a run without the switch.
-if [ -z "$MOVE" ] && grep -Eqs '"phase": "(swapping|swapped|finishing)"' "$HOME/.wizard-os/stock-move.json"; then
-  MOVE=resume
-  [ "$STOCK" = 1 ] || ! grep -qs '"phase": "swapping"' "$HOME/.wizard-os/stock-move.json" || MOVE=undo
+# A move to stock is only half done until the stock switch is recorded (stock-runtipi.json, written once Runtipi's own
+# image runs): before that (`swapping`, or `swapped` when that start failed) a run without the switch undoes it.
+MOVE_AT="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("direction","")+":"+d.get("phase",""))' \
+  "$HOME/.wizard-os/stock-move.json" 2>/dev/null || true)"
+if [ -z "$MOVE" ]; then
+  case "$MOVE_AT" in
+    to-stock:swapping|to-stock:swapped) if [ "$STOCK" = 1 ]; then MOVE=resume; else MOVE=undo; fi ;;
+    to-stock:finishing|to-fork:swapped) MOVE=resume ;;
+  esac
 fi
 
 # Default private-access provider is native Tailscale. Existing tailnets are preserved; Cloudflare is opt-in.

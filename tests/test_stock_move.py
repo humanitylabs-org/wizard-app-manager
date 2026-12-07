@@ -242,3 +242,60 @@ def test_an_unreadable_hermes_commit_refuses_the_move(box):
     (root / "apps" / "wizardapps" / "hermes-agent" / ".wizard-commit").unlink()
     with pytest.raises(sm.MoveRefused, match="can't be read"):
         sm.to_stock(root, home, fb, URL, stamp="S9")
+
+
+def test_a_store_hermes_without_a_commit_refuses_the_move(box):
+    root, home, store, fb = box
+    (store / "apps" / "hermes-agent" / ".wizard-commit").unlink()
+    with pytest.raises(sm.MoveRefused, match="names no commit"):
+        sm.to_stock(root, home, fb, URL, stamp="S10")
+    assert fb.store_url == "https://apps.aiwizards.com"
+
+
+def test_a_swap_whose_stock_start_failed_is_undone_without_the_switch(box):
+    root, home, _, fb = box
+    ovr = (root / "user-config" / "tipi-compose.yml").read_text()
+    assert sm.to_stock(root, home, fb, URL, stamp="S11")["phase"] == "swapped"
+    # Runtipi's own image never started, so stock-runtipi.json was never written: the next run has no switch.
+    assert sm.undo(root, home, fb) == {"undone": True}
+    assert fb.store_url == "https://apps.aiwizards.com"
+    assert (root / "user-config" / "tipi-compose.yml").read_text() == ovr
+    assert not (root / "repos" / "wizardapps" / ".git").exists()
+    assert "fork index copy" in (root / "repos" / "wizardapps" / "apps" / "files" / "docker-compose.yml").read_text()
+    assert (root / "apps" / "wizardapps" / "notes" / "docker-compose.yml").read_text() == "fork notes\n"
+
+
+def test_a_way_back_that_stops_half_way_keeps_the_switch_on_and_runs_again(box, monkeypatch):
+    root, home, _, fb = box
+    sm.to_stock(root, home, fb, URL, stamp="S12")
+    sm.finish(root, home, fb, restart=lambda ids: {i: "recreated" for i in ids})
+    (home / "stock-runtipi.json").write_text('{"on": true}')
+    real = sm.write_state
+    monkeypatch.setattr(sm, "write_state", lambda *a: (_ for _ in ()).throw(OSError("disk full")))
+    with pytest.raises(OSError):
+        sm.to_fork(root, home, fb)
+    assert (home / "stock-runtipi.json").exists()        # still a stock box: the next =0 run moves it back
+    monkeypatch.setattr(sm, "write_state", real)
+    back = sm.to_fork(root, home, fb)
+    assert not (home / "stock-runtipi.json").exists() and back["phase"] == "swapped"
+    assert (root / "apps" / "wizardapps" / "notes" / "docker-compose.yml").read_text() == "fork notes\n"
+    assert "fork index copy" in (root / "repos" / "wizardapps" / "apps" / "files" / "docker-compose.yml").read_text()
+
+
+@pytest.mark.parametrize("state,stock,want", [
+    ('{"direction": "to-stock", "phase": "swapping"}', "0", "undo"),
+    ('{"direction": "to-stock", "phase": "swapped"}', "0", "undo"),
+    ('{"direction": "to-stock", "phase": "swapped"}', "1", "resume"),
+    ('{"direction": "to-stock", "phase": "finishing"}', "1", "resume"),
+    ('{"direction": "to-fork", "phase": "swapped"}', "0", "resume"),
+    ('{"direction": "to-stock", "phase": "done"}', "0", ""),
+])
+def test_the_installer_resumes_or_undoes_a_half_move(tmp_path, state, stock, want):
+    src = (Path(__file__).resolve().parents[1] / "install.sh").read_text()
+    start = src.index('MOVE_AT="$(')
+    block = src[start:src.index("\nfi\n", start) + 4]
+    (tmp_path / ".wizard-os").mkdir()
+    (tmp_path / ".wizard-os" / "stock-move.json").write_text(state)
+    out = subprocess.run(["bash", "-c", f'MOVE=""; STOCK={stock}\n{block}\necho "[$MOVE]"'],
+                         env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}, capture_output=True, text=True)
+    assert out.stdout.strip() == f"[{want}]", out.stderr

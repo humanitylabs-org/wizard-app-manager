@@ -166,7 +166,10 @@ def plan(root: Path, store_dir: Path, apps: list[dict], read=None) -> dict:
         if a["id"] == HERMES and not here:
             hermes = ("the Hermes engine's installed commit can't be read, so the move can't show it keeps the "
                       "engine where it is")
-        elif a["id"] == HERMES and there and here != there:
+        elif a["id"] == HERMES and not there:
+            hermes = ("the stock store's Hermes engine names no commit, so the move can't show it keeps the "
+                      "engine where it is")
+        elif a["id"] == HERMES and here != there:
             hermes = (f"the stock store carries the Hermes engine at {there[:12]}, this box runs {here[:12]}; "
                       "moving it would move the engine (James's call), so the box stays as it is")
         move.append({"id": a["id"], "version": a["version"], "store_version": _tipi(src) or a["version"],
@@ -339,11 +342,12 @@ def to_stock(root: Path, home: Path, box, url: str, stamp: str | None = None) ->
 
 
 def undo(root: Path, home: Path, box) -> dict:
-    """Undo a move to stock that stopped before Runtipi's own image ran (state `swapping`): the App Manager's store
-    folder, the store's URL and the image override come back; app folders were not touched yet. Idempotent."""
+    """Undo a move to stock that stopped before Runtipi's own image ran and the stock switch was recorded (state
+    `swapping`, or `swapped` with no stock-runtipi.json): the App Manager's store folder, the store's URL and the
+    image override come back; app folders were not touched yet (only `finish` does that). Idempotent."""
     root, home = Path(root), Path(home)
     state = read_state(home)
-    if state.get("direction") != "to-stock" or state.get("phase") != "swapping":
+    if state.get("direction") != "to-stock" or state.get("phase") not in ("swapping", "swapped"):
         return {"undone": False}
     fork_repo = state.get("fork_repo")
     if fork_repo:
@@ -403,12 +407,12 @@ def to_fork(root: Path, home: Path, box) -> dict:
     from .stock_grants import write_share_overlay, Files
     root, home = Path(root), Path(home)
     state = read_state(home)
-    if state.get("direction") == "to-fork" and state.get("phase") == "swapped":
-        return state                                 # done by an earlier run whose App Manager start didn't finish
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     marker = home / stock_runtipi.FILE
-    if marker.exists():
-        os.replace(marker, marker.with_name(f"{marker.name}.off-{stamp}"))
+    if state.get("direction") == "to-fork" and state.get("phase") == "swapped":
+        if marker.exists():                          # done by an earlier run whose App Manager start didn't finish
+            os.replace(marker, marker.with_name(f"{marker.name}.off-{stamp}"))
+        return state
     restored, kept = [], {}
     moved_here = state.get("direction") == "to-stock" and state.get("saved")
     if moved_here:
@@ -450,6 +454,10 @@ def to_fork(root: Path, home: Path, box) -> dict:
     out = {"direction": "to-fork", "phase": "swapped", "at": stamp, "restored": restored, "kept": kept,
            "unshared": unshared, "restart": sorted(set(restored) | set(unshared)), "previous": state or None}
     write_state(home, out)
+    # The switch goes off last: a run that stops before this still reads as a stock box, so the next
+    # WIZARD_STOCK_RUNTIPI=0 run does the way back again (every step above is safe to repeat).
+    if marker.exists():
+        os.replace(marker, marker.with_name(f"{marker.name}.off-{stamp}"))
     return out
 
 
