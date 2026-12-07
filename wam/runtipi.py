@@ -41,11 +41,13 @@ class RuntipiError(RuntimeError):
 
 
 class RuntipiBusy(RuntipiError):
-    """409 "This app already has an active job" (the fork's AppJobService.assertIdle): another job (an update, start,
-    backup...) runs on the app right now. Nothing was asked of Runtipi, nothing changed: busy, not a failure (#1218)."""
+    """409 "This app already has an active job" (the fork's AppJobService.assertIdle, #1218) or "Wait for the current
+    app operation to finish." (its update/backup handlers' status check, which comes first while the app is
+    `updating`, `backing_up`..., #1418): another operation runs on the app right now. Nothing was asked of Runtipi,
+    nothing changed: busy, not a failure."""
 
 
-BUSY_MARK = b"already has an active job"
+BUSY_MARKS = (b"already has an active job", b"Wait for the current app operation to finish")
 
 
 class Runtipi:
@@ -193,7 +195,7 @@ class Runtipi:
                 if e.code == 401 and secret is self.secret and self.fallback:
                     continue
                 ans = e.read()[:400]
-                kind = RuntipiBusy if e.code == 409 and BUSY_MARK in ans else RuntipiError
+                kind = RuntipiBusy if e.code == 409 and any(m in ans for m in BUSY_MARKS) else RuntipiError
                 raise kind(f"{method} {path} -> {e.code}: {ans!r}") from None
         return json.loads(raw) if raw else {}
 
