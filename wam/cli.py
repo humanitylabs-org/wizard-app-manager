@@ -2946,8 +2946,8 @@ class StoreHandler(BaseHTTPRequestHandler):
         else:
             if si.peer_uid(self.client_address[1]) != 0:
                 return self._json(403, {"error": "only reachable through tailscale serve"})
-            lp = c.home / "links.json"
-            ts = (json.loads(lp.read_text()) if lp.is_file() else {}).get("host")
+            from . import store_routes
+            ts = store_routes.host(c)   # links.json's host, else Tailscale's own (a sign-in after setup, WAM#1392)
             origins = si.served_origins(ts) if ts else set()
         owner = si.owner_login()
         if not owner and not self.gateway and si.mac_window(self.headers):
@@ -2955,6 +2955,13 @@ class StoreHandler(BaseHTTPRequestHandler):
             owner, origins = si.MAC_WINDOW_OWNER, {si.MAC_WINDOW_ORIGIN}
         if method == "POST":
             why = si.check_request(self.headers, owner, origins)
+            if why == "wrong origin" and not self.gateway:
+                # WAM#1392: the Store routes are made at install; a box signed in to Tailscale later has none yet.
+                # Publish them now (at most once a minute) and look again.
+                from . import store_routes
+                store_routes.heal(c, log=lambda m: print(m, file=sys.stderr))
+                ts = store_routes.host(c)
+                why = si.check_request(self.headers, owner, si.served_origins(ts) if ts else set())
         else:
             why = None if owner and (self.headers.get("Tailscale-User-Login") or "").lower() == owner.lower() else "owner only"
         if why:
@@ -4514,6 +4521,8 @@ def main(argv: list[str] | None = None) -> int:
             agent_builds.start_watch(c)
             from . import runtipi_up   # WAM#1165: the App Manager container comes back when it went down by itself
             runtipi_up.start_watch(c)
+            from . import store_routes   # WAM#1392: Store/Updates routes follow a Tailscale sign-in after setup
+            store_routes.start_watch(c)
             srv = ThreadingHTTPServer((c.bind, c.port), Handler)
             print(f"wizard-app-manager API on http://{c.bind}:{c.port} (index {c.index})", flush=True)
             srv.serve_forever()
