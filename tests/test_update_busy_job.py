@@ -21,6 +21,9 @@ from wam.runtipi import Runtipi, RuntipiBusy, RuntipiError
 URN = "messenger:wizardapps"
 BUSY_BODY = (b'{"message":"This app already has an active job. Wait for it to finish or cancel it first.",'
              b'"error":"Conflict","statusCode":409}')
+# #1418: the fork's update/backup handlers check the app's status before the job lock, so while another operation
+# holds the app in `updating`/`backing_up` this is the 409 that comes back
+STATUS_BUSY_BODY = b'{"statusCode":409,"message":"Wait for the current app operation to finish.","error":"Conflict"}'
 
 
 def _http_error(code, body):
@@ -29,8 +32,10 @@ def _http_error(code, body):
 
 @pytest.mark.parametrize("code, body, busy", [
     (409, BUSY_BODY, True),
+    (409, STATUS_BUSY_BODY, True),
     (409, b'{"message":"App already exists"}', False),   # other conflicts stay plain errors
     (500, BUSY_BODY, False),
+    (500, STATUS_BUSY_BODY, False),
 ])
 def test_only_an_active_job_409_is_busy(monkeypatch, code, body, busy):
     def urlopen(req, timeout=60):
@@ -121,6 +126,68 @@ def test_request_update_busy_again_after_the_job_ended_is_busy():
     with pytest.raises(RuntipiBusy, match="still busy after waiting"):
         cli.request_update(rt, URN, lambda: rt.update(URN), 424, 600, sleep=clock.sleep, clock=clock)
     assert calls["sent"] == 2
+
+
+def _status_rt(*, settles_on):
+    """#1418: Runtipi answers the status 409 while another operation holds the app, and has no job to follow (the
+    job route answers {"job": null}); the app settles on `settles_on`."""
+    calls = {"sent": 0, "waits": 0}
+    state = {"version": 424, "status": "updating"}
+
+    class RT:
+        def app(self, urn):
+            return {"app": {"status": state["status"], "version": state["version"]}}
+
+        def update(self, urn, perform_backup=True):
+            calls["sent"] += 1
+            if state["status"] not in ("running", "stopped"):
+                raise RuntipiBusy(f"PATCH /app-lifecycle/{urn}/update -> 409: {STATUS_BUSY_BODY!r}")
+            state["version"] = 428
+            return {"requestId": "mine"}
+
+        def req(self, method, path, body=None, timeout=60):
+            assert path == f"/app-lifecycle/{URN}/job", path
+            return {"job": None}
+
+        def wait_status(self, urn, want, timeout=900):
+            calls["waits"] += 1
+            state.update(status="running", version=settles_on)
+            return "running"
+
+    return RT(), calls
+
+
+def test_status_busy_with_no_job_waits_for_the_app_and_asks_again():
+    rt, calls = _status_rt(settles_on=424)
+    req = cli.request_update(rt, URN, lambda: rt.update(URN), 424, 600)
+    assert req == {"requestId": "mine"} and calls == {"sent": 2, "waits": 1}
+
+
+def test_status_busy_with_no_job_follows_an_update_that_moved_the_app():
+    rt, calls = _status_rt(settles_on=428)
+    req = cli.request_update(rt, URN, lambda: rt.update(URN), 424, 600)
+    assert req == {"followed": True} and calls == {"sent": 1, "waits": 1}   # never asked twice
+    assert cli.update_job(rt, URN, req, 600) is None   # nothing to follow by id: the caller reads the status
+
+
+def test_the_real_client_turns_the_status_409_into_a_wait_not_a_failure(monkeypatch):
+    """The box's message from the real client (James's box, 7 Dec 2026) reaches request_update's wait."""
+    asked = []
+
+    def urlopen(req, timeout=60):
+        asked.append((req.get_method(), req.full_url))
+        if req.get_method() == "PATCH" and len(asked) == 1:
+            raise _http_error(409, STATUS_BUSY_BODY)
+        if req.get_method() == "PATCH":
+            return io.BytesIO(b'{"requestId":"mine"}')
+        if req.full_url.endswith("/job"):
+            return io.BytesIO(json.dumps({"job": {"requestId": "other", "command": "update", "status": "failed",
+                                                   "phase": "finished", "message": ""}}).encode())
+        return io.BytesIO(json.dumps({"app": {"status": "running", "version": 424}}).encode())
+    monkeypatch.setattr(runtipi_mod.urllib.request, "urlopen", urlopen)
+    rt = Runtipi("http://rt/api", "s" * 64)
+    req = cli.request_update(rt, URN, lambda: rt.update(URN), 424, 600)
+    assert req == {"requestId": "mine"} and [m for m, _ in asked].count("PATCH") == 2
 
 
 def _update(tmp_path, monkeypatch, rt, clock):

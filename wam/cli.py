@@ -3626,10 +3626,12 @@ def update_job(rt, urn: str, request, timeout: float, *, sleep=time.sleep, clock
 
 
 def request_update(rt, urn: str, send, from_version, timeout: float, *, sleep=None, clock=None) -> dict:
-    """`send()` (rt.update), but a Runtipi that is busy with another job on this app (409 "already has an active job",
-    #1218) is not a failed update: wait for that job to end (within `timeout`), then
-      - that job was an update that already moved the app off `from_version`: follow it as this update (its
-        requestId comes back, so update_job reads its end; nothing is asked twice);
+    """`send()` (rt.update), but a Runtipi that is busy with another operation on this app (409 "already has an active
+    job", #1218, or "Wait for the current app operation to finish.", #1418) is not a failed update: wait for that job
+    (or, with no job to follow, the app's status) to end (within `timeout`), then
+      - that job was an update that already moved the app off `from_version` (or, with no job, the app settled on
+        another version): follow it as this update (its requestId comes back when there is one, so update_job reads
+        its end; nothing is asked twice);
       - otherwise: ask once more.
     Still busy after that: RuntipiBusy. Nothing was changed by this update then, so callers report it as busy,
     never as a failure, never roll back."""
@@ -3649,19 +3651,23 @@ def request_update(rt, urn: str, send, from_version, timeout: float, *, sleep=No
         if job is not None and job.get("status") not in JOB_ENDED:
             raise RuntipiBusy(f"Runtipi was still busy with another {job.get('command') or ''} job on {urn} after "
                               f"{max(1, round(timeout / 60))} min ({job.get('status')}, {job.get('phase')})".replace("  ", " "))
-    elif not isinstance(job, dict):   # no job to follow (or Runtipi forgot it): wait for the app itself to settle
+    else:   # no job to follow (or Runtipi forgot it, or it ended while the app's status still says busy, #1418):
+        # wait for the app itself to settle
         try:
             rt.wait_status(urn, {"running", "stopped", "update_error", "missing"}, timeout)
         except Exception:  # noqa: BLE001 - asking again below says what Runtipi thinks
             pass
-    if isinstance(job, dict) and job.get("command") == "update" and job.get("status") == "succeeded" and rid:
+    # #1418: with no job to follow, an app that settled on another version was moved by the operation we waited for
+    other_update = (job.get("command") == "update" and job.get("status") == "succeeded" and rid) \
+        if isinstance(job, dict) else True
+    if other_update:
         try:
             now = ((rt.app(urn) or {}).get("app") or {}).get("version")
         except (RuntipiError, OSError, ValueError, AttributeError):
             now = None
         if now is not None and str(now) != str(from_version):
             print(f"{urn}: the other job was an update and it finished; using its result", file=sys.stderr, flush=True)
-            return {"requestId": rid, "followed": True}
+            return {"requestId": rid, "followed": True} if rid else {"followed": True}
     try:
         return send()
     except RuntipiBusy as e:
