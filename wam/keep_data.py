@@ -15,8 +15,9 @@ restore/undo call Runtipi's uninstall directly and are unchanged.
 
 Files there belong to root or to the app's own user, so every step runs as root through the runtipi container
 (app_rename._sh), like renames. If Runtipi is still uninstalling when the wait ends, the folders stay aside
-(`<app-data>/.wam-kept-data/<store>/<id>` and `<app-data>/.wam-kept-volumes/<store>/<id>`): they must not go back while Runtipi may still delete the app's folder.
-The next `wam install` or `wam uninstall` of that app puts it back first.
+(`<app-data>/.wam-kept-data/<store>/<id>` and `<app-data>/.wam-kept-volumes/<store>/<id>`): they must not go back
+while Runtipi may still delete the app's folder.
+The next `wam install` or `wam uninstall` of that app puts them back first.
 """
 from __future__ import annotations
 
@@ -98,7 +99,8 @@ def put_aside(store: str, app_id: str) -> bool:
     a folder still waits aside and the app has that folder too: neither is overwritten."""
     return _move_all(pairs(store, app_id),
                      '[ ! -L "$a" ] || { echo "$a is a link" >&2; exit 4; }\n'
-                     '[ ! -e "$a" ] || [ ! -e "$b" ] || { echo "$b already holds earlier data of this app" >&2; exit 5; }')
+                     '[ ! -e "$a" ] || [ ! -e "$b" ] || '
+                     '{ echo "$b already holds earlier data of this app" >&2; exit 5; }')
 
 
 def put_back(store: str, app_id: str) -> bool:
