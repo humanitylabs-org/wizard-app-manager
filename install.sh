@@ -36,11 +36,23 @@ retry_curlrc() {
 # Manager image, no App Index. Recorded in ~/.wizard-os/stock-runtipi.json, so a rerun stays stock; =0 or unset on a
 # box without that file: everything below runs exactly as before.
 STOCK="$(cd "$HERE" && python3 -c 'from wam import stock_runtipi as s; print(1 if s.on() else 0)' 2>/dev/null || echo 0)"
+# Moving an existing box (wizard-os#822, wam/stock_move.py): WIZARD_STOCK_RUNTIPI=1 on a box that runs the App Manager
+# moves it to stock Runtipi, keeping every app, its data, grants, networks and file shares; WIZARD_STOCK_RUNTIPI=0 on a
+# stock box moves it back to the App Manager. The move is checked first: a box it can't move keeps running as it is.
+MOVE=""
 if [ "$STOCK" = 1 ] && grep -qs 'wizard-app-manager' "$RUNTIPI_ROOT/user-config/tipi-compose.yml"; then
-  echo "WizardOS install stopped: WIZARD_STOCK_RUNTIPI=1 is for new boxes, and this one already runs the App Manager" >&2
-  echo "($RUNTIPI_ROOT/user-config/tipi-compose.yml). Run the command without WIZARD_STOCK_RUNTIPI to update it as it is." >&2
-  exit 1
+  if ! (cd "$HERE" && python3 -m wam stock-move check >/dev/null); then
+    echo "WizardOS install stopped before changing anything: this box can't move to stock Runtipi (the reason is above)." >&2
+    echo "Run the command without WIZARD_STOCK_RUNTIPI to update it as it is." >&2
+    exit 1
+  fi
+  MOVE=to-stock
 fi
+case "${WIZARD_STOCK_RUNTIPI:-}" in
+  0|false|off|no)
+    if [ -f "$HOME/.wizard-os/stock-runtipi.json" ] && [ -f "$RUNTIPI_ROOT/.env" ] \
+        && ! grep -qs 'wizard-app-manager' "$RUNTIPI_ROOT/user-config/tipi-compose.yml"; then MOVE=to-fork; fi ;;
+esac
 
 # Default private-access provider is native Tailscale. Existing tailnets are preserved; Cloudflare is opt-in.
 if [ "${WIZARD_MODE:-fresh}" = fresh ]; then
@@ -143,11 +155,23 @@ if [ "$STOCK" = 1 ]; then
   [ -f "$OVR" ] || printf 'services: {}\n' > "$OVR"
   (cd "$RUNTIPI_ROOT" && "${DOCKER[@]}" compose -p runtipi -f docker-compose.yml -f user-config/tipi-compose.yml up -d --no-recreate --wait runtipi-db runtipi-queue)
   RUNNING_APPS="$("${DOCKER[@]}" exec runtipi-db psql -U tipi -d tipi -Atc "SELECT app_name || ':' || app_store_slug FROM app WHERE status = 'running'" 2>/dev/null || true)"
+  if [ "$MOVE" = to-stock ]; then
+    # Saves what the way back needs, points `wizardapps` at the stock store and takes the App Manager image out of
+    # the override; Runtipi's own image then replaces it (app containers keep running). `finish` below does the apps.
+    (cd "$HERE" && "$PY" -m wam stock-move to-stock) || { echo "WizardOS install stopped: the move to stock Runtipi failed (above)." >&2; exit 1; }
+    "${DOCKER[@]}" ps -aq --filter label=com.docker.compose.project=runtipi --filter label=com.docker.compose.service=wizard-release-index \
+      | xargs -r "${DOCKER[@]}" rm -f >/dev/null
+    (cd "$RUNTIPI_ROOT" && "${DOCKER[@]}" compose -p runtipi -f docker-compose.yml -f user-config/tipi-compose.yml up -d --no-deps runtipi)
+  fi
   (cd "$RUNTIPI_ROOT" && "${DOCKER[@]}" compose -p runtipi -f docker-compose.yml -f user-config/tipi-compose.yml up -d --no-recreate --no-deps runtipi runtipi-reverse-proxy)
   mkdir -p "$HOME/.wizard-os"
   (cd "$HERE" && "$PY" -c 'from wam import stock_runtipi as s; print("stock Runtipi: Wizard store", s.box_store_url()); s.write_marker(store=s.box_store_url())')
 else
 
+if [ "$MOVE" = to-fork ]; then
+  # Back from stock Runtipi: saved app folders and the fork's store folder back, wam's share blocks out, switch off.
+  (cd "$HERE" && WIZARD_STOCK_RUNTIPI=0 "$PY" -m wam stock-move to-fork) || { echo "WizardOS install stopped: the move back to the App Manager failed (above)." >&2; exit 1; }
+fi
 [ -f "$OVR" ] && cp "$OVR" "$OVR.bak-$(date -u +%Y%m%dT%H%M%SZ)"
 # Preserve owner settings and Compose tags (!override/!reset), including box-only bindings.
 (cd "$HERE" && "$PY" -m wam.release_pins "$OVR" "$IMAGE")
@@ -242,6 +266,12 @@ for _ in $(seq 1 "${WIZARD_HEALTH_TRIES:-60}"); do curl -fsS -o /dev/null "http:
 [ "$healthy" = 1 ] || FAILED+=("the App Manager did not answer its health check within 2 minutes")
 # wam#95: installed apps whose containers are gone (records kept) are not reinstalled by bootstrap. Start the Wizard
 # shell / Agent Service and every app the owner left running; owner-stopped apps stay stopped. No-op when all run.
+if [ "$healthy" = 1 ] && [ -n "$MOVE" ]; then
+  # The moved box's apps: on stock, each app folder becomes the store's copy and the running apps restart on it;
+  # back on the App Manager, the restored apps restart so it starts them its way.
+  if [ "$MOVE" = to-stock ]; then mv_step=finish; else mv_step=settle; fi
+  "$HOME/.local/bin/wam" stock-move "$mv_step" || DEGRADED+=("some apps did not move cleanly (wam stock-move $mv_step; see ~/.wizard-os/stock-move.json)")
+fi
 if [ "$healthy" = 1 ]; then
   REC_ARGS=()
   while IFS= read -r u; do [ -z "$u" ] || REC_ARGS+=(--running "$u"); done <<<"$RUNNING_APPS"

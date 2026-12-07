@@ -1517,6 +1517,33 @@ def agent_runtime_cmd(c: Config, args) -> int:
     return 1 if res["state"] == "failed" or str(res.get("restart") or "").startswith("error") else 0
 
 
+def stock_move_cmd(c: Config, step: str) -> int:
+    """`wam stock-move <step>` (wizard-os#822): the installer's steps to move an existing box between the App Manager
+    and stock Runtipi (wam/stock_move.py). Prints JSON; a refused move exits 2 with the reason and changes nothing."""
+    from . import stock_move as sm, stock_runtipi
+    box = sm.Box(c.runtipi_root)
+    restart = lambda ids: recreate_apps(c, c.runtipi(), ids)  # noqa: E731
+    try:
+        if step == "check":
+            stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+            p, clone = sm.check(c.runtipi_root, box, stock_runtipi.store_url(), stamp)
+            shutil.rmtree(clone, ignore_errors=True)
+            res = p
+        elif step == "to-stock":
+            res = sm.to_stock(c.runtipi_root, c.home, box, stock_runtipi.store_url())
+        elif step == "finish":
+            res = sm.finish(c.runtipi_root, c.home, box, restart=restart)
+        elif step == "to-fork":
+            res = sm.to_fork(c.runtipi_root, c.home, box)
+        else:
+            res = sm.settle(c.home, restart=restart)
+    except sm.MoveRefused as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    print(json.dumps(res, indent=2))
+    return 1 if res.get("failed") else 0
+
+
 def recreate_apps(c: Config, rt: Runtipi, ids: list[str]) -> dict[str, str]:
     """Restart (Runtipi regenerates app.env and force-recreates the containers) each RUNNING app; a stopped app
     picks the settings up on its next start. app id -> recreated | not running (...) | error: ..."""
@@ -4101,6 +4128,9 @@ def main(argv: list[str] | None = None) -> int:
     rc = sub.add_parser("recover", help="start the shell / Agent Service and recorded-running apps whose containers are missing")
     rc.add_argument("--running", action="append", default=[], help="app URN recorded running before this rerun")
     sub.add_parser("runtipi-start", help="start the App Manager container (runtipi) when it is down (WAM#1165)")
+    sm = sub.add_parser("stock-move", help="move this box between the App Manager and stock Runtipi (wizard-os#822; "
+                        "the installer runs it)")
+    sm.add_argument("step", choices=["check", "to-stock", "finish", "to-fork", "settle"])
     ho = sub.add_parser("hand-overrides", help="retire box overrides written by hand (also runs on every installer run)")
     ho.add_argument("--dry-run", action="store_true")
     ss = sub.add_parser("shell-split", help="move this box from the wizard-shell bundle to the split Agent Service + shell")
@@ -4400,6 +4430,8 @@ def main(argv: list[str] | None = None) -> int:
                              indent=2))
         elif args.cmd == "recover":
             print(json.dumps(recover(c, args.running), indent=2))
+        elif args.cmd == "stock-move":
+            return stock_move_cmd(c, args.step)
         elif args.cmd == "runtipi-start":
             from . import runtipi_up
             res = runtipi_up.start(c.home, c.runtipi_root)
