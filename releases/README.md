@@ -4429,3 +4429,9 @@ Fast-tracked as **feature** after 0h 38m on For testers (2026-12-08T19:14:45Z â†
 Canonical: wizard-os releases/0.3.719.json (release train). SHA256: `8737a5c1fbdb27973dba844f6c2604d6c0247e265507de7dcef3d770e135fd42`.
 Latest 0.3.718 with Wizard UX e07462b7 -> f5f78339. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2628 Recommended fix: narrow desktop window, Archive returns to the chats list. Stable stays 0.3.718 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.720 provenance
+
+Canonical: wizard-os releases/0.3.720.json (release train). SHA256: `fd79ec48124baeff7882dacd1a41b0053e0a5d9e2fd5d2f419d3aeaf4687fd07`.
+Latest 0.3.719 with Wizard UX f5f78339 -> b3f8a50e, App Manager 564eff10 -> 0bd79b50. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2627 Recommended fix: the archive Undo is a pill docked above the Inbox / Sent tabs every time,; humanitylabs-org/wizard-app-manager#1473 Recommended fix: a fresh Wizard still gets Tinfoil when the App Index unlisted it over a G. Stable stays 0.3.719 until the installed upgrade test passes.
+Channel: on latest only.
