@@ -1,0 +1,16 @@
+{
+  "version": "0.3.704",
+  "latest_since": "2026-12-08T08:20:01Z",
+  "promoted_at": "2026-12-08T08:55:58Z",
+  "upgrade_test": {
+    "from": "0.3.700",
+    "to": "0.3.704",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.704.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-ux#2574 Recommended fix: chat avatars' hats stop blinking on every click in the Mac app; humanitylabs-org/wizard-ux#2576 Recommended fix: double-tap Chats reaches Inbox from an open chat, at a phone's pace, on a; humanitylabs-org/wizard-ux#2589 Recommended fix: Back from an app chat lands on that app's chats list). Installed upgrade 0.3.700 -> 0.3.704 passed on a disposable KVM guest (public os.sh): 321 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#2572 [feature] One Stop button on for everyone (switch wizard/one-stop removed); wizard-ux#2574 [fix] Recommended fix: chat avatars' hats stop blinking on every click in the Mac app; wizard-ux#2575 [feature] Strong suggestion: search field at the top of Try new features (switch wizard/tr; wizard-ux#2576 [fix] Recommended fix: double-tap Chats reaches Inbox from an open chat, at a phone's ; wizard-ux#2578 [feature] Get Wizard on your phone: test the banner and the phone's join mark; wizard-ux#2589 [fix] Recommended fix: Back from an app chat lands on that app's chats list; wizard-agent-service#881 [maintenance] One Stop button on for everyone: parity entry, data only; wizard-app-manager#1435 [maintenance] Maintenance: mirror WizardOS 0.3.699 onto latest (release train); wizard-app-manager#1437 [maintenance] Maintenance: mirror WizardOS 0.3.700 onto latest (release train); wizard-app-manager#1438 [maintenance] Maintenance: mirror WizardOS stable 0.3.700 (release train, feature); wizard-app-manager#1439 [maintenance] Maintenance: mirror WizardOS 0.3.701 onto latest (release train); wizard-app-manager#1440 [maintenance] Maintenance: mirror WizardOS 0.3.702 onto latest (release train); wizard-app-manager#1441 [maintenance] Maintenance: mirror WizardOS 0.3.703 onto latest (release train); wizard-app-manager#1442 [feature] WizardOS owns onboarding: wam setup-page installs the release-pinned setup page . Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
