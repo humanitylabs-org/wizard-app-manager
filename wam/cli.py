@@ -23,6 +23,7 @@ Wizard additions:
   wam troubleshooter [--json] [--dry-run]  install/update the native Troubleshooter (/troubleshoot/, works when chat is down)
     [--report-only|--act]       the guardian repairs broken links by itself; --report-only keeps it to reporting
                                 (saved, kept across updates); --act turns repairs back on
+  wam setup-page [--json] [--dry-run]  install/update the first-run setup page the release pins (wizard-setup)
   wam agent-runtime [--json] [--dry-run]  install/update the agent runtime helper the Agent Service creates agents with
   wam fresh-apps [--switched]   install the fresh-install apps due now (a switched one, e.g. Messenger with switch
                                 wizard/messenger-default, once it is on; WAM#1281)
@@ -4176,6 +4177,8 @@ def main(argv: list[str] | None = None) -> int:
                      help="the guardian only reports what it would fix (saved; kept across updates)")
     trg.add_argument("--act", dest="guardian", action="store_true", default=None,
                      help="the guardian repairs broken links by itself (the default)")
+    spg = sub.add_parser("setup-page", help="install/update the first-run setup page the release pins (wizard-setup)")
+    spg.add_argument("--json", action="store_true"); spg.add_argument("--dry-run", action="store_true")
     fap = sub.add_parser("fresh-apps", help="install the fresh-install apps due on this box now (WAM#1279, #1281)")
     fap.add_argument("--switched", action="store_true", help="only when a switched one (e.g. Messenger) is on")
     hh = sub.add_parser("human-handoff", help="Human Handoff for the host agent (on for every host-agent box, wizard-os#775)")
@@ -4484,6 +4487,11 @@ def main(argv: list[str] | None = None) -> int:
             res = troubleshooter.install(c.home, c.runtipi_root, apply=not args.dry_run, guardian=args.guardian)
             print(json.dumps(res, indent=2) if args.json else troubleshooter.describe(res))
             return 1 if res["state"] in ("failed", "degraded") else 0
+        elif args.cmd == "setup-page":
+            from . import setup_page
+            res = setup_page.install(c.home, apply=not args.dry_run)
+            print(json.dumps(res, indent=2) if args.json else setup_page.describe(res))
+            return 1 if res["state"] == "failed" else 0
         elif args.cmd == "agent-runtime":
             return agent_runtime_cmd(c, args)
         elif args.cmd == "browser-boundary":
