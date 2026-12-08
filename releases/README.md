@@ -4261,3 +4261,8 @@ Channel: on latest only.
 Canonical: wizard-os releases/0.3.701.json (release train). SHA256: `78e6489edc8891765d8ff58b1230fedf5093fb37881c5004c4cb9a8cac4452c8`.
 Latest 0.3.700 with Wizard UX 9a207d64 -> 38847d6e, Agent Service df4d4737 -> e088b261. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2574 Recommended fix: chat avatars' hats stop blinking on every click in the Mac app. Stable stays 0.3.700 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.700
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1432 (release train). `releases/stable` → 0.3.700; `promotions/0.3.700.json` sha256 `b090aff688093195873766fee47552d3436181a789276780f0eb8b09b23756cc`.
+Fast-tracked as **feature** after 0h 06m on For testers (2026-12-08T06:26:10Z → 2026-12-08T06:33:09Z), not the 72h soak: Hotfix lane (wizard-os#434): wizard-ux#2569; no open release-blocker. Full reason in `promotions/0.3.700.json`. Installed upgrade 0.3.697 → 0.3.700 passed: wizard-os docs/acceptance/promote-0.3.700.md.
