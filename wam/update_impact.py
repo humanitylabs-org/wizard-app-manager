@@ -19,7 +19,7 @@ LEVELS = ("none", "ui", "service", "hermes", "os")
 META = frozenset({"version", "name", "date", "about", "notes"})
 UI_PARTS = frozenset({"wizard-ux"})
 SERVICE_PARTS = frozenset({
-    "wizard-app-manager", "wizard-troubleshooter", "wizard-agent-service", "wizard-chatgpt", "wizard-claude",
+    "wizard-app-manager", "wizard-troubleshooter", "wizard-setup", "wizard-agent-service", "wizard-chatgpt", "wizard-claude",
     "files", "transcriber", "browser", "secret-drop", "notifications", "wizard-voice-service",
     "wizard-connection-router", "install",   # `install` holds the installer's commands and modes: it runs anyway
 })

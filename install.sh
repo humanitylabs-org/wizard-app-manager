@@ -556,6 +556,13 @@ if [ "$status" != failed ] && [ "${WIZARD_PRIVATE_ACCESS:-tailscale}" = "tailsca
   fi
   echo
 fi
+# 6) The first-run setup page (humanitylabs-org/wizard-setup): name, brain, private AI, Bring, first job. A WizardOS
+#    component pinned by the release, so onboarding fixes ship as WizardOS updates, not Mac app releases. Installed on
+#    every box (before Tailscale too); the Mac VM's wizard-setup.service runs it, and a running setup server switches
+#    to the new copy by itself once setup is idle. WIZARD_SETUP_PAGE=0 skips it.
+if ! "$HOME/.local/bin/wam" setup-page; then
+  echo "note: the setup page is not updated ('wam setup-page' shows why; ~/.wizard-os/setup-page.json)"
+fi
 [ ${#PENDING[@]} -eq 0 ] || { printf 'Pending: %s\n' "${PENDING[@]}"; echo; }
 if [ -n "$RESTART_LATER" ] && [ "$status" != failed ]; then
   if [ "${WIZARD_OUTER_INSTALL:-0}" = 1 ]; then
