@@ -4255,3 +4255,9 @@ Channel: on latest only.
 Canonical: wizard-os releases/0.3.700.json (release train). SHA256: `345e83fd267574c0569ab365fed6d82af374ee9418777056f9d1e6972fca6bb0`.
 Latest 0.3.699 with Wizard UX 298702a5 -> 9a207d64. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2560 Recommended fix: a reply's failure reason shows for everyone; humanitylabs-org/wizard-ux#2563 Recommended fix: Repair the agent's Wizard connection is on for everyone; humanitylabs-org/wizard-app-manager#1433 Recommended fix: the gateway token repair runs for everyone. Stable stays 0.3.697 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.701 provenance
+
+Canonical: wizard-os releases/0.3.701.json (release train). SHA256: `78e6489edc8891765d8ff58b1230fedf5093fb37881c5004c4cb9a8cac4452c8`.
+Latest 0.3.700 with Wizard UX 9a207d64 -> 38847d6e, Agent Service df4d4737 -> e088b261. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2574 Recommended fix: chat avatars' hats stop blinking on every click in the Mac app. Stable stays 0.3.700 until the installed upgrade test passes.
+Channel: on latest only.
