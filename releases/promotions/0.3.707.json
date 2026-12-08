@@ -1,0 +1,16 @@
+{
+  "version": "0.3.707",
+  "latest_since": "2026-12-08T10:45:23Z",
+  "promoted_at": "2026-12-08T11:35:17Z",
+  "upgrade_test": {
+    "from": "0.3.706",
+    "to": "0.3.707",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.707.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-ux#2597 Recommended fix: a voice note waiting for the box's voice says so, not Reconnecting; humanitylabs-org/wizard-app-manager#1450 Recommended fix: the way back from stock Runtipi never leaves a running app stopped). Installed upgrade 0.3.706 -> 0.3.707 passed on a disposable KVM guest (public os.sh): 446 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#2594 [feature] Strong suggestion: chat tags become folders, one folder per chat (switch wizard/; wizard-ux#2597 [fix] Recommended fix: a voice note waiting for the box's voice says so, not Reconnect; wizard-agent-service#880 [feature] Strong suggestion: Chats Archive stays archived for everyone (switch wizard/arch. Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
