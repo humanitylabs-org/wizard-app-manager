@@ -4418,3 +4418,8 @@ Fast-tracked as **fix** after 1h 28m on For testers (2026-12-08T17:36:27Z → 20
 Canonical: wizard-os releases/0.3.718.json (release train). SHA256: `cfb343ab44bd81ea58d1d72f9b20cd92967812b11ca8ac1f0b171bb370ce1814`.
 Latest 0.3.717 with Wizard UX 0365845a -> e07462b7, App Manager f7ecf18c -> 564eff10. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2619 Recommended fix: Get Wizard on your phone is a solid panel with one QR code (Miguel's fres; humanitylabs-org/wizard-ux#2623 Recommended fix: Android says Connecting… this can take up to 30 s after a scan instead of. Stable stays 0.3.717 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.718
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1467 (release train). `releases/stable` → 0.3.718; `promotions/0.3.718.json` sha256 `44135b08cd1540ce496738c86b5e482cc1f0ef8511f66bc920a1acfe8dc34f1f`.
+Fast-tracked as **feature** after 0h 38m on For testers (2026-12-08T19:14:45Z → 2026-12-08T19:52:52Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.718.json`. Installed upgrade 0.3.717 → 0.3.718 passed: wizard-os docs/acceptance/promote-0.3.718.md.
