@@ -4390,3 +4390,8 @@ Fast-tracked as **feature** after 0h 30m on For testers (2026-12-08T15:07:54Z �
 Canonical: wizard-os releases/0.3.715.json (release train). SHA256: `d5dff7524a05c58e3177c17c858b79d0aa4569ae1cc297b9f16a3f0e83977937`.
 Latest 0.3.714 with Wizard UX 0070a217 -> c3f69980. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2618 Recommended fix: the jump pill no longer counts the Needs you reply you are reading. Stable stays 0.3.714 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.715
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1461 (release train). `releases/stable` → 0.3.715; `promotions/0.3.715.json` sha256 `ab958c7abb6ec8a0f05838df8784abe5f42e37df4d80cfea67ee112b28f3e0e6`.
+Fast-tracked as **fix** after 0h 34m on For testers (2026-12-08T16:08:03Z → 2026-12-08T16:42:33Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.715.json`. Installed upgrade 0.3.714 → 0.3.715 passed: wizard-os docs/acceptance/promote-0.3.715.md.
