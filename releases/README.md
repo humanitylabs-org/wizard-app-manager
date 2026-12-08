@@ -4429,3 +4429,8 @@ Fast-tracked as **feature** after 0h 38m on For testers (2026-12-08T19:14:45Z �
 Canonical: wizard-os releases/0.3.719.json (release train). SHA256: `8737a5c1fbdb27973dba844f6c2604d6c0247e265507de7dcef3d770e135fd42`.
 Latest 0.3.718 with Wizard UX e07462b7 -> f5f78339. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2628 Recommended fix: narrow desktop window, Archive returns to the chats list. Stable stays 0.3.718 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.719
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1469 (release train). `releases/stable` → 0.3.719; `promotions/0.3.719.json` sha256 `dc0bd1eefec4a90c26453b2c5adc3ebb04c0099f2798caac473041844fc47d97`.
+Fast-tracked as **feature** after 0h 39m on For testers (2026-12-08T19:59:29Z → 2026-12-08T20:38:40Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.719.json`. Installed upgrade 0.3.718 → 0.3.719 passed: wizard-os docs/acceptance/promote-0.3.719.md.
