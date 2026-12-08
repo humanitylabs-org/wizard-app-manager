@@ -1,0 +1,16 @@
+{
+  "version": "0.3.717",
+  "latest_since": "2026-12-08T17:36:27Z",
+  "promoted_at": "2026-12-08T19:04:55Z",
+  "upgrade_test": {
+    "from": "0.3.716",
+    "to": "0.3.717",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.717.md"
+  },
+  "fast_track": {
+    "classification": "fix",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-ux#2615 Recommended fix: desktop update pill stays readable in narrow windows, never \"W..\"). Installed upgrade 0.3.716 -> 0.3.717 passed on a disposable KVM guest (public os.sh): 368 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#2615 [fix] Recommended fix: desktop update pill stays readable in narrow windows, never \"W.. Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
