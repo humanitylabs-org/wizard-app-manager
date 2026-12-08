@@ -4379,3 +4379,8 @@ Channel: on latest only.
 Canonical: wizard-os releases/0.3.714.json (release train). SHA256: `70d7b125df64ed990d1794d16ef98a9b7a4f8506807dcd9ef248b7b625d13b28`.
 Latest 0.3.713 with Wizard UX 5345154d -> 0070a217. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2616 Recommended fix: Get Wizard on your phone shows on a fresh Mac before the Tailscale sign-i. Stable stays 0.3.712 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.714
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1459 (release train). `releases/stable` → 0.3.714; `promotions/0.3.714.json` sha256 `b1c67722bd0f885c0c3c83e3de392064d88cec718b995f2c8c948fddb1e7ce97`.
+Fast-tracked as **feature** after 0h 30m on For testers (2026-12-08T15:07:54Z → 2026-12-08T15:38:45Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.714.json`. Installed upgrade 0.3.712 → 0.3.714 passed: wizard-os docs/acceptance/promote-0.3.714.md.
