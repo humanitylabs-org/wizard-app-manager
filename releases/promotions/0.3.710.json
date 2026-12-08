@@ -1,0 +1,16 @@
+{
+  "version": "0.3.710",
+  "latest_since": "2026-12-08T12:17:24Z",
+  "promoted_at": "2026-12-08T12:57:38Z",
+  "upgrade_test": {
+    "from": "0.3.707",
+    "to": "0.3.710",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.710.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-ux#2602 Recommended fix: the archive Undo sits in the chat's own slot and never covers the Inbox a; humanitylabs-org/wizard-app-manager#1450 Recommended fix: the way back from stock Runtipi never leaves a running app stopped). Installed upgrade 0.3.707 -> 0.3.710 passed on a disposable KVM guest (public os.sh): 367 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#2598 [maintenance] Maintenance: an app's chats list is on for everyone (remove wizard/app-chats-lis; wizard-ux#2600 [feature] Strong suggestion: the bar's chats tab reads AI chats for everyone, switch remov; wizard-ux#2601 [feature] Strong suggestion: chat tags are folders for everyone (switch wizard/chat-folder; wizard-ux#2602 [fix] Recommended fix: the archive Undo sits in the chat's own slot and never covers t; wizard-ux#2604 [feature] Android first run: two choices (I have a Wizard / I don't have one yet), 0.10.11; wizard-ux#2606 [feature] Strong suggestion: scan a QR to add a Wizard from the phone; wizard-app-manager#1449 [maintenance] Maintenance: mirror WizardOS stable 0.3.705 (release train, feature); wizard-app-manager#1450 [fix] Recommended fix: the way back from stock Runtipi never leaves a running app stop; wizard-app-manager#1451 [maintenance] Maintenance: mirror WizardOS 0.3.706 onto latest (release train); wizard-app-manager#1452 [maintenance] Maintenance: mirror WizardOS stable 0.3.706 (release train, feature); wizard-app-manager#1453 [maintenance] Maintenance: mirror WizardOS 0.3.707 onto latest (release train); wizard-setup#1 [feature] Bring step: ChatGPT and Claude apps first, see what's inside each source, tick o; wizard-setup#2 [feature] Waiting screen: one title, status line with time left (local voice included), no; wizard-setup#3 [feature] First wam links kick never skipped on a just-booted box (monotonic clock under 6; stock_runtipi changed. Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}

@@ -4340,3 +4340,8 @@ Channel: on latest only.
 Canonical: wizard-os releases/0.3.710.json (release train). SHA256: `0cd85ca36fc1d81bdadaf1867e0c0fc3e1649729b92dd1e39ff6a8e626ca1d21`.
 Latest 0.3.709 with Wizard UX 0dae86a5 -> 8886f7f0. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2602 Recommended fix: the archive Undo sits in the chat's own slot and never covers the Inbox a; humanitylabs-org/wizard-app-manager#1450 Recommended fix: the way back from stock Runtipi never leaves a running app stopped. Stable stays 0.3.707 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.710
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1452 (release train). `releases/stable` → 0.3.710; `promotions/0.3.710.json` sha256 `b5a3b77fdc08fcfd835a73851d913fe9ec4ac776ac1197e859bc520c216feb21`.
+Fast-tracked as **feature** after 0h 40m on For testers (2026-12-08T12:17:24Z → 2026-12-08T12:57:38Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.710.json`. Installed upgrade 0.3.707 → 0.3.710 passed: wizard-os docs/acceptance/promote-0.3.710.md.
