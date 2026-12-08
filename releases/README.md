@@ -4243,3 +4243,9 @@ Fast-tracked as **feature** after 0h 37m on For testers (2026-12-08T04:15:15Z â†
 Canonical: wizard-os releases/0.3.698.json (release train). SHA256: `3130885b6736b2491bb26904911b22ea266d3b133c2c67e8a94ee6bd435e80ca`.
 Latest 0.3.697 with Wizard UX d1972ae5 -> 714817c9. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2560 Recommended fix: a reply's failure reason shows for everyone. Stable stays 0.3.697 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.699 provenance
+
+Canonical: wizard-os releases/0.3.699.json (release train). SHA256: `2fe4278082116c4b6933e50c5300588834c617ef910d7ad05c52d8371c606fe5`.
+Latest 0.3.698 with Wizard UX 714817c9 -> 298702a5, Agent Service e627ed91 -> df4d4737, App Manager 1df5742a -> 0b2febe7. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2560 Recommended fix: a reply's failure reason shows for everyone; humanitylabs-org/wizard-app-manager#1433 Recommended fix: the gateway token repair runs for everyone. Stable stays 0.3.697 until the installed upgrade test passes.
+Channel: on latest only.
