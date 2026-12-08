@@ -4295,3 +4295,8 @@ Fast-tracked as **feature** after 0h 35m on For testers (2026-12-08T08:20:01Z �
 Canonical: wizard-os releases/0.3.705.json (release train). SHA256: `1646efcf8751bd97e14cf1507094e5ce40abb3c5c8ebc927413a43ecf884e1cd`.
 Latest 0.3.704 with Wizard UX 3cb69bf2 -> b83f2a2a, App Manager 73e155eb -> f4c7201f, Setup page none -> 452556d7. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2581 Recommended fix: a recording cancelled before 20 s is thrown away on every recorder; humanitylabs-org/wizard-ux#2587 Recommended fix: app chats panel header sits below the phone status bar (#2582). Stable stays 0.3.704 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.705
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1443 (release train). `releases/stable` → 0.3.705; `promotions/0.3.705.json` sha256 `7a164ea7d8c7ec3b19c1a188badaa99c0ed800aec3d488b45cfbff3777506e1a`.
+Fast-tracked as **feature** after 0h 36m on For testers (2026-12-08T09:09:07Z → 2026-12-08T09:46:06Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.705.json`. Installed upgrade 0.3.704 → 0.3.705 passed: wizard-os docs/acceptance/promote-0.3.705.md.

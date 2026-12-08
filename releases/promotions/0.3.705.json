@@ -1,0 +1,16 @@
+{
+  "version": "0.3.705",
+  "latest_since": "2026-12-08T09:09:07Z",
+  "promoted_at": "2026-12-08T09:46:06Z",
+  "upgrade_test": {
+    "from": "0.3.704",
+    "to": "0.3.705",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.705.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-ux#2581 Recommended fix: a recording cancelled before 20 s is thrown away on every recorder; humanitylabs-org/wizard-ux#2587 Recommended fix: app chats panel header sits below the phone status bar (#2582); humanitylabs-org/wizard-ux#2588 Recommended fix: the orb's centre shows the focused app's icon again). Installed upgrade 0.3.704 -> 0.3.705 passed on a disposable KVM guest (public os.sh): 290 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#2579 [feature] Strong suggestion: Chats Archive stays archived for everyone (switch wizard/arch; wizard-ux#2581 [fix] Recommended fix: a recording cancelled before 20 s is thrown away on every recor; wizard-ux#2587 [fix] Recommended fix: app chats panel header sits below the phone status bar (#2582); wizard-app-manager#1436 [feature] Strong suggestion: a WizardOS release can ship stock Runtipi to For testers, and; wizard-app-manager#1443 [feature] Strong suggestion: stock Runtipi boxes and held stock moves never take the quick; wizard-app-manager#1444 [maintenance] Maintenance: mirror WizardOS 0.3.704 onto latest (release train); wizard-setup None -> 452556d7. Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
