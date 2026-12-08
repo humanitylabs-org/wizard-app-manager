@@ -1052,11 +1052,22 @@ def refresh_owned_plugin(home, rec, ns):
         raise Fail('tool_error', 'Existing wizard-os plugin is owner-managed; preserving it. Update it explicitly before relinking.')
     if not rec.get('plugin_sha256'):
         attest_legacy_plugin(home, rec)
-    if plugin_fingerprint(home) != rec['plugin_sha256']:
-        raise Fail('tool_error', 'Owner modified wizard-os plugin; preserving it. Review changes before upgrading.')
     backup = Path(rec['backup']) / 'plugin-before-refresh'
     if backup.exists():
-        raise Fail('tool_error', f'Unfinished plugin refresh: preserved backup at {backup}; recover before retrying')
+        # wizard-os#1418: a refresh stopped half-way (reboot, killed update) left its copy behind, and every later
+        # link refused it, so no update could finish. Finish it here when the bytes say what happened: the plugin
+        # still is what this link last installed (the copy was cut short: drop it), or the copy is (the install
+        # was cut short: put it back). Anything else is the owner's to review.
+        if root.is_dir() and plugin_fingerprint(home) == rec['plugin_sha256']:
+            shutil.rmtree(backup)
+        elif backup.is_dir() and plugin_tree_fingerprint(backup) == rec['plugin_sha256']:
+            shutil.rmtree(root, ignore_errors=True)
+            shutil.copytree(backup, root, symlinks=True)
+            shutil.rmtree(backup)
+        else:
+            raise Fail('tool_error', f'Unfinished plugin refresh: preserved backup at {backup}; recover before retrying')
+    if plugin_fingerprint(home) != rec['plugin_sha256']:
+        raise Fail('tool_error', 'Owner modified wizard-os plugin; preserving it. Review changes before upgrading.')
     shutil.copytree(root, backup, symlinks=True)
     try:
         args = ['plugins', 'install', ns.plugin_source or PLUGIN_SOURCE, '--force', '--no-enable']
@@ -1069,10 +1080,10 @@ def refresh_owned_plugin(home, rec, ns):
         shutil.copytree(backup, root, symlinks=True)
         shutil.rmtree(backup)
         raise
-    shutil.rmtree(backup)
     rec['plugin_ref'] = ref
     rec['plugin_sha256'] = plugin_fingerprint(home)
-    save_record(rec)
+    save_record(rec)   # before the copy goes: a stop in between leaves a copy the next link drops (above)
+    shutil.rmtree(backup)
 
 
 def reverse_edit(home, e):

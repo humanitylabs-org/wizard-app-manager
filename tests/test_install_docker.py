@@ -146,6 +146,9 @@ def test_a_failed_link_fails_the_install_and_leaves_hermes_alone(tmp_path):
     assert p.returncode == 1, p.stdout + p.stderr
     assert outcome["status"] == "failed"
     assert any("'wizard link' failed" in f for f in outcome["failed"])
+    # wizard-os#1418: the failure says why (the box's update report has no "message above" to point at)
+    assert any("'wizard link' failed: no Hermes config at" in f for f in outcome["failed"]), outcome["failed"]
+    assert not any("its message is above" in f for f in outcome["failed"])
     assert "WizardOS did NOT finish installing" in p.stderr
     assert "WizardOS is installed" not in p.stdout
     assert sorted(x.name for x in hermes.iterdir()) == ["SOUL.md"]   # nothing written into the owner's Hermes

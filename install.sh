@@ -400,12 +400,18 @@ print("; ".join(str(w).replace("\n", " ") for w in d.get("warnings") or []))' 2>
   # Without it `wizard link` reinstalled the commit the box was first linked with, so the plugin never moved
   # forward while the apps that read it did ("Hermes plugin wizard-os >=0.4.0 required").
   [ -n "${WIZARD_PLUGIN_REF:-}" ] || WIZARD_PLUGIN_REF="$(cd "$HERE" && "$PY" -c 'from wam.agent_link import plugin_ref; print(plugin_ref())' 2>/dev/null || true)"
+  # Its stderr (where it says why it stopped) is kept for the failure line too (wizard-os#1418: the update report
+  # only said "its message is above", and the box's report has no "above").
+  link_err="$(mktemp)"
   if [ ${#FAILED[@]} -gt 0 ]; then
     :
   elif ! link_out="$("$HOME/.local/bin/wizard" link ${RESTART_NOW:+--restart} ${WIZARD_PLUGIN_REF:+--plugin-ref "$WIZARD_PLUGIN_REF"} \
-      ${WIZARD_PLUGIN_SOURCE:+--plugin-source "$WIZARD_PLUGIN_SOURCE"})"; then
+      ${WIZARD_PLUGIN_SOURCE:+--plugin-source "$WIZARD_PLUGIN_SOURCE"} 2>"$link_err")"; then
     printf '%s\n' "$link_out"
-    FAILED+=("'wizard link' failed (its message is above); your Hermes was left as it was. Fix it, then re-run the install")
+    link_why=""   # its last non-empty line, in plain bash (the update's PATH may be minimal)
+    while IFS= read -r link_line || [ -n "$link_line" ]; do [[ "$link_line" =~ [^[:space:]] ]] && link_why="$link_line"; done <"$link_err"
+    link_why="${link_why#wizard: }"; link_why="${link_why:0:300}"
+    FAILED+=("'wizard link' failed${link_why:+: $link_why}; your Hermes was left as it was. Fix it, then re-run the install")
   elif printf '%s\n' "$link_out" && [ -z "$RESTART_NOW" ]; then
     # agent-safe: the gateway restarts after this script has printed its summary, but only when the link changed
     # something Hermes loads that it hasn't loaded yet (wizard-os#1345: every update restarted it). Unreadable = restart.
@@ -424,6 +430,7 @@ sys.exit(1 if isinstance(d, dict) and d.get("restart_needed") is False else 0)';
     for _ in $(seq 1 45); do curl -fsS -o /dev/null "$ORIGIN/health" 2>/dev/null && { up=1; break; }; sleep 2; done
     [ "$up" = 1 ] || DEGRADED+=("your Hermes API ($ORIGIN) did not answer after the restart")
   fi
+  cat "$link_err" >&2; rm -f "$link_err"
   # `wizard link` refreshes the wizard-os plugin; the host dashboard (the apps' account broker and usage reader)
   # loads plugins only when it starts, so restart it if it runs. It holds no chats; apps retry on their next read.
   # Not installed is fine; an installed (enabled) or running dashboard that is not running afterwards is reported,
