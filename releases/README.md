@@ -4390,3 +4390,9 @@ Fast-tracked as **feature** after 0h 30m on For testers (2026-12-08T15:07:54Z â†
 Canonical: wizard-os releases/0.3.715.json (release train). SHA256: `d5dff7524a05c58e3177c17c858b79d0aa4569ae1cc297b9f16a3f0e83977937`.
 Latest 0.3.714 with Wizard UX 0070a217 -> c3f69980. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2618 Recommended fix: the jump pill no longer counts the Needs you reply you are reading. Stable stays 0.3.714 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.716 provenance
+
+Canonical: wizard-os releases/0.3.716.json (release train). SHA256: `a3661f6673c0072949ce21fda610cc98dd61d7a698c2473c97821ec7a8a58051`.
+Latest 0.3.715 with Agent Service a889205a -> 2970d239. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-agent-service#883 Recommended fix: a completed reply missing from the thread history shows from the saved co. Stable stays 0.3.715 until the installed upgrade test passes.
+Channel: on latest only.
