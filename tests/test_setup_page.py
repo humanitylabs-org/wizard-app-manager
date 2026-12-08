@@ -106,6 +106,50 @@ def test_older_copies_pruned_but_not_the_running_one(env, monkeypatch):
     assert (share / env["v1"]).is_dir() and (share / env["v2"]).is_dir()
 
 
+def test_rollback_reuses_running_copy_and_a_failed_rename_keeps_its_files(env, monkeypatch):
+    # #1446: A -> B while the setup server still runs A, then back to A with every rename failing.
+    share = env["home"] / ".local/share/wizard-setup"
+    env["pin"](env["v1"]); S.install(env["wh"], home=env["home"])
+    env["pin"](env["v2"]); S.install(env["wh"], home=env["home"])
+    monkeypatch.setattr(S, "serving", lambda timeout=2.0: {"commit": env["v1"], "from": "wizardos"})
+    server_a = share / env["v1"] / "server.py"
+    inode = server_a.stat().st_ino
+
+    real_replace = S.os.replace
+
+    def boom(*a, **k):
+        raise OSError("injected rename failure")
+
+    def replace(src, dst, **k):            # the link swap fails; the status file still gets written
+        if Path(dst).name == "current":
+            boom()
+        return real_replace(src, dst, **k)
+    with monkeypatch.context() as m:
+        m.setattr(S.os, "rename", boom)
+        m.setattr(S.os, "replace", replace)
+        env["pin"](env["v1"], "0.3.902")
+        res = S.install(env["wh"], home=env["home"])
+    assert res["state"] == "failed" and "keeps running" in res["note"]
+    assert server_a.is_file() and (share / env["v1"] / "static/index.html").read_text() == "<p>v1</p>\n"
+    assert (share / "current").resolve().name == env["v2"], "the report is true: B still runs"
+    # The same rollback without the failure reuses A's folder in place (same files, no copy, no delete).
+    res = S.install(env["wh"], home=env["home"])
+    assert res["state"] == "ready" and res["changed"] and res["commit"] == env["v1"]
+    assert (share / "current").resolve().name == env["v1"] and server_a.stat().st_ino == inode
+    assert json.loads((share / env["v1"] / "wizard-setup.json").read_text())["release"] == "0.3.902"
+    assert (share / env["v2"]).is_dir() and not list(share.glob(".*.new")) and not list(share.glob(".*.old.*"))
+
+
+def test_broken_folder_of_the_same_commit_is_replaced(env):
+    share = env["home"] / ".local/share/wizard-setup"
+    env["pin"](env["v1"]); S.install(env["wh"], home=env["home"])
+    (share / env["v2"]).mkdir()
+    (share / env["v2"] / "junk").write_text("half a copy\n")
+    env["pin"](env["v2"]); res = S.install(env["wh"], home=env["home"])
+    assert res["state"] == "ready" and (share / "current/static/index.html").read_text() == "<p>v2</p>\n"
+    assert not (share / env["v2"] / "junk").exists() and not list(share.glob(".*.old.*"))
+
+
 def test_broken_server_never_becomes_current(env):
     env["pin"](env["v1"])
     S.install(env["wh"], home=env["home"])
