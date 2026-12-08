@@ -4272,3 +4272,9 @@ Fast-tracked as **feature** after 0h 06m on For testers (2026-12-08T06:26:10Z â†
 Canonical: wizard-os releases/0.3.702.json (release train). SHA256: `d758d0ec521da1e0e9da66332c8d6295de92b7d9738c573484e0290551c26c17`.
 Latest 0.3.701 with Wizard UX 38847d6e -> fd41d3d2. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2574 Recommended fix: chat avatars' hats stop blinking on every click in the Mac app. Stable stays 0.3.700 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.703 provenance
+
+Canonical: wizard-os releases/0.3.703.json (release train). SHA256: `50d6a075997a09598ba40c2362cd71f1b830c8ada4da3124e9b8082eb3419c8e`.
+Latest 0.3.702 with Wizard UX fd41d3d2 -> 796043ac. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2574 Recommended fix: chat avatars' hats stop blinking on every click in the Mac app; humanitylabs-org/wizard-ux#2576 Recommended fix: double-tap Chats reaches Inbox from an open chat, at a phone's pace, on a. Stable stays 0.3.700 until the installed upgrade test passes.
+Channel: on latest only.
