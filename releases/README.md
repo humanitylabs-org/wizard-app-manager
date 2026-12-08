@@ -4396,3 +4396,8 @@ Channel: on latest only.
 Canonical: wizard-os releases/0.3.716.json (release train). SHA256: `a3661f6673c0072949ce21fda610cc98dd61d7a698c2473c97821ec7a8a58051`.
 Latest 0.3.715 with Agent Service a889205a -> 2970d239. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-agent-service#883 Recommended fix: a completed reply missing from the thread history shows from the saved co. Stable stays 0.3.715 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.716
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1463 (release train). `releases/stable` → 0.3.716; `promotions/0.3.716.json` sha256 `46327d45372db4a6244fafc7bd536fd6b77960945291ead625a6439d73d0c596`.
+Fast-tracked as **fix** after 0h 29m on For testers (2026-12-08T16:47:26Z → 2026-12-08T17:17:11Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.716.json`. Installed upgrade 0.3.714 → 0.3.716 passed: wizard-os docs/acceptance/promote-0.3.716.md.
