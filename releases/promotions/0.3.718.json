@@ -1,0 +1,16 @@
+{
+  "version": "0.3.718",
+  "latest_since": "2026-12-08T19:14:45Z",
+  "promoted_at": "2026-12-08T19:52:52Z",
+  "upgrade_test": {
+    "from": "0.3.717",
+    "to": "0.3.718",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.718.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-ux#2619 Recommended fix: Get Wizard on your phone is a solid panel with one QR code (Miguel's fres; humanitylabs-org/wizard-ux#2623 Recommended fix: Android says Connecting\u2026 this can take up to 30 s after a scan instead of). Installed upgrade 0.3.717 -> 0.3.718 passed on a disposable KVM guest (public os.sh): 353 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#2619 [fix] Recommended fix: Get Wizard on your phone is a solid panel with one QR code (Mig; wizard-ux#2622 [feature] Full collapsed Apps sidebar (switch wizard/apps-strip-full); wizard-ux#2623 [fix] Recommended fix: Android says Connecting\u2026 this can take up to 30 s after a scan ; wizard-app-manager#1454 [maintenance] Maintenance: mirror WizardOS stable 0.3.707 (release train, feature); wizard-app-manager#1455 [maintenance] Maintenance: mirror WizardOS 0.3.708 onto latest (release train); wizard-app-manager#1456 [maintenance] Maintenance: mirror WizardOS 0.3.710 onto latest (release train); wizard-app-manager#1457 [maintenance] Maintenance: mirror WizardOS stable 0.3.710 (release train, feature); wizard-app-manager#1458 [maintenance] Maintenance: mirror WizardOS 0.3.711 onto latest (release train); wizard-app-manager#1459 [maintenance] Maintenance: mirror WizardOS stable 0.3.711 (release train, feature); wizard-app-manager#1460 [maintenance] Maintenance: mirror WizardOS 0.3.712 onto latest (release train); wizard-app-manager#1461 [maintenance] Maintenance: mirror WizardOS stable 0.3.712 (release train, feature); wizard-app-manager#1462 [maintenance] Maintenance: mirror WizardOS 0.3.713 onto latest (release train); wizard-app-manager#1463 [maintenance] Maintenance: mirror WizardOS 0.3.714 onto latest (release train); wizard-app-manager#1464 [maintenance] Maintenance: mirror WizardOS stable 0.3.714 (release train, feature); wizard-app-manager#1465 [maintenance] Maintenance: mirror WizardOS 0.3.715 onto latest (release train); wizard-app-manager#1467 [maintenance] Maintenance: mirror WizardOS 0.3.716 onto latest (release train); wizard-app-manager#1468 [maintenance] Maintenance: mirror WizardOS stable 0.3.716 (release train, fix); wizard-app-manager#1469 [maintenance] Maintenance: mirror WizardOS 0.3.717 onto latest (release train); wizard-app-manager#1471 [feature] Browser boundary: a fresh Mac gets no 'Apps now open in a sealed window' note; wizard-app-manager#1472 [maintenance] Maintenance: mirror WizardOS stable 0.3.717 (release train, fix). Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
