@@ -92,15 +92,20 @@ def fetch(repo: str, ref: str, dest: Path) -> str:
     return head
 
 
-def installed(p: dict) -> dict | None:
-    """The marker of the copy `current` points at, or None (nothing installed, or a broken copy)."""
+def _marker(d: Path) -> dict | None:
+    """The marker of the copy in d, or None (no copy there, or a broken one)."""
     try:
-        d = json.loads((p["current"] / MARKER).read_text())
+        m = json.loads((d / MARKER).read_text())
     except (OSError, ValueError):
         return None
-    if not isinstance(d, dict) or any(not (p["current"] / f).is_file() for f in REQUIRED):
+    if not isinstance(m, dict) or any(not (d / f).is_file() for f in REQUIRED):
         return None
-    return d
+    return m
+
+
+def installed(p: dict) -> dict | None:
+    """The marker of the copy `current` points at, or None (nothing installed, or a broken copy)."""
+    return _marker(p["current"])
 
 
 def _copy(src: Path, dst: Path) -> None:
@@ -172,7 +177,24 @@ def install(wizard_home: Path, home: Path | None = None, apply: bool = True) -> 
     res["commit"] = commit
     if have and have.get("commit") == commit and have.get("repo") == repo:   # main has not moved
         return done("ready", changed=False, serving=serving())
+    final = p["share"] / commit
+    kept = _marker(final)
+    if kept and kept.get("commit") == commit and kept.get("repo") == repo:
+        # A rollback to a copy still on disk (maybe the one a setup server runs): it was checked when it was
+        # installed and copies are immutable, so reuse it as is. Deleting it first would pull the files from
+        # under a running server, and for good if the next step failed.
+        try:
+            if kept.get("release") != release:
+                tmp = final / f".{MARKER}.{os.getpid()}"
+                tmp.write_text(json.dumps({**kept, "release": release}, indent=2) + "\n")
+                os.replace(tmp, final / MARKER)
+            _swap(p, commit)
+        except OSError as e:
+            return done("failed", reason=str(e)[:300], commit=res["previous"],
+                        note="the copy already installed (if any) keeps running")
+        return _finish(p, res, commit, done)
     stage = p["share"] / f".{commit}.new"
+    aside = p["share"] / f".{commit}.old.{os.getpid()}"
     shutil.rmtree(stage, ignore_errors=True)
     try:
         _copy(p["fetch"], stage)
@@ -184,15 +206,28 @@ def install(wizard_home: Path, home: Path | None = None, apply: bool = True) -> 
                   *(str(stage / f) for f in REQUIRED if f.endswith(".py"))], 60)
         if c.returncode:
             raise ValueError(f"server does not compile: {(c.stderr or c.stdout).strip()[-200:]}")
-        final = p["share"] / commit
-        if final.exists():
-            shutil.rmtree(final)
-        os.rename(stage, final)
+        if final.exists() or final.is_symlink():  # not a usable copy of this commit: set aside, never delete first
+            os.rename(final, aside)
+        try:
+            os.rename(stage, final)
+        except OSError:
+            if aside.exists() or aside.is_symlink():
+                os.rename(aside, final)
+            raise
         _swap(p, commit)
     except (OSError, ValueError, subprocess.TimeoutExpired) as e:
         shutil.rmtree(stage, ignore_errors=True)
         return done("failed", reason=str(e)[:300], commit=res["previous"],
                     note="the copy already installed (if any) keeps running")
+    finally:
+        if aside.is_symlink():
+            aside.unlink(missing_ok=True)
+        else:
+            shutil.rmtree(aside, ignore_errors=True)
+    return _finish(p, res, commit, done)
+
+
+def _finish(p: dict, res: dict, commit: str, done) -> dict:
     srv = serving()
     # Never delete the copy a setup server still runs from (it hands over only when setup is idle).
     keep = [commit] + [c for c in (res["previous"], (srv or {}).get("commit")) if isinstance(c, str) and c]
