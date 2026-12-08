@@ -1540,7 +1540,7 @@ def stock_move_cmd(c: Config, step: str) -> int:
         elif step == "to-fork":
             res = sm.to_fork(c.runtipi_root, c.home, box)
         else:
-            res = sm.settle(c.home, restart=restart)
+            res = sm.settle(c.home, restart=restart, start=lambda ids: start_stopped_apps(c, c.runtipi(), ids))
     except sm.MoveRefused as e:
         print(str(e), file=sys.stderr)
         return 2
@@ -1562,6 +1562,27 @@ def recreate_apps(c: Config, rt: Runtipi, ids: list[str]) -> dict[str, str]:
             res = app_lifecycle(c, "restart", urn)
             out[app_id] = f"error: {res['error']}" if res.get("error") else "recreated"
         except (Exception, SystemExit) as e:  # noqa: BLE001 - reported per app; never fails the alongside run
+            out[app_id] = f"error: {str(e)[:160] or type(e).__name__}"
+    return out
+
+
+def start_stopped_apps(c: Config, rt: Runtipi, ids: list[str]) -> dict[str, str]:
+    """Start each app that is not running (the way back from stock Runtipi, wizard-os#822: an app that ran before the
+    move runs after it). app id -> running (already was) | started | error: ..."""
+    out = {}
+    for app_id in ids:
+        urn = f"{app_id}:{STORE}"
+        try:
+            app = (rt.app(urn) or {}).get("app") or {}
+            if not app:
+                out[app_id] = "error: not installed"
+                continue
+            if app.get("status") == "running":
+                out[app_id] = "running"
+                continue
+            res = app_lifecycle(c, "start", urn)
+            out[app_id] = f"error: {res['error']}" if res.get("error") else "started"
+        except (Exception, SystemExit) as e:  # noqa: BLE001 - reported per app
             out[app_id] = f"error: {str(e)[:160] or type(e).__name__}"
     return out
 

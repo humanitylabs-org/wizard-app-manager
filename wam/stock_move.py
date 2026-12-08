@@ -23,10 +23,15 @@ To stock (`check`, then `to-stock` while the App Manager still runs, then `finis
 Back to the fork (`to-fork` before the App Manager starts, then `settle` once it runs):
   - restores the saved folder of every app that was not updated on stock (an updated one keeps its newer folder,
     which the App Manager runs as it is), removes wam's share blocks (the fork mounts shares itself), puts the fork's
-    store folder back, turns the stock switch off, and restarts the restored apps.
+    store folder back, turns the stock switch off, and restarts the restored apps. While it swaps the folders, the
+    stock-side watchers keep their hands off (`busy`): stock Runtipi still runs and would otherwise restart an app on
+    the fork's raw folder, which it can't start. `settle` also starts every app that was running before the way back
+    and isn't now, so an app is never left stopped by the move.
 """
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
 import os
 import re
@@ -41,6 +46,8 @@ SAVE_DIR = "state/wizard-stock-move"      # under the Runtipi root (mounted in t
 HERMES = "hermes-agent"
 ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 MANAGER_MARK = "wizard-app-manager"
+BUSY = "stock-move.busy"                  # in the Wizard home while the way back swaps app folders
+BUSY_MAX = 3600                           # a marker left by a killed run stops counting after this many seconds
 
 
 class MoveRefused(RuntimeError):
@@ -398,7 +405,42 @@ def finish(root: Path, home: Path, box, restart=None) -> dict:
 
 # ------------------------------------------------------------------ back to the fork
 
+def busy(home: Path | None) -> bool:
+    """True while `to_fork` swaps the app folders. Stock Runtipi still runs then, and the stock-side watchers (grants,
+    one-shot job labels, networks) would restart an app whose folder just became the fork's raw recipe, which stock
+    Runtipi can't start: the app ended up stopped (seen with Messenger, wizard-os#822)."""
+    if home is None:
+        from . import stock_runtipi
+        home = stock_runtipi._home(None)
+    try:
+        return time.time() - (Path(home) / BUSY).stat().st_mtime < BUSY_MAX
+    except OSError:
+        return False
+
+
+@contextlib.contextmanager
+def _moving_back(home: Path):
+    """Mark the way back as busy and hold the network lock (`wam network reconcile` waits), until the folders are
+    swapped."""
+    home.mkdir(parents=True, exist_ok=True)
+    marker = home / BUSY
+    with open(home / "networks.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            marker.write_text(f"{os.getpid()}\n")
+            yield
+        finally:
+            marker.unlink(missing_ok=True)
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
 def to_fork(root: Path, home: Path, box) -> dict:
+    root, home = Path(root), Path(home)
+    with _moving_back(home):
+        return _to_fork(root, home, box)
+
+
+def _to_fork(root: Path, home: Path, box) -> dict:
     """Before the App Manager starts again: turn the stock switch off, give every app that was not updated on stock
     its saved fork folder and version back, drop wam's share blocks (the App Manager mounts shares itself) and put
     the fork's store folder back. A box installed stock from the start has nothing saved: its apps keep the stock
@@ -415,8 +457,10 @@ def to_fork(root: Path, home: Path, box) -> dict:
         return state
     restored, kept = [], {}
     moved_here = state.get("direction") == "to-stock" and state.get("saved")
+    now = {a["id"]: a for a in installed(box) if a["store"] == STORE}
+    # Running now (or on its way up): `settle` makes sure each of these runs again on the App Manager.
+    running = sorted(i for i, a in now.items() if a["status"] in ("running", "starting", "restarting"))
     if moved_here:
-        now = {a["id"]: a for a in installed(box) if a["store"] == STORE}
         for app_id, m in sorted((state.get("apps") or {}).items()):
             a = now.get(app_id)
             if not a:
@@ -452,7 +496,8 @@ def to_fork(root: Path, home: Path, box) -> dict:
         box.sh('[ -d "$1" ] || exit 0; [ ! -e "$2" ] || exit 0; cp -a "$1" "$2"', box.data(fork_repo),
                box.data(f"repos/{STORE}"))
     out = {"direction": "to-fork", "phase": "swapped", "at": stamp, "restored": restored, "kept": kept,
-           "unshared": unshared, "restart": sorted(set(restored) | set(unshared)), "previous": state or None}
+           "unshared": unshared, "restart": sorted(set(restored) | set(unshared)), "running": running,
+           "previous": state or None}
     write_state(home, out)
     # The switch goes off last: a run that stops before this still reads as a stock box, so the next
     # WIZARD_STOCK_RUNTIPI=0 run does the way back again (every step above is safe to repeat).
@@ -461,12 +506,16 @@ def to_fork(root: Path, home: Path, box) -> dict:
     return out
 
 
-def settle(home: Path, restart=None) -> dict:
-    """The App Manager runs again: restart the apps whose folder or shares changed, so it starts them its way."""
+def settle(home: Path, restart=None, start=None) -> dict:
+    """The App Manager runs again: restart the apps whose folder or shares changed, so it starts them its way, and
+    start each app that ran before the way back and doesn't now (`start` skips the ones already running)."""
     state = read_state(home)
     if state.get("direction") != "to-fork" or state.get("phase") != "swapped":
         return {"restarted": {}, "note": "nothing to settle"}
     res = restart(state.get("restart") or []) if restart else {}
+    again = [i for i in state.get("running") or [] if not str(res.get(i, "")).startswith(("recreated", "error"))]
+    started = start(again) if start and again else {}
+    res.update({i: r for i, r in started.items() if r != "running"})
     failed = {i: r for i, r in res.items() if str(r).startswith("error")}
     # Only the apps that failed are tried again on the next run.
     state.update(phase="swapped" if failed else "done", restarted=res, failed=failed, restart=sorted(failed))
