@@ -77,5 +77,9 @@ A WizardOS release moves boxes by itself when its `releases/<v>.json` carries
 - App grants, connections and file shares (DECISIONS #76/#79/#80): `wam/stock_grants.py` answers the routes the
   fork served, from the same `state/wizard-grants.json`; networks and shares go into Runtipi's stock user-config
   overrides.
+- One-shot jobs (a service others wait for with `condition: service_completed_successfully`, e.g. Messenger's
+  `unified-init`, ChatGPT's data-init) exit 0 by design. The fork's status sync skips a finished one; stock Runtipi
+  counts every container labelled `runtipi.managed=true`, so such an app read `stopped` while it ran. wam sets that
+  label to `"false"` on the jobs in the app's user-config override (block `x-wizard-jobs`) and recreates the app.
 - `wam recover` (every installer run) also starts an app a reboot left `starting`/`restarting`/`updating` with its
   containers stopped: stock Runtipi never settles those statuses.

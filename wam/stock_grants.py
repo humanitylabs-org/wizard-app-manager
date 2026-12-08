@@ -636,6 +636,105 @@ def apply_shares(apps: list[dict], f: dict, root: Path, files: Files) -> list[st
     return changed
 
 
+# ---------------------------------------------------------------- one-shot jobs (the fork's status tally)
+# An app's one-shot job (a data-init service other services wait for with `condition: service_completed_successfully`,
+# e.g. Messenger's unified-init, ChatGPT's data-init) exits 0 by design. The fork's status sync does not count such a
+# finished job (app-status-tally.ts); stock Runtipi counts every container it labels `runtipi.managed=true`, so a
+# running Messenger or ChatGPT read `stopped` ("mixed container states") everywhere: wam, Runtipi and the shell.
+# Stock Runtipi only lists containers with that label, and the user-config override is merged after its generated
+# compose, so wam sets it to "false" on those jobs (block marked x-wizard-jobs; everything else in the file is kept).
+JOBS_MARK = "x-wizard-jobs"
+JOBS_HEADER = "# One-shot jobs: the services listed under x-wizard-jobs are left out of Runtipi's status by wam.\n"
+
+
+def one_shot_jobs(compose: dict | None) -> list[str]:
+    """The services another service waits for with `condition: service_completed_successfully`."""
+    services = (compose or {}).get("services") or {}
+    jobs = set()
+    for s in services.values():
+        deps = s.get("depends_on") if isinstance(s, dict) else None
+        if isinstance(deps, dict):
+            jobs.update(n for n, d in deps.items() if n in services and isinstance(d, dict)
+                        and d.get("condition") == "service_completed_successfully")
+    return sorted(jobs)
+
+
+def write_jobs_overlay(files: Files, path: Path, jobs: list[str]) -> bool:
+    """Put (or with [], remove) the jobs' `runtipi.managed: "false"` label in one app's override. True when changed."""
+    from .network import dump_yaml, load_yaml
+    before = files.read(path)
+    doc = (load_yaml(before) or {}) if before else {}
+    if not isinstance(doc, dict):
+        raise ValueError(f"{path}: expected a compose mapping")
+    if not jobs and JOBS_MARK not in doc:
+        return False
+    mark = doc.pop(JOBS_MARK, None)
+    svcs = doc.get("services") if isinstance(doc.get("services"), dict) else {}
+    for name in ((mark or {}).get("services") or []) if isinstance(mark, dict) else []:
+        s = svcs.get(name)
+        if not isinstance(s, dict):
+            continue
+        labels = s.get("labels")
+        if isinstance(labels, dict):
+            labels.pop("runtipi.managed", None)
+            if not labels:
+                s.pop("labels")
+        if not s:
+            svcs.pop(name)
+    if "services" in doc and not doc["services"]:
+        doc.pop("services")
+    if jobs:
+        svcs = doc.setdefault("services", {})
+        for name in jobs:
+            s = svcs.setdefault(name, {})
+            if not isinstance(s.get("labels"), dict):
+                s["labels"] = {}
+            s["labels"]["runtipi.managed"] = "false"
+        doc[JOBS_MARK] = {"services": list(jobs)}
+    head = []
+    for line in (before or "").splitlines():
+        if not line.startswith("#"):
+            break
+        if line + "\n" != JOBS_HEADER:
+            head.append(line + "\n")
+    text = "".join(head) + ((JOBS_HEADER if JOBS_MARK in doc else "") + dump_yaml(doc) if doc else "services: {}\n")
+    if text == (before or ""):
+        return False
+    return files.write(path, text, 0o644)
+
+
+def apply_jobs(apps: list[dict], root: Path, files: Files) -> list[str]:
+    """Every installed app's override leaves its one-shot jobs out of Runtipi's status. The urns that changed (their
+    running containers still carry the old label until they are recreated)."""
+    changed = []
+    for a in apps:
+        store = a["urn"].partition(":")[2] or STORE
+        path = Path(root) / "user-config" / store / _id(a) / "docker-compose.yml"
+        jobs = one_shot_jobs(a.get("compose"))
+        if not jobs and files.read(path) is None:
+            continue
+        if jobs:
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+            except PermissionError:
+                pass                    # a root-owned user-config: the write goes through the runtipi container
+        if write_jobs_overlay(files, path, jobs):
+            changed.append(a["urn"])
+    return changed
+
+
+def has_running_containers(urn: str) -> bool:
+    """Runtipi may already read such an app as `stopped` while its containers run: ask Docker."""
+    import subprocess
+    from .network import docker_cmd
+    try:
+        out = subprocess.run(docker_cmd() + ["ps", "-q", "--filter", f"label=runtipi.appurn={urn}"],
+                             capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError, Exception):  # noqa: BLE001 - unknown = not running
+        return False
+    return out.returncode == 0 and bool(out.stdout.strip())
+
+
 def installed_urns(rt) -> list[tuple[str, str]]:
     out = []
     for r in rt.installed():
@@ -974,10 +1073,13 @@ class Grants:
         """Write every consumer's share mounts; recreate the running ones whose mounts changed (Runtipi's restart
         runs compose up again with the override, which recreates the containers). The urns that changed."""
         changed = apply_shares(apps, f, self.root, self.files)
-        for urn in changed:
+        jobs = [u for u in apply_jobs(apps, self.root, self.files) if u not in changed]
+        for urn in changed + jobs:
             try:
                 status = ((self.rt.app(urn) or {}).get("app") or {}).get("status") if hasattr(self.rt, "app") else None
-                if status == "running" and hasattr(self.rt, "restart"):
+                # A job label change also restarts an app Runtipi already reads as stopped while it runs.
+                up = status == "running" or (urn in jobs and status == "stopped" and has_running_containers(urn))
+                if up and hasattr(self.rt, "restart"):
                     self.rt.restart(urn)
             except Exception:  # noqa: BLE001 - the mounts apply on the app's next start; never fails the reconcile
                 pass

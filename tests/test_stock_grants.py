@@ -315,3 +315,71 @@ def test_switch_off_never_writes_share_mounts(tmp_path, monkeypatch):
         client.req("POST", "/apps/hermes-agent:wizardapps/share-grants",
                    {"to": "wizard-claude", "share": "claude-login", "approve": True}, timeout=2)
     assert not (tmp_path / "runtipi" / "user-config").exists()
+
+
+class StatusRt(RunningRt):
+    def __init__(self, ids, status):
+        super().__init__(ids)
+        self.status = status
+
+    def app(self, urn):
+        return {"app": {"status": self.status}}
+
+
+def messenger_like(root: Path):
+    """Messenger as the stock store ships it: a data-init job the other services wait for (exits 0 by design)."""
+    d = root / "apps" / "wizardapps" / "messenger"
+    d.mkdir(parents=True)
+    (d / "wizard.md").write_text("---\n" + json.dumps({"id": "messenger", "name": "Messenger"}) + "\n---\n# x\n")
+    (d / "docker-compose.yml").write_text(json.dumps({"services": {
+        "unified-init": {"image": "busybox", "restart": "no", "labels": {"runtipi.managed": "false"}},
+        "messenger": {"image": "x", "x-runtipi": {"is_main": True, "internal_port": 8820},
+                      "depends_on": {"unified-init": {"condition": "service_completed_successfully"},
+                                     "matrix": {"condition": "service_started"}}},
+        "matrix": {"image": "y", "depends_on": {"unified-init": {"condition": "service_completed_successfully"}}}}}))
+    (d / "config.json").write_text("{}")
+    (root / "app-data" / "wizardapps" / "messenger").mkdir(parents=True)
+
+
+def test_one_shot_jobs_are_left_out_of_runtipis_status_on_stock(tmp_path, monkeypatch):
+    """Tester, 8 Dec: on stock Runtipi Messenger and ChatGPT read `stopped` while running ("mixed container states":
+    their finished init jobs counted). The jobs get runtipi.managed=false in the override; the app is recreated."""
+    root, home = tmp_path / "runtipi", tmp_path / "home"
+    monkeypatch.setenv("WIZARD_OS_HOME", str(home))
+    messenger_like(root)
+    app(root, "wizard-notes", port=8799)
+    override = root / "user-config" / "wizardapps" / "messenger" / "docker-compose.yml"
+    override.parent.mkdir(parents=True)
+    override.write_text("services:\n  messenger:\n    networks: !override\n      wizard-core: null\n"
+                        "x-wizard-networks:\n  services: [messenger]\n  networks: []\n")
+    rt = StatusRt(["messenger", "wizard-notes"], "stopped")      # Runtipi already flipped it to stopped
+    monkeypatch.setattr(sg, "has_running_containers", lambda urn: urn == "messenger:wizardapps")
+    g = sg.Grants(root, rt, home)
+    g.reconcile()
+    from wam.network import load_yaml
+    doc = load_yaml(override.read_text())
+    assert doc["services"]["unified-init"]["labels"] == {"runtipi.managed": "false"}
+    assert doc["services"]["messenger"]["networks"].tag == "!override"        # wam's network block is kept
+    assert doc["x-wizard-jobs"] == {"services": ["unified-init"]}
+    assert not (root / "user-config" / "wizardapps" / "wizard-notes").exists()  # no job: no override
+    assert rt.restarted == ["messenger:wizardapps"]          # recreated so its containers carry the label
+    g.reconcile()
+    assert rt.restarted == ["messenger:wizardapps"]          # idempotent
+    # An update that drops the job takes the label out again, keeping everything else.
+    (root / "apps" / "wizardapps" / "messenger" / "docker-compose.yml").write_text(json.dumps({"services": {
+        "messenger": {"image": "x", "x-runtipi": {"is_main": True, "internal_port": 8820}}}}))
+    g.reconcile()
+    doc = load_yaml(override.read_text())
+    assert "x-wizard-jobs" not in doc and "unified-init" not in doc["services"]
+    assert doc["services"]["messenger"]["networks"].tag == "!override"
+
+
+def test_a_stopped_app_with_no_running_containers_is_not_started(tmp_path, monkeypatch):
+    root, home = tmp_path / "runtipi", tmp_path / "home"
+    monkeypatch.setenv("WIZARD_OS_HOME", str(home))
+    messenger_like(root)
+    rt = StatusRt(["messenger"], "stopped")                    # the owner stopped it
+    monkeypatch.setattr(sg, "has_running_containers", lambda urn: False)
+    sg.Grants(root, rt, home).reconcile()
+    assert "runtipi.managed" in (root / "user-config" / "wizardapps" / "messenger" / "docker-compose.yml").read_text()
+    assert rt.restarted == []
