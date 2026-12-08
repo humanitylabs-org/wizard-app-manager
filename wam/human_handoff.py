@@ -1,11 +1,11 @@
-"""Human Handoff for the box's host agent (humanitylabs-org/wizard-os#775), behind the switch `wizard/human-handoff`.
+"""Human Handoff for the box's host agent (humanitylabs-org/wizard-os#775). On for every host-agent box: the
+switch `wizard/human-handoff` was approved at show-and-tell and removed (always on; no Settings row any more).
 
 Connected accounts' "Set up the owner's Google app" (wizard-connectors skill, steps 3-8) runs its shipped
 `google_cloud_setup.py` through the `hermes-human-handoff` CLI (doctor/start --purpose oauth/run/status/stop: a
 fresh disposable browser profile and a private phone takeover over Tailscale Serve) and needs Python Playwright.
 Nothing installed either, so the agent could never do the one-sign-in setup and the owner fell back to the manual flow.
 
-With the switch on (Settings > Try new features or the WizardOS Tracker; off by default, always off on For everyone),
 `ensure()` gives the box's host agent the pinned public release humanitylabs-org/hermes-human-handoff v0.1.0:
 
   - the system pieces it needs that are missing (Xvfb, x11vnc, python3-venv, git) with `sudo -n apt-get`;
@@ -15,13 +15,11 @@ With the switch on (Settings > Try new features or the WizardOS Tracker; off by 
     skill in $HERMES_HOME/skills and its five-minute cleanup timer;
   - then `hermes-human-handoff doctor`, recorded in ~/.wizard-os/human-handoff.json (`wam human-handoff` shows it).
 
-It runs on the hourly app-update tick, and at once when `wam feature-switches` / the Tracker flips the switch
-(`spawn()`). Turning the switch off again removes only what this command installed (the release's own
-uninstall.sh, which refuses while a handoff is active). A hand-installed copy is never touched.
+It runs on the hourly app-update tick, and at once from `wam human-handoff --ensure`.
 
 Only for a host agent (a `hermes` on this box: alongside boxes). On a fresh box the agent is the stock Hermes
-container, which can't run a host browser takeover; that engine is not changed here, so the state says so.
-With the switch off nothing is installed, read or written.
+container, which can't run a host browser takeover; that engine is not changed here (James, 30 Nov, option A), so
+the state says so and nothing is installed there.
 """
 from __future__ import annotations
 
@@ -31,16 +29,13 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import time
 from pathlib import Path
 
-SWITCH = "wizard/human-handoff"
 REPO = "https://github.com/humanitylabs-org/hermes-human-handoff.git"
 TAG = "v0.1.0"
 COMMIT = "7ae46d31e1d50533d9d7c8c01b774340b62f7e09"
 STATE = "human-handoff.json"          # in the Wizard home (~/.wizard-os)
-LOG = "human-handoff.log"
 CLI = "hermes-human-handoff"
 SKILL = "human-browser-handoff"
 APT_FOR = {"Xvfb": "xvfb", "x11vnc": "x11vnc", "git": "git"}
@@ -50,21 +45,6 @@ TIMEOUT = 1800
 def _home(home: Path | None) -> Path:
     from .updates import _home as h
     return h(home)
-
-
-def switch_on(home: Path | None = None) -> bool | None:
-    """Whether the owner turned on `wizard/human-handoff`: True, False, or None when look.json can't be read right
-    now (an Agent Service restart must never uninstall it). On For everyone it is always off (tests monkeypatch this)."""
-    from . import feature_switches as fs
-    try:
-        if fs._channel(home) != "latest":
-            return False
-        doc, _ = fs._pages(home, 4).get()
-        if not fs._readable(doc):
-            return None
-        return fs._tweaks(doc).get(SWITCH, {}).get("on") is True
-    except (fs.SwitchError, OSError, ValueError):
-        return None
 
 
 def hermes_home() -> Path:
@@ -202,32 +182,19 @@ def _browser_starts(binary: str, run=subprocess.run) -> bool:
                 run, 60).returncode == 0
 
 
-def ensure(home: Path | None = None, on: bool | None = None, run=subprocess.run, which=shutil.which) -> dict:
-    """Bring this box in line with the switch. Off and never installed: does nothing at all (no file is written)."""
-    if on is None:
-        try:
-            on = switch_on(home)
-        except Exception:  # noqa: BLE001 - an unreadable switch reads as unknown
-            on = None
-    if not on and not load(home).get("installed_by_wam"):
-        return {"state": "off", "switch": SWITCH}
-    if on is None:                                   # unknown right now: keep what is installed, try next hour
-        return {**load(home), "note": "switch could not be read; left as it is"}
+def ensure(home: Path | None = None, run=subprocess.run, which=shutil.which) -> dict:
+    """Bring this box in line: on for every host-agent box (humanitylabs-org/wizard-os#775, switch removed)."""
     with _locked(home) as got:
         if not got:
             return {"state": "busy", "note": "another `wam human-handoff` run is going"}
-        return _ensure(home, on, run, which)
+        return _ensure(home, run, which)
 
 
-def _ensure(home, on, run, which) -> dict:
+def _ensure(home, run, which) -> dict:
     st = load(home)
-    if not on:
-        if st.get("installed_by_wam"):
-            return remove(home, run)
-        return {"state": "off", "switch": SWITCH}
     p = paths()
-    base = {"switch": SWITCH, "release": TAG, "commit": COMMIT}
-    if not host_agent():                              # keep what an earlier run installed, so off still removes it
+    base = {"release": TAG, "commit": COMMIT}
+    if not host_agent():                              # keeps what an earlier run installed (nothing to remove to)
         keep = {k: st[k] for k in ("installed_by_wam", "commit") if k in st}
         return _save(home, {**base, **keep, "state": "no-host-agent",
                             "note": "this box's agent is the stock Hermes container; Human Handoff runs only next to "
@@ -294,45 +261,13 @@ def remedy_for(d: dict) -> str | None:
     return "missing " + ", ".join(missing) + "; then: wam human-handoff --ensure"
 
 
-def remove(home: Path | None = None, run=subprocess.run) -> dict:
-    """Switch turned off: remove what `ensure` installed, with the release's own uninstall.sh."""
-    p = paths()
-    script = p["src"] / "scripts" / "uninstall.sh"
-    if script.is_file():
-        env = {**os.environ, "HERMES_HOME": str(hermes_home())}
-        r = _run(["bash", str(script)], run, 300, env)
-        if r.returncode != 0:
-            return _save(home, {**load(home), "state": "remove-waiting", "error": _tail(r),
-                                "note": "kept: a handoff is still active; removed on the next run"})
-    shutil.rmtree(p["src"].parent, ignore_errors=True)
-    with contextlib.suppress(OSError):
-        (_home(home) / STATE).unlink()
-    return {"state": "off", "switch": SWITCH, "removed": True}
-
-
 def status(home: Path | None = None) -> dict:
     st = load(home)
-    return st or {"state": "off", "switch": SWITCH}
-
-
-def spawn(home: Path | None = None, popen=None) -> str | None:
-    """Run `wam human-handoff --ensure` detached (its own session): a switch flip returns at once and the install
-    outlives the request. Best effort: otherwise the hourly tick does it."""
-    popen = popen or subprocess.Popen
-    try:
-        h = _home(home)
-        h.mkdir(parents=True, exist_ok=True)
-        with (h / LOG).open("a") as log:
-            popen([sys.executable, "-m", "wam", "human-handoff", "--ensure"],
-                  cwd=str(Path(__file__).resolve().parent.parent),
-                  stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
-        return "started"
-    except OSError:
-        return None
+    return st or {"state": "not-installed"}
 
 
 def tick(home: Path | None = None) -> dict:
-    """The hourly app-update tick: never raises, never slows the tick when the switch is off (one look.json read)."""
+    """The hourly app-update tick: never raises."""
     try:
         return ensure(home)
     except Exception as e:  # noqa: BLE001
@@ -341,8 +276,8 @@ def tick(home: Path | None = None) -> dict:
 
 def describe(res: dict) -> str:
     s = res.get("state")
-    if s == "off":
-        return f"Human Handoff: off (switch {SWITCH})." + (" Removed what it had installed." if res.get("removed") else "")
+    if s == "not-installed":
+        return "Human Handoff: not installed yet; the hourly tick or `wam human-handoff --ensure` installs it."
     if s == "ready":
         return f"Human Handoff {TAG}: ready ({res.get('cli')}); doctor passes."
     lines = [f"Human Handoff {TAG}: {s}"]

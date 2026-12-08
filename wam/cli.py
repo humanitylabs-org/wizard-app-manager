@@ -26,8 +26,9 @@ Wizard additions:
   wam agent-runtime [--json] [--dry-run]  install/update the agent runtime helper the Agent Service creates agents with
   wam fresh-apps [--switched]   install the fresh-install apps due now (a switched one, e.g. Messenger with switch
                                 wizard/messenger-default, once it is on; WAM#1281)
-  wam human-handoff [--ensure] [--json]  Human Handoff for the host agent (switch wizard/human-handoff): status, or
-                                install/remove it to match the switch (wizard-os#775)
+  wam human-handoff [--ensure] [--json]  Human Handoff for the host agent (on for every host-agent box, wizard-os#775):
+                                        status, or
+                                install it (status with no flags)
   wam app-updates [--apply [ids]|--ask|--auto|--hold id]  new versions of installed apps (hourly when Automatic;
                                 checked and rolled back on failure)
   wam agent-restart [wait [--minutes N]|now|cancel]  a waiting Agent Service restart (it waits for running chats):
@@ -4177,9 +4178,9 @@ def main(argv: list[str] | None = None) -> int:
                      help="the guardian repairs broken links by itself (the default)")
     fap = sub.add_parser("fresh-apps", help="install the fresh-install apps due on this box now (WAM#1279, #1281)")
     fap.add_argument("--switched", action="store_true", help="only when a switched one (e.g. Messenger) is on")
-    hh = sub.add_parser("human-handoff", help="Human Handoff for the host agent (switch wizard/human-handoff)")
+    hh = sub.add_parser("human-handoff", help="Human Handoff for the host agent (on for every host-agent box, wizard-os#775)")
     hh.add_argument("--json", action="store_true")
-    hh.add_argument("--ensure", action="store_true", help="install or remove it to match the switch")
+    hh.add_argument("--ensure", action="store_true", help="install or refresh it now (otherwise the hourly tick does)")
     arp = sub.add_parser("agent-runtime", help="install/update the agent runtime helper (agents, private first) for this box")
     arp.add_argument("--json", action="store_true"); arp.add_argument("--dry-run", action="store_true")
     arp.add_argument("--no-restart", action="store_true", help="write the Agent Service's settings but don't restart it")
@@ -4316,7 +4317,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.apply_if_auto:              # the hourly tick also sends Try new features counts (off by default; #701)
             from . import switch_feedback
             switch_feedback.tick()
-            from . import human_handoff     # and keeps Human Handoff in line with its switch (wizard-os#775)
+            from . import human_handoff     # and keeps Human Handoff installed for the host agent (wizard-os#775)
             human_handoff.tick()
             from . import phone_sync        # and puts back a missing phone-sync timer, telling the owner (WAM#1242)
             phone_sync.timer_tick()
