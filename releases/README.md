@@ -4356,3 +4356,9 @@ Channel: on latest only.
 
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1454 (release train). `releases/stable` → 0.3.711; `promotions/0.3.711.json` sha256 `eeeb71273e38a7477695bfb355cd32e4eb05f6e22e371787c13b8081fb1b1b61`.
 Fast-tracked as **feature** after 0h 21m on For testers (2026-12-08T13:08:24Z → 2026-12-08T13:29:32Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.711.json`. Installed upgrade 0.3.710 → 0.3.711 passed: wizard-os docs/acceptance/promote-0.3.711.md.
+
+## 0.3.712 provenance
+
+Canonical: wizard-os releases/0.3.712.json (release train). SHA256: `ec5130200599babdcab1cd3203839ee28c6316e3489c881ab98eba180e77a172`.
+Latest 0.3.711 with Wizard UX a4fdf19d -> 5345154d. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2612 Recommended fix: Android first run: the Tailscale guide always shows over the welcome; sca. Stable stays 0.3.711 until the installed upgrade test passes.
+Channel: on latest only.
