@@ -1,0 +1,16 @@
+{
+  "version": "0.3.723",
+  "latest_since": "2026-12-08T22:40:16Z",
+  "promoted_at": "2026-12-08T23:14:36Z",
+  "upgrade_test": {
+    "from": "0.3.722",
+    "to": "0.3.723",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.723.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (none: forced proof run). Installed upgrade 0.3.722 -> 0.3.723 passed on a disposable KVM guest (public os.sh): 290 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#2644 [feature] Strong suggestion: phone bar Home, Apps, orb, Messages, AI chats (switch wizard/; wizard-ux#2645 [feature] Strong suggestion: phone orb at rest shows the lit Home or AI chats icon instead. Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
