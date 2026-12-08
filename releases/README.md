@@ -4441,3 +4441,8 @@ Channel: on latest only.
 Canonical: wizard-os releases/0.3.721.json (release train). SHA256: `77cc09394fe70710d64a1ba9fa1a1781bc510559d3532cf1ab007e85dcecbf13`.
 Latest 0.3.720 with Wizard UX b3f8a50e -> e75d733a, Agent Service 2970d239 -> 502fe394. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2627 Recommended fix: the archive Undo is a pill docked above the Inbox / Sent tabs every time,; humanitylabs-org/wizard-ux#2639 Recommended fix: phone bar keeps only the safe area plus a small clearance under its label; humanitylabs-org/wizard-app-manager#1473 Recommended fix: a fresh Wizard still gets Tinfoil when the App Index unlisted it over a G. Stable stays 0.3.719 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.721
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1472 (release train). `releases/stable` → 0.3.721; `promotions/0.3.721.json` sha256 `4bae5b5d680ea649e391128431f3b46c8a952d5a503c5dd6cbc48bd938d0118b`.
+Fast-tracked as **feature** after 0h 36m on For testers (2026-12-08T21:17:18Z → 2026-12-08T21:53:40Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.721.json`. Installed upgrade 0.3.718 → 0.3.721 passed: wizard-os docs/acceptance/promote-0.3.721.md.

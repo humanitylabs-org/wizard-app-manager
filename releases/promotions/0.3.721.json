@@ -1,0 +1,16 @@
+{
+  "version": "0.3.721",
+  "latest_since": "2026-12-08T21:17:18Z",
+  "promoted_at": "2026-12-08T21:53:40Z",
+  "upgrade_test": {
+    "from": "0.3.718",
+    "to": "0.3.721",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.721.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-ux#2627 Recommended fix: the archive Undo is a pill docked above the Inbox / Sent tabs every time,; humanitylabs-org/wizard-ux#2639 Recommended fix: phone bar keeps only the safe area plus a small clearance under its label; humanitylabs-org/wizard-app-manager#1473 Recommended fix: a fresh Wizard still gets Tinfoil when the App Index unlisted it over a G). Installed upgrade 0.3.718 -> 0.3.721 passed on a disposable KVM guest (public os.sh): 291 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged. It starts from 0.3.718, the Stable boxes run (the humanitylabs-org/wizard-app-manager mirror); wizard-os's stable pointer said 0.3.719, whose mirror never merged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#2627 [fix] Recommended fix: the archive Undo is a pill docked above the Inbox / Sent tabs e; wizard-ux#2636 [feature] Strong suggestion: app chats show their app's own quick actions, blank unless th; wizard-ux#2639 [fix] Recommended fix: phone bar keeps only the safe area plus a small clearance under; wizard-agent-service#884 [maintenance] Maintenance: agent parity cell for app chats' own quick actions; wizard-app-manager#1473 [fix] Recommended fix: a fresh Wizard still gets Tinfoil when the App Index unlisted i; wizard-app-manager#1474 [maintenance] Maintenance: mirror WizardOS 0.3.718 onto latest (release train); wizard-app-manager#1475 [maintenance] Maintenance: mirror WizardOS stable 0.3.718 (release train, feature); wizard-app-manager#1476 [maintenance] Maintenance: mirror WizardOS 0.3.719 onto latest (release train). Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
