@@ -4278,3 +4278,9 @@ Channel: on latest only.
 Canonical: wizard-os releases/0.3.703.json (release train). SHA256: `50d6a075997a09598ba40c2362cd71f1b830c8ada4da3124e9b8082eb3419c8e`.
 Latest 0.3.702 with Wizard UX fd41d3d2 -> 796043ac. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2574 Recommended fix: chat avatars' hats stop blinking on every click in the Mac app; humanitylabs-org/wizard-ux#2576 Recommended fix: double-tap Chats reaches Inbox from an open chat, at a phone's pace, on a. Stable stays 0.3.700 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.704 provenance
+
+Canonical: wizard-os releases/0.3.704.json (release train). SHA256: `89a514556f52a8188e67b1ed5c962d3e60f21e0c13c411ab8874e8d28cfa0b87`.
+Latest 0.3.703 with Wizard UX 796043ac -> 3cb69bf2, App Manager 0b2febe7 -> 73e155eb. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2574 Recommended fix: chat avatars' hats stop blinking on every click in the Mac app; humanitylabs-org/wizard-ux#2576 Recommended fix: double-tap Chats reaches Inbox from an open chat, at a phone's pace, on a; humanitylabs-org/wizard-ux#2589 Recommended fix: Back from an app chat lands on that app's chats list. Stable stays 0.3.700 until the installed upgrade test passes.
+Channel: on latest only.
