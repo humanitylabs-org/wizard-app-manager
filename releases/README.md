@@ -4407,3 +4407,8 @@ Fast-tracked as **fix** after 0h 29m on For testers (2026-12-08T16:47:26Z → 20
 Canonical: wizard-os releases/0.3.717.json (release train). SHA256: `b3b1e60f015c561f355f75f21c6e1be05ebb817e5ab9df3e204a51bfaddc866a`.
 Latest 0.3.716 with Wizard UX c3f69980 -> 0365845a. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2615 Recommended fix: desktop update pill stays readable in narrow windows, never "W..". Stable stays 0.3.716 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.717
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1465 (release train). `releases/stable` → 0.3.717; `promotions/0.3.717.json` sha256 `487f758ed5cc7fef55803d40a4ebea49ca9a6802a6a4e0b947f61789f625f3d4`.
+Fast-tracked as **fix** after 1h 28m on For testers (2026-12-08T17:36:27Z → 2026-12-08T19:04:55Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.717.json`. Installed upgrade 0.3.716 → 0.3.717 passed: wizard-os docs/acceptance/promote-0.3.717.md.
