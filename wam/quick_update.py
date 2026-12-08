@@ -166,6 +166,11 @@ def plan(home: Path | None, want: str | None, base: str | None = None, checkout=
     local = _read(h / "release-pins.json")
     if not local or local.get("version") != have:
         return no("this box's release pins are not the installed release")
+    # Stock Runtipi (wizard-os#822): a stock box has no App Manager or pinned-index sidecar to refresh, and a box whose
+    # release asks for stock but that is not stock yet (its move was held) must retry the move: both take the installer.
+    from . import stock_runtipi
+    if stock_runtipi.on(h) or stock_runtipi.release_wants(local, stock_runtipi.box_channel(h)):
+        return no("stock Runtipi: the full installer moves or updates this box")
     published = release_doc(have, base)
     if not published or published[0] != local:
         return no("the installed pins differ from the published release")
