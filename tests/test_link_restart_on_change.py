@@ -53,7 +53,6 @@ def cli(homes, monkeypatch):
             (plugin / 'plugin.yaml').write_text(f'name: wizard-os\nref: {ref}\n')
         return SimpleNamespace(returncode=0)
     monkeypatch.setattr(w, 'run_hermes', run)
-    monkeypatch.setattr(w, 'switch_on', lambda tid: False)
     return w, calls
 
 
