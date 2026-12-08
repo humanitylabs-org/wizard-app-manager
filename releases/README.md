@@ -4435,3 +4435,9 @@ Channel: on latest only.
 Canonical: wizard-os releases/0.3.720.json (release train). SHA256: `fd79ec48124baeff7882dacd1a41b0053e0a5d9e2fd5d2f419d3aeaf4687fd07`.
 Latest 0.3.719 with Wizard UX f5f78339 -> b3f8a50e, App Manager 564eff10 -> 0bd79b50. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2627 Recommended fix: the archive Undo is a pill docked above the Inbox / Sent tabs every time,; humanitylabs-org/wizard-app-manager#1473 Recommended fix: a fresh Wizard still gets Tinfoil when the App Index unlisted it over a G. Stable stays 0.3.719 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.721 provenance
+
+Canonical: wizard-os releases/0.3.721.json (release train). SHA256: `77cc09394fe70710d64a1ba9fa1a1781bc510559d3532cf1ab007e85dcecbf13`.
+Latest 0.3.720 with Wizard UX b3f8a50e -> e75d733a, Agent Service 2970d239 -> 502fe394. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2627 Recommended fix: the archive Undo is a pill docked above the Inbox / Sent tabs every time,; humanitylabs-org/wizard-ux#2639 Recommended fix: phone bar keeps only the safe area plus a small clearance under its label; humanitylabs-org/wizard-app-manager#1473 Recommended fix: a fresh Wizard still gets Tinfoil when the App Index unlisted it over a G. Stable stays 0.3.719 until the installed upgrade test passes.
+Channel: on latest only.
