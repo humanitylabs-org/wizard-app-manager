@@ -50,6 +50,26 @@ Back (`wam stock-move to-fork`, `settle`):
   Manager image back and the restored apps restart.
 - A box installed stock from the start has nothing saved: its apps keep the stock folders.
 
+## Shipping it on a channel (the release setting)
+
+A WizardOS release moves boxes by itself when its `releases/<v>.json` carries
+
+```json
+"stock_runtipi": {"channels": ["latest"]}
+```
+
+- Every box on that channel (`latest` = For testers) moves to stock Runtipi on its next update, exactly as with
+  `WIZARD_STOCK_RUNTIPI=1` above; its `stock-runtipi.json` records `"by": "release"`. Boxes on For everyone
+  (`stable`) stay on the App Manager until a release names `stable` too.
+- A later release without the setting (or without the box's channel) moves the boxes it moved back to the App
+  Manager, as `WIZARD_STOCK_RUNTIPI=0` does. That is the undo: cut a release without it.
+- The owner's choice always wins: `WIZARD_STOCK_RUNTIPI=1|0` on the installer, and a box moved by hand (no
+  `by: release`) is never moved back by a release. An unpinned run (`WAM_REF`) has no release, so nothing moves.
+- A move the release asked for never stops the update: when the box can't move (an installed app missing from the
+  stock store, a base that isn't 4.12, the Hermes engine would change) or the move fails and is undone, the box
+  updates on the App Manager as before, `~/.wizard-os/stock-move-held.json` says why, and it tries again with the
+  next release.
+
 ## What wam does instead of the fork
 
 - Installs, updates and the installer's default apps come from the git store, never the App Index
