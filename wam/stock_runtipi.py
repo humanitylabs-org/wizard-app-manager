@@ -54,15 +54,123 @@ def store_url() -> str:
     return (os.environ.get(STORE_ENV) or "").strip() or STORE_URL
 
 
-def write_marker(home: Path | None = None, store: str | None = None) -> Path:
-    """What the installer leaves on a stock box: the switch (on) and the store it was installed from."""
+def write_marker(home: Path | None = None, store: str | None = None, by: str | None = None) -> Path:
+    """What the installer leaves on a stock box: the switch (on), the store it was installed from and, when the
+    WizardOS release turned it on (not the owner), `by: release`, so a later release can turn it off again."""
     h = _home(home)
     h.mkdir(parents=True, exist_ok=True)
     p = h / FILE
     tmp = p.with_name(p.name + ".tmp")
-    tmp.write_text(json.dumps({"on": True, "store": store or store_url()}, indent=2) + "\n")
+    doc = {"on": True, "store": store or store_url(), **({"by": by} if by else {})}
+    tmp.write_text(json.dumps(doc, indent=2) + "\n")
     os.replace(tmp, p)
     return p
+
+
+# ------------------------------------------------------------------ the release setting (wizard-os#822 ask 4)
+# A WizardOS release can ship stock Runtipi to one channel: `"stock_runtipi": {"channels": ["latest"]}` in
+# releases/<v>.json moves every box on For testers (channel `latest`) to stock Runtipi on its next update, and a later
+# release without it moves those boxes back. Boxes on For everyone (`stable`) only move once a release names `stable`
+# too. The owner's own choice always wins: WIZARD_STOCK_RUNTIPI=1/0 at install, and a box the owner moved (its marker
+# has no `by: release`) is never moved back by a release. A release move the box refuses or that fails is held for
+# that release (stock-move-held.json), so the box keeps updating on the App Manager and tries again on the next one.
+RELEASE_KEY = "stock_runtipi"
+HELD = "stock-move-held.json"
+CHANNELS = ("stable", "latest")
+
+
+def box_channel(home: Path | None = None) -> str:
+    """The channel this update follows, read like get.sh does: WIZARD_CHANNEL, then updates.json, then stable."""
+    v = os.environ.get("WIZARD_CHANNEL", "").strip()
+    if v in CHANNELS:
+        return v
+    try:
+        c = json.loads((_home(home) / "updates.json").read_text()).get("channel")
+    except (OSError, ValueError, AttributeError):
+        c = None
+    return c if c in CHANNELS else "stable"
+
+
+def release_wants(doc, channel: str) -> bool:
+    s = doc.get(RELEASE_KEY) if isinstance(doc, dict) else None
+    chans = s.get("channels") if isinstance(s, dict) else None
+    return isinstance(chans, list) and channel in chans
+
+
+def _release_doc(pins: str | None):
+    path = pins if pins is not None else os.environ.get("WIZARD_RELEASE_PINS", "")
+    if not path:
+        return None                                   # an unpinned run (WAM_REF): the release has no say
+    try:
+        doc = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def _marker(home: Path | None) -> dict:
+    try:
+        doc = json.loads((_home(home) / FILE).read_text())
+    except (OSError, ValueError):
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
+def held(home: Path | None, version) -> str | None:
+    """Why the release move was held for this release version, or None."""
+    try:
+        doc = json.loads((_home(home) / HELD).read_text())
+    except (OSError, ValueError):
+        return None
+    if isinstance(doc, dict) and version and doc.get("release") == str(version):
+        return str(doc.get("reason") or "held")
+    return None
+
+
+def hold(home: Path | None = None, reason: str = "", pins: str | None = None) -> Path:
+    """Record that this release's move to stock Runtipi did not happen (refused or failed): the box stays on the App
+    Manager and tries again with the next release."""
+    doc = _release_doc(pins) or {}
+    h = _home(home)
+    h.mkdir(parents=True, exist_ok=True)
+    p = h / HELD
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text(json.dumps({"release": str(doc.get("version") or ""), "reason": reason.strip()[-600:]},
+                              indent=2) + "\n")
+    os.replace(tmp, p)
+    return p
+
+
+def marker_by(choice_by: str, home: Path | None = None) -> str | None:
+    """The `by` the installer records: `release` when the release moved the box (or moved it earlier and the box is
+    still stock on its own marker); nothing when the owner chose it (WIZARD_STOCK_RUNTIPI)."""
+    if choice_by == "release":
+        return "release"
+    if choice_by == "marker" and _marker(home).get("by") == "release":
+        return "release"
+    return None
+
+
+def installer_choice(home: Path | None = None, pins: str | None = None) -> tuple[str, str]:
+    """(stock, by) for an installer run: stock "1"/"0"; by "env" (WIZARD_STOCK_RUNTIPI), "marker" (the box is stock),
+    "release" (the release moves it to stock, or, with "0", back to the App Manager), "held" or ""."""
+    v = os.environ.get(ENV, "").strip().lower()
+    if v in _ON:
+        return "1", "env"
+    if v in _OFF:
+        return "0", "env"
+    doc = _release_doc(pins)
+    wants = release_wants(doc, box_channel(home)) if doc is not None else None
+    mark = _marker(home)
+    if mark.get("on") is True:
+        if mark.get("by") == "release" and wants is False:
+            return "0", "release"
+        return "1", "marker"
+    if wants and doc is not None:
+        if held(home, doc.get("version")):
+            return "0", "held"
+        return "1", "release"
+    return "0", ""
 
 
 def marker_store(home: Path | None = None) -> str | None:

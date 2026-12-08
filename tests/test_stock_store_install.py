@@ -163,7 +163,7 @@ def test_installer_reads_the_switch_like_wam(box, monkeypatch, tmp_path):
     """install.sh decides with wam's own reader: unset and no marker = 0 (nothing changes), env or marker = 1."""
     _, home, _ = box
     here = Path(__file__).resolve().parents[1]
-    line = next(x for x in (here / "install.sh").read_text().splitlines() if x.startswith("STOCK=\"$("))
+    line = next(x for x in (here / "install.sh").read_text().splitlines() if x.startswith("read -r STOCK STOCK_BY"))
     env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "WIZARD_OS_HOME": str(home)}
 
     def stock(**extra):

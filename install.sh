@@ -35,7 +35,12 @@ retry_curlrc() {
 # generated Wizard store (wizard-app-store `stock` branch, or WIZARD_STOCK_STORE) as its `wizardapps` store: no App
 # Manager image, no App Index. Recorded in ~/.wizard-os/stock-runtipi.json, so a rerun stays stock; =0 or unset on a
 # box without that file: everything below runs exactly as before.
-STOCK="$(cd "$HERE" && python3 -c 'from wam import stock_runtipi as s; print(1 if s.on() else 0)' 2>/dev/null || echo 0)"
+# A release can also ship it to one channel (wizard-os#822 ask 4, `stock_runtipi.channels` in releases/<v>.json): a box
+# on that channel moves on this update (STOCK_BY=release), and one the release moved goes back once a release drops it.
+read -r STOCK STOCK_BY <<<"$(cd "$HERE" && python3 -c 'from wam import stock_runtipi as s; print(*s.installer_choice())' 2>/dev/null || echo 0)"
+STOCK="${STOCK:-0}"; STOCK_BY="${STOCK_BY:-}"
+case "$STOCK_BY" in release) export WIZARD_STOCK_RUNTIPI="$STOCK" ;; esac
+[ "$STOCK_BY" != held ] || echo "note: this release moves For testers boxes to stock Runtipi; this box stays on the App Manager for now ($HOME/.wizard-os/stock-move-held.json says why) and tries again with the next release."
 # Moving an existing box (wizard-os#822, wam/stock_move.py): WIZARD_STOCK_RUNTIPI=1 on a box that runs the App Manager
 # moves it to stock Runtipi, keeping every app, its data, grants, networks and file shares; WIZARD_STOCK_RUNTIPI=0 on a
 # stock box moves it back to the App Manager. The move is checked first: a box it can't move keeps running as it is.
@@ -43,8 +48,8 @@ MOVE=""
 if [ "$STOCK" = 1 ] && grep -qs 'wizard-app-manager' "$RUNTIPI_ROOT/user-config/tipi-compose.yml"; then
   MOVE=to-stock   # checked below, once the Python with PyYAML is picked and before Runtipi is touched
 fi
-case "${WIZARD_STOCK_RUNTIPI:-}" in
-  0|false|off|no)
+case "${WIZARD_STOCK_RUNTIPI:-}:$STOCK_BY" in
+  0:*|false:*|off:*|no:*)
     if { [ -f "$HOME/.wizard-os/stock-runtipi.json" ] || [ -f "$HOME/.wizard-os/stock-move.json" ]; } && [ -f "$RUNTIPI_ROOT/.env" ] \
         && ! grep -qs 'wizard-app-manager' "$RUNTIPI_ROOT/user-config/tipi-compose.yml"; then MOVE=to-fork; fi ;;
 esac
@@ -147,10 +152,27 @@ pick_py() {
 PY="$(pick_py)" || { sudo apt-get install -y python3-yaml >/dev/null; PY="$(pick_py)"; } \
   || { echo "WizardOS needs Python 3 with PyYAML (apt-get install -y python3-yaml), then run the command again." >&2; exit 1; }
 command -v git >/dev/null || sudo apt-get install -y git
-if [ "$MOVE" = to-stock ] && ! (cd "$HERE" && "$PY" -m wam stock-move check >/dev/null); then
-  echo "WizardOS install stopped before changing the box: it can't move to stock Runtipi (the reason is above)." >&2
-  echo "Run the command without WIZARD_STOCK_RUNTIPI to update it as it is." >&2
-  exit 1
+# A move the release asked for (not the owner) never stops the update: a refused or failed one is held for this
+# release (wam/stock_runtipi.py hold) and the box updates on the App Manager as before.
+release_move_held() {
+  echo "note: this release moves For testers boxes to stock Runtipi, but this box stays on the App Manager: $1" >&2
+  (cd "$HERE" && "$PY" -c 'import sys; from wam import stock_runtipi as s; s.hold(reason=sys.argv[1])' "$1") || true
+  STOCK=0; MOVE=""; export WIZARD_STOCK_RUNTIPI=0
+}
+if [ "$MOVE" = to-stock ]; then
+  mv_err="$(mktemp)"
+  if ! (cd "$HERE" && "$PY" -m wam stock-move check >/dev/null 2>"$mv_err"); then
+    cat "$mv_err" >&2
+    if [ "$STOCK_BY" = release ]; then
+      release_move_held "$(tail -n 3 "$mv_err" | tr '\n' ' ')"
+    else
+      rm -f "$mv_err"
+      echo "WizardOS install stopped before changing the box: it can't move to stock Runtipi (the reason is above)." >&2
+      echo "Run the command without WIZARD_STOCK_RUNTIPI to update it as it is." >&2
+      exit 1
+    fi
+  fi
+  rm -f "$mv_err"
 fi
 # An existing sudo user who isn't in the docker group yet (Runtipi's setup installs Docker but doesn't add
 # the user) gets "permission denied" from plain `docker`. Use sudo for Docker then.
@@ -163,21 +185,31 @@ mkdir -p "$RUNTIPI_ROOT/app-data/wizard-os" 2>/dev/null || { sudo mkdir -p "$RUN
 #    Stock (wizard-os#822): Runtipi's own image stays; only its containers are made sure to run. wam adds the store.
 mkdir -p "$RUNTIPI_ROOT/user-config"
 OVR="$RUNTIPI_ROOT/user-config/tipi-compose.yml"
+if [ "$MOVE" = to-stock ]; then
+  # Saves what the way back needs, points `wizardapps` at the stock store and takes the App Manager image out of the
+  # override; Runtipi's own image then replaces it below (app containers keep running). `finish` later does the apps.
+  (cd "$RUNTIPI_ROOT" && "${DOCKER[@]}" compose -p runtipi -f docker-compose.yml -f user-config/tipi-compose.yml up -d --no-recreate --wait runtipi-db runtipi-queue)
+  if ! (cd "$HERE" && "$PY" -m wam stock-move to-stock); then
+    if [ "$STOCK_BY" = release ]; then
+      (cd "$HERE" && WIZARD_STOCK_RUNTIPI=0 "$PY" -m wam stock-move undo >/dev/null) || true   # idempotent
+      release_move_held "the move failed and was undone (wam stock-move to-stock, above)"
+    else
+      echo "WizardOS install stopped: the move to stock Runtipi failed (above); the box was put back on the App Manager as it was." >&2; exit 1
+    fi
+  fi
+fi
 if [ "$STOCK" = 1 ]; then
   [ -f "$OVR" ] || printf 'services: {}\n' > "$OVR"
   (cd "$RUNTIPI_ROOT" && "${DOCKER[@]}" compose -p runtipi -f docker-compose.yml -f user-config/tipi-compose.yml up -d --no-recreate --wait runtipi-db runtipi-queue)
   RUNNING_APPS="$("${DOCKER[@]}" exec runtipi-db psql -U tipi -d tipi -Atc "SELECT app_name || ':' || app_store_slug FROM app WHERE status = 'running'" 2>/dev/null || true)"
   if [ "$MOVE" = to-stock ]; then
-    # Saves what the way back needs, points `wizardapps` at the stock store and takes the App Manager image out of
-    # the override; Runtipi's own image then replaces it (app containers keep running). `finish` below does the apps.
-    (cd "$HERE" && "$PY" -m wam stock-move to-stock) || { echo "WizardOS install stopped: the move to stock Runtipi failed (above); the box was put back on the App Manager as it was." >&2; exit 1; }
     "${DOCKER[@]}" ps -aq --filter label=com.docker.compose.project=runtipi --filter label=com.docker.compose.service=wizard-release-index \
       | xargs -r "${DOCKER[@]}" rm -f >/dev/null
     (cd "$RUNTIPI_ROOT" && "${DOCKER[@]}" compose -p runtipi -f docker-compose.yml -f user-config/tipi-compose.yml up -d --no-deps runtipi)
   fi
   (cd "$RUNTIPI_ROOT" && "${DOCKER[@]}" compose -p runtipi -f docker-compose.yml -f user-config/tipi-compose.yml up -d --no-recreate --no-deps runtipi runtipi-reverse-proxy)
   mkdir -p "$HOME/.wizard-os"
-  (cd "$HERE" && "$PY" -c 'from wam import stock_runtipi as s; print("stock Runtipi: Wizard store", s.box_store_url()); s.write_marker(store=s.box_store_url())')
+  (cd "$HERE" && "$PY" -c 'import sys; from wam import stock_runtipi as s; print("stock Runtipi: Wizard store", s.box_store_url()); s.write_marker(store=s.box_store_url(), by=s.marker_by(sys.argv[1]))' "$STOCK_BY")
 else
 
 if [ "$MOVE" = undo ]; then
