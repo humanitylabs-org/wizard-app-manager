@@ -4306,3 +4306,8 @@ Fast-tracked as **feature** after 0h 36m on For testers (2026-12-08T09:09:07Z �
 Canonical: wizard-os releases/0.3.706.json (release train). SHA256: `bfc10a4a1e988b5f16bdc02b04728e14ab02918275d5b59cb9f14e0b5bb1f3f9`.
 Latest 0.3.705 with Wizard UX b83f2a2a -> 22295b60, App Manager f4c7201f -> 8f379210. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2588 Recommended fix: the orb's centre shows the focused app's icon again; humanitylabs-org/wizard-app-manager#1448 Recommended fix: setup-page rollback keeps the running copy's files. Stable stays 0.3.705 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.706
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1445 (release train). `releases/stable` → 0.3.706; `promotions/0.3.706.json` sha256 `cae0273eb3406ebc335fac5468261970a99a5d92516d7f46cf2f40b023546b59`.
+Fast-tracked as **feature** after 0h 39m on For testers (2026-12-08T09:55:05Z → 2026-12-08T10:34:47Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.706.json`. Installed upgrade 0.3.705 → 0.3.706 passed: wizard-os docs/acceptance/promote-0.3.706.md.
