@@ -4264,5 +4264,5 @@ Channel: on latest only.
 
 ## stable 0.3.700
 
-Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1432 (release train). `releases/stable` → 0.3.700; `promotions/0.3.700.json` sha256 `b090aff688093195873766fee47552d3436181a789276780f0eb8b09b23756cc`.
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1432 (release train). `releases/stable` → 0.3.700; `promotions/0.3.700.json` sha256 `75c1e4a911373869ef00ab2858f2b04fa4d7c33d5bdcdc2c533f3f265f164ff5`.
 Fast-tracked as **feature** after 0h 06m on For testers (2026-12-08T06:26:10Z → 2026-12-08T06:33:09Z), not the 72h soak: Hotfix lane (wizard-os#434): wizard-ux#2569; no open release-blocker. Full reason in `promotions/0.3.700.json`. Installed upgrade 0.3.697 → 0.3.700 passed: wizard-os docs/acceptance/promote-0.3.700.md.
