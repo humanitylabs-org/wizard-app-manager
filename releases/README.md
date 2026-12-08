@@ -4373,3 +4373,9 @@ Fast-tracked as **feature** after 0h 24m on For testers (2026-12-08T13:43:25Z â†
 Canonical: wizard-os releases/0.3.713.json (release train). SHA256: `e95277f162193d9264f70177208020a04ee21ec74571e5d3a3298c6f9d799b7c`.
 Latest 0.3.712 with Setup page f72c3d47 -> 5ab33f5a. Cut by the release train for merged Recommended fixes: no fix (forced proof run). Stable stays 0.3.712 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.714 provenance
+
+Canonical: wizard-os releases/0.3.714.json (release train). SHA256: `70d7b125df64ed990d1794d16ef98a9b7a4f8506807dcd9ef248b7b625d13b28`.
+Latest 0.3.713 with Wizard UX 5345154d -> 0070a217. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2616 Recommended fix: Get Wizard on your phone shows on a fresh Mac before the Tailscale sign-i. Stable stays 0.3.712 until the installed upgrade test passes.
+Channel: on latest only.
