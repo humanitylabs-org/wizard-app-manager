@@ -394,9 +394,6 @@ def is_on(tid: str, home: Path | None = None, pages: Pages | None = None, timeou
 
 def _after_switch(tid: str, home: Path | None) -> None:
     """Box-side switches that install something act at once, not only on the hourly tick."""
-    if tid == "wizard/human-handoff":               # wizard-os#775
-        from . import human_handoff
-        human_handoff.spawn(home)
     from . import fresh_apps
     if tid in fresh_apps.switches():                # WAM#1281: e.g. Messenger as a default app, installed once
         fresh_apps.spawn(home)

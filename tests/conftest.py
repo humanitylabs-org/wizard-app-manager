@@ -123,13 +123,12 @@ def _no_switch_feedback_sends(request, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_real_human_handoff(request, monkeypatch):
-    """Human Handoff (wizard-os#775) never installs anything or reads the box's switch in tests;
+    """Human Handoff (wizard-os#775) never installs anything in tests;
     tests/test_human_handoff.py tests the module itself."""
     if request.module.__name__.endswith("test_human_handoff"):
         return
     from wam import human_handoff
-    monkeypatch.setattr(human_handoff, "tick", lambda *a, **k: {"state": "off"})
-    monkeypatch.setattr(human_handoff, "spawn", lambda *a, **k: None)
+    monkeypatch.setattr(human_handoff, "tick", lambda *a, **k: {"state": "not-installed"})
 
 
 @pytest.fixture(autouse=True)
