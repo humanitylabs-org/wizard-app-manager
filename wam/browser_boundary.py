@@ -214,6 +214,21 @@ def mac_guest() -> bool:
 MAC_HOST_CAPS = "/opt/wizard/host-capabilities.json"
 
 
+MAC_SETUP_STATE = "/var/lib/wizard/setup.json"   # try-wizard's guest: the owner's setup, `done` once it finished
+
+
+def mac_setup_done(path: str | None = None) -> bool:
+    """The Mac's owner finished setup (try-wizard's setup page writes `done`). A Mac guest image is built with the
+    boundary off (any Mac app may boot it), so the installer switches a Mac on later, as an "existing box"; one whose
+    setup has not finished never opened an app the old way and is a new box (no upgrade note, WAM#1280)."""
+    import json
+    from pathlib import Path
+    try:
+        return json.loads(Path(path or MAC_SETUP_STATE).read_text()).get("done") is True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def mac_host_sends_token(path: str | None = None) -> bool:
     """The Mac app running this guest sends the shell token on its own owner calls (MAC_HOST_CAPS says so). An older
     Mac app never installed that file, so its guest stays as it is: its update lease would get 401 and wait forever."""

@@ -429,6 +429,29 @@ def test_a_new_box_whose_apps_open_stays_on_without_an_upgrade_note(monkeypatch,
     assert not told
 
 
+def test_a_fresh_mac_switched_on_before_its_setup_finished_gets_no_upgrade_note(monkeypatch, tmp_path, apps):
+    # A Mac disk is built with the boundary off (any Mac app may boot it), so the installer switches a Mac on later,
+    # on the "existing box" path. Before the owner finished setup that Mac is new: no "Apps now open in a sealed window".
+    apps("notes", "cors", "Notes")
+    c, recreated, told = _box(monkeypatch, tmp_path)
+    monkeypatch.setattr(bb, "mac_guest", lambda: True)
+    monkeypatch.setattr(bb, "mac_host_sends_token", lambda path=None: True)
+    setup = tmp_path / "setup.json"
+    monkeypatch.setattr(bb, "MAC_SETUP_STATE", str(setup))
+    out = cli.bootstrap(c)
+    assert out["browser_boundary"]["on"] is True and out["browser_boundary"]["why"] == "new box"
+    assert bb.box_on(c.home) and bb.state(c.home)["told"] is True and not told
+    cli.bootstrap(c)
+    assert not told
+    # A Mac set up before (setup done when the installer switches it on) is an existing box and hears about it once.
+    c2, _, told2 = _box(monkeypatch, tmp_path / "second")
+    monkeypatch.setattr(bb, "mac_guest", lambda: True)
+    setup.write_text('{"done": true, "finishedAt": 1}')
+    out = cli.bootstrap(c2)
+    assert out["browser_boundary"]["why"] == "existing box"
+    assert [t for t, _ in told2] == [cli.BOUNDARY_ON_NOTE[0]]
+
+
 def test_a_new_box_from_an_earlier_release_whose_note_was_still_pending_gets_none(monkeypatch, tmp_path, apps):
     # switched on and checked as a new box, but Notifications never took the note (no `told`): no late upgrade note
     apps("files", "cors", "Files")

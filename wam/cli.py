@@ -2078,9 +2078,12 @@ def settle_existing_browser_boundary(c: Config, rt, before) -> dict | None:
             bb.hold(c.home, held, [b["name"] for b in found["blank"]])
             print(f"note: browser boundary left off: {held}", file=sys.stderr)
             return {"on": False, "held": held, "apps": found["blank"]}
-        res = bb.set_box(c.home, c.runtipi_root, STORE, apps, True, why="existing box")
+        # A Mac guest switched on before its owner finished setup never opened apps the old way: a new box, so its
+        # Inbox gets no "Apps now open in a sealed window" (the disk image is built with the boundary off, WAM#1280).
+        why = "new box" if bb.mac_guest() and not bb.mac_setup_done() else "existing box"
+        res = bb.set_box(c.home, c.runtipi_root, STORE, apps, True, why=why)
         bb.note_state(c.home, checked=int(time.time()))
-        out = {"on": True, "why": "existing box"}
+        out = {"on": True, "why": why}
         if res["changed"]:
             out["restart"] = recreate_apps(c, rt, res["changed"])
         out["told"] = tell_boundary_on(c)
