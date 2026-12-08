@@ -4328,3 +4328,15 @@ Fast-tracked as **feature** after 0h 49m on For testers (2026-12-08T10:45:23Z â†
 Canonical: wizard-os releases/0.3.708.json (release train). SHA256: `6659ecf3f79f2c934e36c805d84096d2fdd253067621a29a4e112870d0de84d6`.
 Latest 0.3.707 with Wizard UX 3a0837d5 -> 0dae86a5, App Manager 8f379210 -> f7ecf18c, Setup page 452556d7 -> f72c3d47. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2602 Recommended fix: the archive Undo sits in the chat's own slot and never covers the Inbox a; humanitylabs-org/wizard-app-manager#1450 Recommended fix: the way back from stock Runtipi never leaves a running app stopped. Stable stays 0.3.707 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.709 provenance
+
+Canonical: wizard-os releases/0.3.709.json (release train, gap fill). SHA256: `00ed3e25f99bc78becb1ae1438de15b3efdcb24ee271882f288464ec1ad200ba`.
+Latest 0.3.708 with stock Runtipi switched on for the For testers (latest) channel: a box on For testers moves from the App Manager (the Runtipi fork) to stock Runtipi on this update, keeping every app, its data, grants, networks and file shares; a later release without stock_runtipi moves it back. For everyone (stable) boxes never move: this names only latest. Cut by hand for humanitylabs-org/wizard-os#822 (James, 8 Dec 2026: ship stock Runtipi on For testers).
+Channel: on latest only.
+
+## 0.3.710 provenance
+
+Canonical: wizard-os releases/0.3.710.json (release train). SHA256: `0cd85ca36fc1d81bdadaf1867e0c0fc3e1649729b92dd1e39ff6a8e626ca1d21`.
+Latest 0.3.709 with Wizard UX 0dae86a5 -> 8886f7f0. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2602 Recommended fix: the archive Undo sits in the chat's own slot and never covers the Inbox a; humanitylabs-org/wizard-app-manager#1450 Recommended fix: the way back from stock Runtipi never leaves a running app stopped. Stable stays 0.3.707 until the installed upgrade test passes.
+Channel: on latest only.
