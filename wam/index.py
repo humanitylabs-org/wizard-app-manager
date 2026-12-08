@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import sys
 import urllib.parse
 import urllib.request
 
@@ -53,6 +55,18 @@ def _get(url: str) -> dict:
         raise IndexError_(f"index unreachable ({url}): {e}") from None
 
 
+# A re-check GitHub did not answer (rate limit, server error, no answer) says nothing about the app (WAM#1470,
+# wizard-app-index#34). An index without that fix unlists the app anyway but still returns its last listed commit.
+GITHUB_OUTAGE = re.compile(r"^GitHub (returned (403|408|429|5\d\d)\b|did not (answer|serve)\b)")
+
+
+def outage_only(rec: dict, fails: list) -> bool:
+    """True when an unlisted record failed only on GitHub outages and still names the release it last listed."""
+    commit = str((rec.get("install") or {}).get("commit") or "")
+    return bool(fails) and bool(rec.get("id")) and bool(re.fullmatch(r"[0-9a-f]{40}", commit)) \
+        and all(GITHUB_OUTAGE.match(str(f)) for f in fails)
+
+
 def search(index: str, q: str = "", **filters) -> list[dict]:
     params = {"q": q, "limit": "50", **{k: v for k, v in filters.items() if v}}
     return [a for a in _get(f"{index}/v1/search?{urllib.parse.urlencode(params)}").get("apps", []) if allowed(a)]
@@ -68,7 +82,13 @@ def resolve(index: str, ref: str) -> dict:
         rec = _get(f"{index}/v1/apps/{urllib.parse.quote(owner)}/{urllib.parse.quote(repo)}")
         if not rec.get("listed", True) or not rec.get("install"):
             fails = (rec.get("last_check") or {}).get("failures") or ["not listed"]
-            raise IndexError_(f"{ref} is not listed in the index: {', '.join(fails)}")
+            if outage_only(rec, fails):
+                print(f"note: the index unlisted {owner}/{repo} only because GitHub did not answer its re-check "
+                      f"({', '.join(map(str, fails))}); using its last listed release", file=sys.stderr)
+                # The App Manager's index store only sees listed apps: callers install this exact commit as a
+                # Standard selection (cli.resolve_any), which app_updates.unpin_standard frees once it runs.
+                return {**rec, "outage": True}
+            raise IndexError_(f"{ref} is not listed in the index: {', '.join(map(str, fails))}")
         return rec
     hits = search(index, id=ref)
     if not hits:

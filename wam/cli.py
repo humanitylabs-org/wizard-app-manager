@@ -1743,7 +1743,16 @@ def resolve_any(c: Config, ref: str, *, pin_repo: str | None = None) -> dict:
         except private.PrivateError as pe:
             raise SystemExit(f"{ref}: private_apps alias to {repo} failed: {pe}") from None
     try:
-        return index.resolve(c.index, ref)
+        rec = index.resolve(c.index, ref)
+        if rec.get("outage"):
+            # WAM#1470: unlisted only because GitHub failed the index's re-check. The App Manager's index store
+            # can't see an unlisted app, so prepare the last listed commit here, pinned like a Store Get.
+            try:
+                return private.prepare(c.runtipi_root, STORE, rec["repo"], source="standard", source_pin={
+                    "id": rec["id"], "repo": rec["repo"], "commit": rec["install"]["commit"]})
+            except private.PrivateError as pe:
+                raise SystemExit(f"{ref}: the index's last listed release could not be prepared: {pe}") from None
+        return rec
     except index.IndexError_ as e:
         repo = ref if "/" in ref else slots.repo_for(ref)
         if not repo:
