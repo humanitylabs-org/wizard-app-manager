@@ -184,6 +184,17 @@ def test_tick_reconciles_only_on_a_change(box):
     assert sg.tick(root, rt, home, now=1003.0 + sg.FULL_EVERY)["changed"] is False
 
 
+def test_tick_keeps_its_hands_off_while_the_way_back_swaps_folders(box):
+    """wizard-os#822: stock Runtipi still runs while `stock-move to-fork` puts the fork's folders back; a reconcile
+    then restarted Messenger on the fork's raw recipe, which stock Runtipi can't start, and Messenger stayed stopped."""
+    root, home, rt = box
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "stock-move.busy").write_text("1\n")
+    assert sg.tick(root, rt, home, now=1000.0) is None
+    (home / "stock-move.busy").unlink()
+    assert sg.tick(root, rt, home, now=1001.0)["apps"] == 3
+
+
 def test_runtipi_client_answers_fork_routes_only_with_the_switch_on(box, monkeypatch):
     root, home, rt = box
     client = runtipi.Runtipi("http://127.0.0.1:9/api", "s", root=root)

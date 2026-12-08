@@ -146,6 +146,42 @@ def test_move_to_stock_and_back_keeps_every_app_and_its_data(box):
     assert sm.settle(home, restart=lambda ids: pytest.fail("settled twice"))["note"] == "nothing to settle"
 
 
+def test_the_way_back_never_leaves_a_running_app_stopped(box):
+    """wizard-os#822 (tester, 8 Dec): after a move back Messenger read stopped. The way back swaps app folders while
+    stock Runtipi still runs, so the stock watchers are held off (busy) during the swap, and `settle` starts every app
+    that ran before the move back and doesn't run now."""
+    root, home, _, fb = box
+    sm.to_stock(root, home, fb, URL, stamp="S1")
+    sm.finish(root, home, fb, restart=lambda ids: {i: "recreated" for i in ids})
+    (home / "stock-runtipi.json").write_text('{"on": true}')
+    seen = []
+    real_sh = fb.sh
+    fb.sh = lambda *a: seen.append(sm.busy(home)) or real_sh(*a)
+    back = sm.to_fork(root, home, fb)
+    assert seen and all(seen) and not sm.busy(home)
+    assert back["running"] == ["files", "hermes-agent"]                     # notes was stopped before the way back
+    fb.apps["hermes-agent"]["status"] = "stopped"                            # something stopped it in between
+    started = []
+    res = sm.settle(home, restart=lambda ids: {"files": "recreated",
+                                                "hermes-agent": "not running (stopped); applies on its next start"},
+                    start=lambda ids: started.extend(ids) or {i: "started" for i in ids})
+    assert started == ["hermes-agent"] and res["failed"] == {}
+    assert res["restarted"]["hermes-agent"] == "started"
+
+
+def test_a_way_back_start_that_fails_is_tried_again(box):
+    root, home, _, fb = box
+    sm.to_stock(root, home, fb, URL, stamp="S1")
+    sm.finish(root, home, fb, restart=lambda ids: {i: "recreated" for i in ids})
+    sm.to_fork(root, home, fb)
+    res = sm.settle(home, restart=lambda ids: {i: "not running (stopped)" for i in ids},
+                    start=lambda ids: {i: ("error: boom" if i == "files" else "running") for i in ids})
+    assert res["failed"] == {"files": "error: boom"}
+    again = []
+    sm.settle(home, restart=lambda ids: {}, start=lambda ids: again.extend(ids) or {i: "started" for i in ids})
+    assert "files" in again and sm.read_state(home)["phase"] == "done"
+
+
 def test_an_app_missing_from_the_stock_store_keeps_the_box_as_it_is(box):
     root, home, store, fb = box
     shutil.rmtree(store / "apps" / "notes")

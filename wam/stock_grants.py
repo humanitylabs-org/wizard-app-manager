@@ -1358,6 +1358,9 @@ def _stamp(root: Path, store: str = STORE) -> str:
 def tick(root: Path, rt, home: Path | None = None, force: bool = False, now: float | None = None) -> dict | None:
     """Reconcile when an app was installed, updated or removed, or an app's request file changed (and every 10
     minutes anyway). None when nothing changed. A failed reconcile is tried again on the next tick."""
+    from . import stock_move
+    if stock_move.busy(home):           # the way back to the App Manager is swapping app folders: hands off
+        return None
     now = time.monotonic() if now is None else now
     key = str(Path(root))
     stamp = _stamp(root)
