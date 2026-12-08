@@ -202,7 +202,13 @@ def test_bootstrap_leaves_a_mac_guest_off(monkeypatch, tmp_path):
 
 def test_bootstrap_switches_a_mac_guest_on_once_its_mac_app_sends_the_token(monkeypatch, tmp_path):
     # wizard-os#133: the guest update of a Mac app whose own owner calls carry the token says so
+    # A Mac whose owner never finished setup is a new box (no upgrade note); one set up before is an existing box.
     out, c, recreated = _bootstrap_existing(monkeypatch, tmp_path, mac=True, mac_caps={"shell_token": True})
+    assert out["browser_boundary"]["why"] == "new box" and sorted(recreated) == ["wizard-agent-service", "wizard-ux"]
+    setup = tmp_path / "setup.json"
+    setup.write_text('{"done": true}')
+    monkeypatch.setattr(bb, "MAC_SETUP_STATE", str(setup))
+    out, c, recreated = _bootstrap_existing(monkeypatch, tmp_path / "set-up", mac=True, mac_caps={"shell_token": True})
     assert out["browser_boundary"]["why"] == "existing box" and sorted(recreated) == ["wizard-agent-service", "wizard-ux"]
 
 

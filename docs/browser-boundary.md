@@ -100,8 +100,10 @@ origin, so the shell seals it), it is checked like any app.
 - **Switched on:** a box switched on as an existing box (`"why": "existing box"`) gets one Notifications line saying
   apps now open in a sealed window and that, if an app ever looks blank, the owner can tell their Wizard (`"told": true`
   in `state.json`; retried on later runs until taken). A box switched on as a new box never had apps open the old
-  way, so it gets no note: `"told": true` is recorded straight away (WAM#1280). Owner-facing notes never name a `wam`
-  command; the agent finds `wam browser-boundary off` in `wam --help`.
+  way, so it gets no note: `"told": true` is recorded straight away (WAM#1280). A Mac guest is built with the boundary
+  off (any Mac app may boot the disk) and switched on by a later installer run; one whose owner has not finished setup
+  yet (`/var/lib/wizard/setup.json` not `done`) is recorded as a new box too, so a fresh Mac never gets the note.
+  Owner-facing notes never name a `wam` command; the agent finds `wam browser-boundary off` in `wam --help`.
 - **An app installed or updated on a box with the boundary on** is checked; one that would open blank is named in
   the install/update result (`browser_boundary.opens_blank`, `way_back`: `wam browser-boundary off` for the agent) and
   in one Notifications line saying the owner can tell their Wizard. This
