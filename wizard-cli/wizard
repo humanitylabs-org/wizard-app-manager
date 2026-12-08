@@ -905,24 +905,6 @@ def builder_module():
     raise Fail('tool_error', 'Stock builder bundle is missing; reinstall Wizard App Manager')
 
 
-LINK_TOKEN_REPAIR = "wizard/link-token-repair"   # feature switch (Settings > Try new features), off by default
-
-
-def switch_on(tid: str) -> bool:
-    """Whether the owner turned box feature switch `tid` on (wam.feature_switches.is_on); False when wam isn't here."""
-    roots = [Path(__file__).resolve().parent.parent, os_home() / 'builder/current']
-    for root in roots:
-        if (root / 'wam/feature_switches.py').is_file():
-            try:
-                if str(root) not in sys.path:
-                    sys.path.insert(0, str(root))
-                from wam.feature_switches import is_on
-                return bool(is_on(tid))
-            except Exception:  # noqa: BLE001 - a switch we can't read is off
-                return False
-    return False
-
-
 def token_fingerprint(token: str) -> str:
     """Short sha256 of a token, so two copies can be compared in output without showing either."""
     import hashlib
@@ -1180,7 +1162,7 @@ def cmd_link(ns) -> dict:
             hcfg_set(home, 'skills.external_dirs', after)
         rec['config_sha_after'] = sha256_file(cfgp)
         save_record(rec)
-        repaired = switch_on(LINK_TOKEN_REPAIR) and repair_link_token(home, rec)
+        repaired = repair_link_token(home, rec)
         res = note_restart(home, rec, hermes_loads(home) != loaded_before, ns.restart)
         out = {"ok": True, "already_linked": True, 'builder': builder, 'plugin_refreshed': True,
                **res, "record": str(os_home() / LINK_FILE)}
@@ -1526,7 +1508,7 @@ def cmd_doctor(ns) -> dict:
     token = envn.get(TOKEN_ENV, "")
     _check(rows, "gateway token in the Hermes .env", bool(token), f"{TOKEN_ENV} (value not shown)")
     boxf = os_home() / "mcp-token"
-    if boxf.is_file() and switch_on(LINK_TOKEN_REPAIR):   # a missing Hermes token fails here too, with the remedy
+    if boxf.is_file():   # a missing Hermes token fails here too, with the remedy
         try:
             box = boxf.read_text(encoding="utf-8").strip()
         except OSError:

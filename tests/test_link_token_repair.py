@@ -1,6 +1,6 @@
 """wizard-ux#974: the agent's `wizard` MCP gets 401 when the Hermes .env lost the box's gateway token or holds a
-stale one. Behind the off-by-default feature switch wizard/link-token-repair, a repeat `wizard link` restores it and
-`wizard doctor` names the mismatch (token values are never shown)."""
+stale one. On for everyone (wizard-ux#2052 dropped the wizard/link-token-repair switch): a repeat `wizard link`
+restores it and `wizard doctor` names the mismatch (token values are never shown)."""
 import importlib.machinery
 import importlib.util
 import os
@@ -33,12 +33,9 @@ def load_cli(name):
 
 
 @pytest.fixture
-def cli(homes, monkeypatch):
-    """The CLI with switches stubbed; no Hermes needed (runs in CI, which has no ruamel)."""
-    module = load_cli('wizard_test_token_repair_cli')
-    switches = set()
-    monkeypatch.setattr(module, 'switch_on', lambda tid: tid in switches)
-    return module, switches
+def cli(homes):
+    """The CLI; no Hermes needed (runs in CI, which has no ruamel)."""
+    return load_cli('wizard_test_token_repair_cli')
 
 
 @pytest.fixture
@@ -55,9 +52,7 @@ def wizard(homes, monkeypatch):
             (plugin / 'plugin.yaml').write_text('name: wizard-os\n')
         return SimpleNamespace(returncode=0)
     monkeypatch.setattr(module, 'run_hermes', run)
-    switches = set()
-    monkeypatch.setattr(module, 'switch_on', lambda tid: tid in switches)
-    return module, switches
+    return module
 
 
 def ns(hh):
@@ -77,24 +72,11 @@ def lose_token(hh, w, value=None):
 
 
 @pytest.mark.parametrize('stale', [None, 'stale-token-from-an-old-box'])
-def test_switch_off_repeat_link_leaves_the_env_alone(homes, wizard, stale):
+def test_repeat_link_restores_the_box_token(homes, wizard, stale):
     osh, hh = homes
-    w, _ = wizard
+    w = wizard
     w.cmd_link(ns(hh))
     lose_token(hh, w, stale)
-    before = (hh / '.env').read_bytes()
-    out = w.cmd_link(ns(hh))
-    assert out['already_linked'] and 'token_repaired' not in out
-    assert (hh / '.env').read_bytes() == before
-
-
-@pytest.mark.parametrize('stale', [None, 'stale-token-from-an-old-box'])
-def test_switch_on_repeat_link_restores_the_box_token(homes, wizard, stale):
-    osh, hh = homes
-    w, switches = wizard
-    w.cmd_link(ns(hh))
-    lose_token(hh, w, stale)
-    switches.add(w.LINK_TOKEN_REPAIR)
     out = w.cmd_link(ns(hh))
     assert out['token_repaired'] is True and 'restart' in out['next']
     names = w.env_names(hh / '.env')
@@ -112,11 +94,10 @@ def test_switch_on_repeat_link_restores_the_box_token(homes, wizard, stale):
 
 def test_repair_never_mints_a_token_the_service_does_not_know(homes, wizard):
     osh, hh = homes
-    w, switches = wizard
+    w = wizard
     w.cmd_link(ns(hh))
     lose_token(hh, w)
     (osh / 'mcp-token').unlink()
-    switches.add(w.LINK_TOKEN_REPAIR)
     assert 'token_repaired' not in w.cmd_link(ns(hh))
     assert not (osh / 'mcp-token').exists() and w.TOKEN_ENV not in w.env_names(hh / '.env')
 
@@ -137,13 +118,10 @@ def doctor_rows(w, hh, monkeypatch):
     return {r['check']: r for r in out['checks']}, out
 
 
-def test_doctor_names_a_stale_token_only_with_the_switch_on(homes, wizard, monkeypatch):
+def test_doctor_names_a_stale_token(homes, wizard, monkeypatch):
     osh, hh = homes
-    w, switches = wizard
+    w = wizard
     w.cmd_link(ns(hh))
-    rows, _ = doctor_rows(w, hh, monkeypatch)
-    assert 'gateway token matches this box' not in rows               # switch off: doctor unchanged
-    switches.add(w.LINK_TOKEN_REPAIR)
     rows, _ = doctor_rows(w, hh, monkeypatch)
     assert rows['gateway token matches this box']['ok'] is True
     lose_token(hh, w, 'stale-token-from-an-old-box')
@@ -151,16 +129,6 @@ def test_doctor_names_a_stale_token_only_with_the_switch_on(homes, wizard, monke
     row = rows['gateway token matches this box']
     assert row['ok'] is False and '401' in row['detail'] and 'wizard link --restart' in row['detail']
     assert box_token(osh) not in repr(out) and 'stale-token-from-an-old-box' not in repr(out)
-
-
-def test_switch_on_is_off_without_wam(tmp_path, monkeypatch):
-    module = load_cli('wizard_test_switch')
-    monkeypatch.setenv('WIZARD_OS_HOME', str(tmp_path / 'os'))
-    import wam.feature_switches as fs
-    monkeypatch.setattr(fs, 'is_on', lambda tid, *a, **k: (_ for _ in ()).throw(OSError('no look.json')))
-    assert module.switch_on(module.LINK_TOKEN_REPAIR) is False
-    monkeypatch.setattr(fs, 'is_on', lambda tid, *a, **k: tid == module.LINK_TOKEN_REPAIR)
-    assert module.switch_on(module.LINK_TOKEN_REPAIR) is True
 
 
 def linked_box(w, osh, hh, env_token):
@@ -177,7 +145,7 @@ def linked_box(w, osh, hh, env_token):
 @pytest.mark.parametrize('env_token', [None, 'stale-token-from-an-old-box'])
 def test_repair_link_token_restores_only_the_token_line(homes, cli, env_token):
     osh, hh = homes
-    w, _ = cli
+    w = cli
     rec = linked_box(w, osh, hh, env_token)
     assert w.repair_link_token(hh, rec) is True
     assert w.env_names(hh / '.env') == {'OWNER_KEY': 'kept', w.TOKEN_ENV: box_token(osh)}
@@ -189,7 +157,7 @@ def test_repair_link_token_restores_only_the_token_line(homes, cli, env_token):
 
 def test_repair_link_token_without_box_token_changes_nothing(homes, cli):
     osh, hh = homes
-    w, _ = cli
+    w = cli
     rec = linked_box(w, osh, hh, None)
     (osh / 'mcp-token').unlink()
     before = (hh / '.env').read_bytes()
@@ -199,11 +167,8 @@ def test_repair_link_token_without_box_token_changes_nothing(homes, cli):
 
 def test_doctor_token_row_without_hermes(homes, cli, monkeypatch):
     osh, hh = homes
-    w, switches = cli
+    w = cli
     linked_box(w, osh, hh, 'stale-token-from-an-old-box')
-    rows, _ = doctor_rows(w, hh, monkeypatch)
-    assert 'gateway token matches this box' not in rows
-    switches.add(w.LINK_TOKEN_REPAIR)
     rows, out = doctor_rows(w, hh, monkeypatch)
     assert rows['gateway token matches this box']['ok'] is False
     assert box_token(osh) not in repr(out) and 'stale-token-from-an-old-box' not in repr(out)
@@ -214,9 +179,8 @@ def test_doctor_token_row_without_hermes(homes, cli, monkeypatch):
 
 def test_doctor_names_a_missing_hermes_token_with_the_remedy(homes, cli, monkeypatch):
     osh, hh = homes
-    w, switches = cli
+    w = cli
     linked_box(w, osh, hh, None)
-    switches.add(w.LINK_TOKEN_REPAIR)
     rows, out = doctor_rows(w, hh, monkeypatch)
     row = rows['gateway token matches this box']
     assert row['ok'] is False and 'has no ' + w.TOKEN_ENV in row['detail']

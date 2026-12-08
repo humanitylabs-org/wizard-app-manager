@@ -33,9 +33,9 @@ them leaves the gateway running and says so (`gateway_restart_skipped`); a refus
 again by the next update (wizard-os#1345: one box got a restart for every For testers release, about 48 in ten
 hours). Tests: `tests/test_link_restart_on_change.py`.
 
-## Gateway token repair (feature switch, off by default)
+## Gateway token repair
 
-With the feature switch `wizard/link-token-repair` on (Settings, Try new features, For testers), a repeat
+On for everyone (wizard-ux#2052 dropped the `wizard/link-token-repair` switch): a repeat
 `wizard link` on an already-linked box puts this box's gateway token (`$WIZARD_OS_HOME/mcp-token`) back into the
 Hermes `.env` when `WIZARD_MCP_TOKEN` is missing or stale, for example after a setup step rewrote the file. That
 mismatch is what makes `hermes mcp test wizard` return `401 unauthorized` (wizard-ux#974). Only that one line
