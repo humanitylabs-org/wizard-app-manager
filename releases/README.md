@@ -4249,3 +4249,9 @@ Channel: on latest only.
 Canonical: wizard-os releases/0.3.699.json (release train). SHA256: `2fe4278082116c4b6933e50c5300588834c617ef910d7ad05c52d8371c606fe5`.
 Latest 0.3.698 with Wizard UX 714817c9 -> 298702a5, Agent Service e627ed91 -> df4d4737, App Manager 1df5742a -> 0b2febe7. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2560 Recommended fix: a reply's failure reason shows for everyone; humanitylabs-org/wizard-app-manager#1433 Recommended fix: the gateway token repair runs for everyone. Stable stays 0.3.697 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.700 provenance
+
+Canonical: wizard-os releases/0.3.700.json (release train). SHA256: `345e83fd267574c0569ab365fed6d82af374ee9418777056f9d1e6972fca6bb0`.
+Latest 0.3.699 with Wizard UX 298702a5 -> 9a207d64. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2560 Recommended fix: a reply's failure reason shows for everyone; humanitylabs-org/wizard-ux#2563 Recommended fix: Repair the agent's Wizard connection is on for everyone; humanitylabs-org/wizard-app-manager#1433 Recommended fix: the gateway token repair runs for everyone. Stable stays 0.3.697 until the installed upgrade test passes.
+Channel: on latest only.
