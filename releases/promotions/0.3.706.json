@@ -1,0 +1,16 @@
+{
+  "version": "0.3.706",
+  "latest_since": "2026-12-08T09:55:05Z",
+  "promoted_at": "2026-12-08T10:34:47Z",
+  "upgrade_test": {
+    "from": "0.3.705",
+    "to": "0.3.706",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.706.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-ux#2588 Recommended fix: the orb's centre shows the focused app's icon again; humanitylabs-org/wizard-app-manager#1448 Recommended fix: setup-page rollback keeps the running copy's files). Installed upgrade 0.3.705 -> 0.3.706 passed on a disposable KVM guest (public os.sh): 399 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#2588 [fix] Recommended fix: the orb's centre shows the focused app's icon again; wizard-ux#2590 [feature] Strong suggestion: an app's chats are the AI chats list, filtered to that app (s; wizard-ux#2593 [feature] Strong suggestion: the bar's chats tab can read AI chats instead of Agents (off ; wizard-app-manager#1445 [maintenance] Maintenance: mirror WizardOS stable 0.3.704 (release train, feature); wizard-app-manager#1447 [maintenance] Maintenance: mirror WizardOS 0.3.705 onto latest (release train); wizard-app-manager#1448 [fix] Recommended fix: setup-page rollback keeps the running copy's files. Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
