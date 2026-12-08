@@ -1,0 +1,16 @@
+{
+  "version": "0.3.711",
+  "latest_since": "2026-12-08T13:08:24Z",
+  "promoted_at": "2026-12-08T13:29:32Z",
+  "upgrade_test": {
+    "from": "0.3.710",
+    "to": "0.3.711",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.711.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (none: forced proof run). Installed upgrade 0.3.710 -> 0.3.711 passed on a disposable KVM guest (public os.sh): 107 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#2603 [feature] Strong suggestion: swipe any pop-up away: Undo, toasts and notices follow the fi; wizard-ux#2608 [feature] Strong suggestion: the chats label reads AI Chats, capital C; wizard-ux#2610 [feature] Strong suggestion: Scan QR code first in Add a Wizard for everyone (switch remov; wizard-ux#2611 [feature] Strong suggestion: Android first run, redesigned: welcome, Wizard's own scanner,. Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
