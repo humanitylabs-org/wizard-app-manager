@@ -4237,3 +4237,9 @@ Channel: on latest only.
 
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1426 (release train). `releases/stable` → 0.3.697; `promotions/0.3.697.json` sha256 `381a518da63ee038825a177b757b16e346a407b8092704bb931ce13fd58662f7`.
 Fast-tracked as **feature** after 0h 37m on For testers (2026-12-08T04:15:15Z → 2026-12-08T04:52:22Z), not the 72h soak: Hotfix lane (wizard-os#434): wizard-ux#2531, wizard-ux#2555, wizard-ux#2521, wizard-ux#2537; no open release-blocker. Full reason in `promotions/0.3.697.json`. Installed upgrade 0.3.666 → 0.3.697 passed: wizard-os docs/acceptance/promote-0.3.697.md.
+
+## 0.3.698 provenance
+
+Canonical: wizard-os releases/0.3.698.json (release train). SHA256: `3130885b6736b2491bb26904911b22ea266d3b133c2c67e8a94ee6bd435e80ca`.
+Latest 0.3.697 with Wizard UX d1972ae5 -> 714817c9. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2560 Recommended fix: a reply's failure reason shows for everyone. Stable stays 0.3.697 until the installed upgrade test passes.
+Channel: on latest only.
