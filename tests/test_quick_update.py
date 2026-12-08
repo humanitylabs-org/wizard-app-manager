@@ -389,3 +389,24 @@ def test_the_installer_handover_fails_when_the_download_fails(monkeypatch, tmp_p
     monkeypatch.setattr(updates, "INSTALLER", "http://127.0.0.1:9/nothing-here.sh")
     ops = quick_update.Ops(tmp_path, log=lambda *_: None)
     assert ops.start_installer("0.9.2", auto=False) is False
+
+
+def test_stock_runtipi_boxes_and_pending_stock_moves_take_the_installer(box, monkeypatch):
+    """wizard-os#822: a stock box has no App Manager to refresh, and a held release-driven move must be retried by
+    the installer, never skipped by shell-only releases (Codex P2 on WAM#1436)."""
+    h, rel = box
+    monkeypatch.delenv("WIZARD_STOCK_RUNTIPI", raising=False)
+    monkeypatch.delenv("WIZARD_CHANNEL", raising=False)
+    (h / "stock-runtipi.json").write_text(json.dumps({"on": True, "by": "release"}))
+    assert "stock Runtipi" in quick_update.plan(h, "0.9.2", rel.as_uri())["reason"]
+    (h / "stock-runtipi.json").unlink()
+    quick_update._docs.clear(); updates._latest.clear()
+    pins = json.loads((h / "release-pins.json").read_text())
+    for d in (pins, json.loads((rel / "0.9.2.json").read_text())):
+        d["stock_runtipi"] = {"channels": ["latest"]}
+        (rel / f"{d['version']}.json").write_text(json.dumps(d, indent=2) + "\n")
+    (h / "release-pins.json").write_bytes((rel / "0.9.1.json").read_bytes())
+    assert quick_update.plan(h, "0.9.2", rel.as_uri())["quick"] is True      # For everyone: no move pending
+    (h / "updates.json").write_text(json.dumps({"channel": "latest"}))
+    quick_update._docs.clear(); updates._latest.clear()
+    assert "stock Runtipi" in quick_update.plan(h, "0.9.2", rel.as_uri())["reason"]
