@@ -4284,3 +4284,8 @@ Channel: on latest only.
 Canonical: wizard-os releases/0.3.704.json (release train). SHA256: `89a514556f52a8188e67b1ed5c962d3e60f21e0c13c411ab8874e8d28cfa0b87`.
 Latest 0.3.703 with Wizard UX 796043ac -> 3cb69bf2, App Manager 0b2febe7 -> 73e155eb. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2574 Recommended fix: chat avatars' hats stop blinking on every click in the Mac app; humanitylabs-org/wizard-ux#2576 Recommended fix: double-tap Chats reaches Inbox from an open chat, at a phone's pace, on a; humanitylabs-org/wizard-ux#2589 Recommended fix: Back from an app chat lands on that app's chats list. Stable stays 0.3.700 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.704
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1441 (release train). `releases/stable` → 0.3.704; `promotions/0.3.704.json` sha256 `f902b2567104b5f21fddb730b69e11c8e91efb514a91b18385f80af4cb078164`.
+Fast-tracked as **feature** after 0h 35m on For testers (2026-12-08T08:20:01Z → 2026-12-08T08:55:58Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.704.json`. Installed upgrade 0.3.700 → 0.3.704 passed: wizard-os docs/acceptance/promote-0.3.704.md.
