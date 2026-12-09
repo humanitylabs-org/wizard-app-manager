@@ -202,3 +202,11 @@ def pytest_collection_modifyitems(config, items):
     if drop:
         config.hook.pytest_deselected(items=drop)
         items[:] = keep
+
+
+@pytest.fixture(autouse=True)
+def _no_real_host_agent_home(monkeypatch, tmp_path):
+    """On an alongside test box the host agent's builds live in its user's ~/.wizard-os/dev (wam/agent_builds.py,
+    #1507); a test never reads or writes the real account's home: the user's home is a scratch folder."""
+    from wam import agent_builds
+    monkeypatch.setattr(agent_builds, "_user_home", lambda uid, hermes_home: tmp_path / "host-agent-user")

@@ -14,6 +14,8 @@ apps (never a path from the request), copied into a snapshot, and only the snaps
     is built from the snapshot (inline packaging or ready images only);
 then it is written into the Wizard store folder like a private GitHub app (private.write_recipe), pinned with
 `.wizard-selection`, and installed or updated through the normal lifecycle (cli.install / app_updates.store_update).
+On an alongside box (WizardOS next to a host Hermes, #1507) the agent is that host Hermes: its builds are in its user's
+`~/.wizard-os/dev/<id>`, found from the box's own `alongside.json` (never a request), a real folder owned by that user.
 The installed record `.wizard-source` says `{"source": "agent-build", "agent": <agent app>, "sha256": ...}`; it also
 carries `repo: local/<id>` + `local: true`, the identity Remove app already knows for apps with no GitHub repo.
 
@@ -102,19 +104,93 @@ def dev_folders(c, agent: str, *, create: bool = False) -> list[Path]:
     return out
 
 
+def _host_agent(c) -> tuple[str, int, list[Path]] | None:
+    """(agent id, uid, homes) of the host Hermes an alongside box records in its own `alongside.json` (#1507), or None
+    on any other box. Its agent runs as that user on the host, so `wam new` / `wam build-link` use that user's
+    `~/.wizard-os/dev`; the App Manager runs as the same user, whose Wizard home is that same folder (WIZARD_OS_HOME
+    may move it: both are looked at). Nothing here comes from a request."""
+    from . import alongside
+    home = getattr(c, "home", None)
+    if not home:
+        return None
+    try:
+        a = (alongside.load(Path(home)) or {}).get("agent") or {}
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not isinstance(a, dict) or not a.get("hermes_home"):
+        return None
+    uid = a.get("uid")
+    if not isinstance(uid, int) or isinstance(uid, bool):
+        try:
+            uid = os.stat(a["hermes_home"]).st_uid
+        except (OSError, TypeError, ValueError):
+            return None
+    user_home = _user_home(uid, str(a["hermes_home"])) / ".wizard-os"
+    homes = []   # the user's ~/.wizard-os must be a real folder; the App Manager's own home is its configuration
+    for h in ([user_home] if _real_dir(user_home) else []) + [Path(home)]:
+        h = Path(os.path.realpath(h))
+        if h not in homes:
+            homes.append(h)
+    return str(a.get("id") or "host-hermes"), uid, homes
+
+
+def _user_home(uid: int, hermes_home: str) -> Path:
+    """The home folder of `uid` (the agent's terminal HOME), else the folder holding its Hermes home."""
+    try:
+        import pwd
+        return Path(pwd.getpwuid(uid).pw_dir)
+    except (ImportError, KeyError):
+        return Path(hermes_home).parent
+
+
+def host_dev_folders(c, *, create: bool = False) -> list[tuple[str, Path, int]]:
+    """(agent id, dev folder, owner uid) of the alongside host agent: `<its Wizard home>/dev`, a real folder (never a
+    symlink) owned by the recorded Hermes user, so no other account can plant a build there. `create`: make `dev`
+    when this App Manager runs as that user (sync_markers, so a fresh build finds its marker at once)."""
+    host = _host_agent(c)
+    if not host:
+        return []
+    agent, uid, homes = host
+    out = []
+    for h in homes:
+        p = h / "dev"
+        if create and os.getuid() == uid and _real_dir(h) and not os.path.lexists(p):
+            try:
+                p.mkdir(mode=0o755)
+            except OSError:
+                pass
+        try:
+            st = os.lstat(p)
+        except OSError:
+            continue
+        if stat.S_ISDIR(st.st_mode) and st.st_uid == uid:
+            out.append((agent, p, uid))
+    return out
+
+
+def build_folders(c, *, create: bool = False) -> list[tuple[str, Path, int | None]]:
+    """Every place an agent of this Wizard keeps its builds: (agent, dev folder, owner uid the build must have or
+    None). The agent apps' data folders, plus the host Hermes of an alongside box (#1507)."""
+    out: list[tuple[str, Path, int | None]] = [(a, b, None) for a in agents(c)
+                                                for b in dev_folders(c, a, create=create)]
+    return out + host_dev_folders(c, create=create)
+
+
 def find(c, build: str) -> tuple[str, Path]:
     """(agent app, folder) of the build named `build`. Refuses an id no agent holds, a symlink, and the same id in
     two agents (which one the owner meant can't be told)."""
     if not isinstance(build, str) or not ID.fullmatch(build):
         raise BuildError("bad app id")
     hits, links = [], []
-    for agent, base in ((a, b) for a in agents(c) for b in dev_folders(c, a)):
+    for agent, base, uid in build_folders(c):
         cand = base / build
         try:
-            mode = os.lstat(cand).st_mode
+            st = os.lstat(cand)
+            mode = st.st_mode
         except OSError:
             continue
-        if stat.S_ISLNK(mode) or not stat.S_ISDIR(mode) or not cand.resolve().is_relative_to(base.resolve()):
+        if stat.S_ISLNK(mode) or not stat.S_ISDIR(mode) or not cand.resolve().is_relative_to(base.resolve()) \
+                or (uid is not None and st.st_uid != uid):
             links.append(agent)
             continue
         hits.append((agent, cand))
@@ -123,7 +199,8 @@ def find(c, build: str) -> tuple[str, Path]:
                          f"ask the agent you meant to rename its copy.", 409)
     if not hits:
         if links:
-            raise BuildError(f"{build} in {links[0]} is not a plain folder (a link); nothing installed.", 400)
+            raise BuildError(f"{build} in {links[0]} is not a plain folder of that agent (a link, or another "
+                             f"account's); nothing installed.", 400)
         raise BuildError(f"No agent on this Wizard has built an app called {build}.", 404)
     return hits[0]
 
@@ -527,7 +604,7 @@ def sync_markers(c) -> list[str]:
     checks."""
     body = json.dumps({"on": True, "origin": shell_origin(c), "previews": True}) + "\n"
     changed = []
-    for base in (b for a in agents(c) for b in dev_folders(c, a, create=True)):
+    for _, base, _ in build_folders(c, create=True):
         m = base / MARKER
         try:
             if os.path.islink(m):

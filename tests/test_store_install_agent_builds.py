@@ -615,3 +615,136 @@ def test_a_save_during_a_preview_update_is_not_undone(previews, monkeypatch):
     ss.execute(box.c, "galaxy-calc", sel2)
     assert [k for k, _, _ in box.calls] == ["install", "update"]
     assert ab.previews(box.c) == {} and json.loads((box.c.home / ab.PREVIEWS).read_text()) == {}
+
+
+# --- #1507: the host Hermes of an alongside box ------------------------------------------------------------------
+
+REAL_ALONGSIDE_LOAD = cli.alongside.load
+
+
+@pytest.fixture
+def host(tmp_path, monkeypatch):
+    """An alongside box: no agent app, the agent is the host Hermes recorded in the Wizard home's alongside.json; it
+    builds in its user's ~/.wizard-os/dev (the Wizard home itself)."""
+    user = tmp_path / "owner"
+    hermes = user / ".hermes"
+    hermes.mkdir(parents=True)
+    home = user / ".wizard-os"
+    home.mkdir()
+    (home / "alongside.json").write_text(json.dumps({"mode": "alongside", "agent": {
+        "external": True, "id": "host-hermes", "name": "host Hermes", "hermes_home": str(hermes),
+        "origin": "http://127.0.0.1:8642", "uid": os.getuid(), "gid": os.getgid()}}))
+    root = tmp_path / "rt"
+    (root / "apps" / "wizardapps").mkdir(parents=True)
+    monkeypatch.setattr(ab, "_user_home", lambda uid, hh: user)   # never the real account's ~/.wizard-os
+    installed, calls = set(), []
+    c = SimpleNamespace(home=home, runtipi_root=root, index="https://index.test", runtipi=lambda: None)
+    monkeypatch.setattr(ab, "_pullable", lambda compose: [])
+    monkeypatch.setattr(cli, "installed_ids", lambda rt: set(installed))
+
+    def install(c_, app, **kw):
+        calls.append((app, kw))
+        shutil.copytree(root / "repos/wizardapps/apps" / app, root / "apps/wizardapps" / app, dirs_exist_ok=True)
+        installed.add(app)
+        return {"status": "running"}
+    monkeypatch.setattr(cli, "install", install)
+    monkeypatch.setattr(cli, "write_registry", lambda c_: None)
+    monkeypatch.setattr(si, "served_origins", lambda host: {"https://box.example.ts.net:8444"})
+    (home / "links.json").write_text(json.dumps({"host": "box.example.ts.net"}))
+    return SimpleNamespace(c=c, root=root, home=home, user=user, calls=calls, installed=installed)
+
+
+def test_the_host_agents_build_is_found_linked_and_installed(host):
+    # the box's marker watch makes the host agent's dev folder and tells its build-link the origin and previews
+    assert ab.sync_markers(host.c) == [str(host.home / "dev")]
+    src = builder.new_app("galaxy-calc", host.home / "dev", "plus/minus calculator", name="Galaxy Calc")
+    link = builder.build_link(src, host.home, env={})
+    sha = builder.source_hash(src)
+    assert link["link"] == f"https://box.example.ts.net:8444/wizard-os-home/?view=install&build=galaxy-calc&sha256={sha}"
+    assert link["say"].endswith(builder.PREVIEW_TAP)
+    assert ab.find(host.c, "galaxy-calc") == ("host-hermes", host.home / "dev" / "galaxy-calc")
+    got = ab.describe(host.c, "galaxy-calc")
+    assert (got["agent"], got["sha256"], got["check"]) == ("host-hermes", sha, "ok")
+    sel = ss.resolve(host.c, "galaxy-calc", {"source": "build", "build": "galaxy-calc", "sha256": sha,
+                                             "operation": "preview", "session": "wizard_1_chat"})
+    ss.execute(host.c, "galaxy-calc", sel)
+    assert host.calls[0][1]["_record"]["agent"] == "host-hermes"
+    rec = json.loads((host.root / "apps/wizardapps/galaxy-calc/.wizard-source").read_text())
+    assert (rec["source"], rec["agent"], rec["sha256"]) == ("agent-build", "host-hermes", sha)
+    assert ab.previews(host.c)["galaxy-calc"]["session"] == "wizard_1_chat"
+
+
+def test_the_host_agents_build_is_refused_when_changed_linked_unconfigured_or_doubled(host, tmp_path):
+    dev = host.home / "dev"
+    dev.mkdir()
+    src = builder.new_app("galaxy-calc", dev, "plus/minus calculator", name="Galaxy Calc")
+    sel = {"source": "build", "build": "galaxy-calc", "sha256": builder.source_hash(src), "operation": "install"}
+    (src / "web" / "styles.css").write_text("/* changed after the link */\n")
+    with pytest.raises(ab.BuildError) as e:
+        ab.precheck(host.c, sel)
+    assert e.value.code == 409 and str(e.value) == ab.CHANGED
+    # a symlinked build folder is refused
+    outside = tmp_path / "outside" / "evil-app"
+    shutil.copytree(src, outside)
+    os.symlink(outside, dev / "evil-app")
+    with pytest.raises(ab.BuildError, match="link"):
+        ab.find(host.c, "evil-app")
+    # a symlinked dev folder is not searched
+    shutil.move(str(dev), tmp_path / "real-dev")
+    os.symlink(tmp_path / "real-dev", dev)
+    with pytest.raises(ab.BuildError) as e:
+        ab.find(host.c, "galaxy-calc")
+    assert e.value.code == 404
+    dev.unlink()
+    shutil.move(str(tmp_path / "real-dev"), dev)
+    assert ab.find(host.c, "galaxy-calc")[0] == "host-hermes"
+    # a dev folder another account owns (the record names a different user) is not searched
+    doc = json.loads((host.home / "alongside.json").read_text())
+    (host.home / "alongside.json").write_text(json.dumps({**doc, "agent": {**doc["agent"], "uid": os.getuid() + 1}}))
+    with pytest.raises(ab.BuildError) as e:
+        ab.find(host.c, "galaxy-calc")
+    assert e.value.code == 404
+    # no alongside record: the host's folder is never searched (nothing configured names it)
+    (host.home / "alongside.json").unlink()
+    with pytest.raises(ab.BuildError) as e:
+        ab.find(host.c, "galaxy-calc")
+    assert e.value.code == 404
+    (host.home / "alongside.json").write_text(json.dumps(doc))
+    # the same id built by a container agent too: which one can't be told
+    other = _agent(host.root, "second-agent", wizard_type="agent")
+    shutil.copytree(src, other / "galaxy-calc")
+    with pytest.raises(ab.BuildError) as e:
+        ab.find(host.c, "galaxy-calc")
+    assert e.value.code == 409 and "host-hermes" in str(e.value) and "second-agent" in str(e.value)
+
+
+def test_a_host_wizard_os_folder_that_is_a_link_is_not_searched(host, tmp_path, monkeypatch):
+    # the App Manager's own home lives elsewhere; the user's ~/.wizard-os is a link to some other folder
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "dev").mkdir(parents=True)
+    builder.new_app("galaxy-calc", elsewhere / "dev", "plus/minus calculator", name="Galaxy Calc")
+    linked_user = tmp_path / "linked"
+    linked_user.mkdir()
+    os.symlink(elsewhere, linked_user / ".wizard-os")
+    monkeypatch.setattr(ab, "_user_home", lambda uid, hh: linked_user)
+    with pytest.raises(ab.BuildError) as e:
+        ab.find(host.c, "galaxy-calc")
+    assert e.value.code == 404
+
+
+def test_the_host_agents_build_through_the_store_route(host, monkeypatch):
+    dev = host.home / "dev"
+    dev.mkdir()
+    src = builder.new_app("galaxy-calc", dev, "plus/minus calculator", name="Galaxy Calc")
+    srv = _serve(SimpleNamespace(c=host.c), monkeypatch)
+    monkeypatch.setattr(cli.alongside, "load", REAL_ALONGSIDE_LOAD)   # this box IS alongside
+    si._jobs.pop("galaxy-calc", None)
+    try:
+        code, got = _call(srv, "GET", "/_builds/galaxy-calc")
+        assert code == 200 and got["agent"] == "host-hermes" and got["sha256"] == builder.source_hash(src)
+        code, job = _call(srv, "POST", "/galaxy-calc", {"source": "build", "build": "galaxy-calc",
+                                                         "sha256": got["sha256"], "operation": "install"})
+        assert code == 202 and _wait(srv, "galaxy-calc")["state"] == "installed"
+    finally:
+        srv.shutdown()
+        si._jobs.pop("galaxy-calc", None)
