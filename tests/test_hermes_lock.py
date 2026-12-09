@@ -45,7 +45,7 @@ def test_app_update_is_paused_before_runtime_access(monkeypatch):
 def test_unpinned_fresh_install_resolves_exact_recipe(monkeypatch):
     monkeypatch.delenv('WIZARD_RELEASE_PINS', raising=False)
     pin = release_pins.resolve('hermes-agent')
-    assert pin['commit'] == '63df40f03ebbb80040932328835be596f7974c6a'
+    assert pin['commit'] == 'e66a6afc5cda82770ba41ec44e1b695d2fc1bb84'
     assert pin['repo'] == 'oscarhenrycollins/hermes-agent'
     assert release_pins.resolve('unrelated') is None
 
