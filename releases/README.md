@@ -4468,3 +4468,9 @@ Channel: on latest only.
 
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1476 (release train). `releases/stable` → 0.3.723; `promotions/0.3.723.json` sha256 `27e75ad56096b9be853d42538d620b5efceb5b6749c18fb69c60fb0a803457cb`.
 Fast-tracked as **feature** after 0h 34m on For testers (2026-12-08T22:40:16Z → 2026-12-08T23:14:36Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.723.json`. Installed upgrade 0.3.722 → 0.3.723 passed: wizard-os docs/acceptance/promote-0.3.723.md.
+
+## 0.3.724 provenance
+
+Canonical: wizard-os releases/0.3.724.json (release train). SHA256: `b24d855402821d6bbef8f508deb5aed43b1633a6a8560b2587575687f7ba55dc`.
+Latest 0.3.723 with App Manager 0bd79b50 -> ad7cc4a0. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-app-manager#1485 Recommended fix: a WizardOS update no longer stops for good on a changed wizard-os plugin . Stable stays 0.3.723 until the installed upgrade test passes.
+Channel: on latest only.
