@@ -392,17 +392,10 @@ def is_on(tid: str, home: Path | None = None, pages: Pages | None = None, timeou
         return False
 
 
-def _after_switch(tid: str, home: Path | None) -> None:
-    """Box-side switches that install something act at once, not only on the hourly tick."""
-    from . import fresh_apps
-    if tid in fresh_apps.switches():                # WAM#1281: e.g. Messenger as a default app, installed once
-        fresh_apps.spawn(home)
-
-
 def set_switch(tid: str, on: bool, home: Path | None = None, fetch=_get, pages: Pages | None = None,
                by: str = "owner", origin: str | None = None) -> dict:
     """Turn one feature switch on or off for this box (every device of the owner follows within ~30 s).
-    `<app id>:<switch id>` flips that app's own switch in the app (app_switches.set_switch), as the owner."""
+    `<app id>:<switch id>` flips that app's own switch in the app, as the owner."""
     if isinstance(tid, str) and ":" in tid:
         from . import app_switches
         try:
@@ -431,7 +424,6 @@ def set_switch(tid: str, on: bool, home: Path | None = None, fetch=_get, pages: 
         doc["tweaks"] = {**_tweaks(doc), tid: {"on": on, "at": _revision(doc) + 1}}
         ok, newer, version = p.put(doc, version)
         if ok:
-            _after_switch(tid, home)
             out = listing(home, fetch, p)
             return {**out, "changed": {"id": tid, "on": on, "by": by}}
         doc = newer or {"version": 1}
