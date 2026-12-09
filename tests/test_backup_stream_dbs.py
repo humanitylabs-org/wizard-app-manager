@@ -160,26 +160,39 @@ def test_stream_helper_applies_a_big_wal_spilled_to_disk(tmp_path):
     home.mkdir()
     db = home / "state.db"
     _history(db, 500)
+    tiny = tmp_path / "tiny"
+    tiny.mkdir()
+    _history(tiny / "t.db", 10)
+    b = _Helper(tmp_path, tiny, [[str(tiny / "t.db"), "t"]])
+    b.read("t")
+    base_kb = int([x for x in Path(f"/proc/{b.p.pid}/status").read_text().splitlines()
+                   if x.startswith("VmHWM:")][0].split()[1])
+    assert b.close() == 0
     hold = sqlite3.connect(db)
     hold.execute("begin")
     hold.execute("select count(*) from messages").fetchone()         # blocks checkpoints: the WAL keeps growing
     c = sqlite3.connect(db)
     c.execute("pragma wal_autocheckpoint=0")
-    c.executemany("insert into messages(session, body) values (2, ?)", [(os.urandom(1500).hex(),) for _ in range(800)])
+    c.executemany("insert into messages(session, body) values (2, ?)", [(os.urandom(1500).hex(),) for _ in range(3000)])
     c.commit()
     c.close()
-    assert (home / "state.db-wal").stat().st_size > 2 << 20
+    assert (home / "state.db-wal").stat().st_size > 8 << 20
     work = tmp_path / "work"
     work.mkdir()
     h = _Helper(work, home, [[str(db), "db0"]], {"WAM_BACKUP_STREAM_MEM": str(256 << 10)})
     data = h.read("db0")
+    # the 3000-row transaction (one commit, ~9 MB of pages) went to the spill file as it was read, not to memory
+    # first (Codex P2): the helper's peak memory stays near a bare Python's
+    peak_kb = int([x for x in Path(f"/proc/{h.p.pid}/status").read_text().splitlines()
+                   if x.startswith("VmHWM:")][0].split()[1])
     assert h.close() == 0
     hold.rollback()
     hold.close()
     out = tmp_path / "restored.db"
     out.write_bytes(data)
-    assert _counts(out) == ("ok", 51, 1300)
+    assert _counts(out) == ("ok", 51, 3500)
     assert [p.name for p in work.iterdir()] == ["mods"]
+    assert peak_kb < base_kb + 6144, (peak_kb, base_kb)          # holding the 9 MB would be ~13 MB over
 
 
 # ---------------------------------------------------------------- a whole scheduled run, real restic

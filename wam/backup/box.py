@@ -472,22 +472,36 @@ if _o.environ.get("WAM_BACKUP_STREAM_DBS"):
     _mem = int(_o.environ.get("WAM_BACKUP_STREAM_MEM") or (256 << 20))
 
     class _Pages:
+        # WAL pages by page number: the committed ones, and those of the transaction being read (staged until its
+        # commit frame). Both share one memory budget; past it, pages go to an unlinked file in the work folder.
         def __init__(self, psz):
-            self.psz, self.mem, self.at, self.used, self.f = psz, {}, {}, 0, None
+            self.psz, self.mem, self.at, self.pmem, self.pat, self.used, self.f = psz, {}, {}, {}, {}, 0, None
 
-        def put(self, pg, data):
-            old = self.mem.pop(pg, None)
+        def _drop(self, pg, mem, at):
+            old = mem.pop(pg, None)
             self.used -= len(old) if old is not None else 0
-            self.at.pop(pg, None)
+            at.pop(pg, None)
+
+        def stage(self, pg, data):
+            self._drop(pg, self.pmem, self.pat)
             if self.used + len(data) <= _mem:
-                self.mem[pg] = data
+                self.pmem[pg] = data
                 self.used += len(data)
                 return
             if self.f is None:
                 self.f = _tf.TemporaryFile(dir=_o.environ.get("WAM_BACKUP_STREAM_DIR") or None)
             self.f.seek(0, 2)
-            self.at[pg] = self.f.tell()
+            self.pat[pg] = self.f.tell()
             self.f.write(data)
+
+        def commit(self):
+            for pg, d in self.pmem.items():
+                self._drop(pg, self.mem, self.at)
+                self.mem[pg] = d
+            for pg, off in self.pat.items():
+                self._drop(pg, self.mem, self.at)
+                self.at[pg] = off
+            self.pmem, self.pat = {}, {}
 
         def get(self, pg):
             if pg in self.mem:
@@ -525,7 +539,7 @@ if _o.environ.get("WAM_BACKUP_STREAM_DBS"):
             a, b = _ck(hdr[:24], 0, 0)
             if (a, b) != (h1, h2):
                 return 0
-            size, txn = 0, {}
+            size = 0
             while True:
                 fr = f.read(24 + psz)
                 if len(fr) < 24 + psz:
@@ -536,11 +550,10 @@ if _o.environ.get("WAM_BACKUP_STREAM_DBS"):
                 a, b = _ck(fr[:8] + fr[24:], a, b)
                 if (a, b) != (c1, c2):
                     break
-                txn[pg] = fr[24:]
+                pages.stage(pg, fr[24:])
                 if commit:
-                    for k, v in txn.items():
-                        pages.put(k, v)
-                    txn, size = {}, commit
+                    pages.commit()
+                    size = commit
             return size
 
     class _Snap:
