@@ -87,3 +87,18 @@ def test_a_finished_refresh_records_the_new_plugin_before_dropping_its_copy(reli
     monkeypatch.setattr(shutil, 'rmtree', rmtree)
     w.cmd_link(ns(hh, ref='bbbb'))
     assert seen == ['bbbb']
+
+
+def test_an_unattested_old_link_with_a_leftover_copy_is_kept_aside_not_a_crash(relink):
+    # Review of wizard-os#1477: an old link with no fingerprint and a leftover copy must not crash on the missing key.
+    w, _, hh, _ = relink
+    rec = w.link_record()
+    rec.pop('plugin_sha256')
+    w.save_record(rec)
+    backup = leftover(w, hh)
+    backup.mkdir(parents=True)
+    (backup / 'plugin.yaml').write_text('name: wizard-os\nref: half\n')
+    out = w.cmd_link(ns(hh, ref='bbbb'))
+    assert out['ok'] and plugin_ref(w, hh) == 'bbbb' and not backup.exists()
+    assert len(out['plugin_kept']) == 2
+    assert len(w.link_record()['plugin_kept']) == 2

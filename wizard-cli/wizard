@@ -1038,9 +1038,7 @@ def keep_plugin_copy(src: Path, rec: dict, what: str) -> str:
         dest = base.with_name(f'{base.name}-{n}')
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(src, dest, symlinks=True)
-    rec.setdefault('notes', []).append(f'the wizard-os plugin differed from what WizardOS installed ({what}); '
-                                       f'kept it at {dest} and installed the release plugin')
-    rec.setdefault('plugin_kept', []).append(str(dest))
+    rec['plugin_kept'] = (rec.get('plugin_kept') or [])[-9:] + [str(dest)]   # the newest ten, so the record stays small
     save_record(rec)
     return str(dest)
 
@@ -1065,9 +1063,9 @@ def refresh_owned_plugin(home, rec, ns):
         # link refused it, so no update could finish. Finish it here when the bytes say what happened: the plugin
         # still is what this link last installed (the copy was cut short: drop it), or the copy is (the install
         # was cut short: put it back). A copy that matches neither is kept aside (wizard-os#1477), never dropped.
-        if root.is_dir() and plugin_fingerprint(home) == rec['plugin_sha256']:
+        if root.is_dir() and plugin_fingerprint(home) == rec.get('plugin_sha256'):
             shutil.rmtree(backup)
-        elif backup.is_dir() and plugin_tree_fingerprint(backup) == rec['plugin_sha256']:
+        elif backup.is_dir() and plugin_tree_fingerprint(backup) == rec.get('plugin_sha256'):
             shutil.rmtree(root, ignore_errors=True)
             shutil.copytree(backup, root, symlinks=True)
             shutil.rmtree(backup)
