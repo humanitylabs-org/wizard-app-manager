@@ -84,6 +84,19 @@ restart itself from inside that service. A matching active `hermes-gateway*`
 user/system unit is required; ambiguous or unsupervised installations are left
 for manual updating. No service units are installed or rewritten.
 
+## Told when Hermes is behind the pin (switch `wizard/hermes-behind-pin`, wizard-os#1485)
+
+Off by default; off changes nothing. With it on, `wam/hermes_behind.py` compares the box's Hermes with its release
+pin for every install type (git host, a host Hermes installed outside WizardOS by its `/health` version, the
+`hermes-agent` app by its installed recipe) and adds `behind`, `move_to` (exactly the pinned tag and commit, never
+newer), `can_update`, `updating` and `why_not` to the `hermes` block of `wam updates` / `_updates`. Settings and Home
+show a "Hermes is behind the tested version" notice, and the owner gets one Notifications entry per behind version
+(`<wizard home>/hermes-behind.json`). The notice's Update sends `POST _updates {"action": "hermes_update"}`, which
+starts `wam hermes catch-up` detached: `wam hermes update` (backup, health check, rollback) for a git host, the
+release's pinned `hermes-agent` move for a container box. It acts only when the release pins exactly the lock's
+approved promotion; a host Hermes installed outside WizardOS only gets the notice and the exact version to move to.
+Never automatic.
+
 ## Safety and recovery
 
 - The final numeric version tag must resolve to the pinned full commit after a
