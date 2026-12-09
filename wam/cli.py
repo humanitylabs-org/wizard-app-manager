@@ -3485,7 +3485,11 @@ class StoreHandler(BaseHTTPRequestHandler):
         release again now instead of the ~10 minute cache and answers the status plus `checked_at`."""
         from . import updates
         if method == "GET":
-            return self._json(200, updates.status())
+            st = updates.status()
+            if (st.get("hermes") or {}).get("behind"):   # wizard-os#1485: one Notifications entry (switch-gated)
+                from . import hermes_behind
+                threading.Thread(target=hermes_behind.after_read, args=(None, st["hermes"]), daemon=True).start()
+            return self._json(200, st)
         try:
             size = int(self.headers.get("Content-Length", "0"))
             if not 0 < size <= 1024:
@@ -3497,6 +3501,14 @@ class StoreHandler(BaseHTTPRequestHandler):
             return self._json(400, {"error": str(e)[:200]})
         if body == {"action": "check"}:
             return self._json(200, updates.check())
+        if body == {"action": "hermes_update"}:
+            # Hermes behind the release pin (wizard-os#1485, switch wizard/hermes-behind-pin): move it to exactly the
+            # pin through the existing explicit path, started detached. Refused while the switch is off.
+            from . import hermes_behind
+            if not hermes_behind.switch_on():
+                return self._json(409, {"started": False, "error": f"turn on {hermes_behind.SWITCH} first"})
+            res = hermes_behind.start()
+            return self._json(200 if res.get("started") or not res.get("error") else 409, res)
         if body.get("action") == "apply" and set(body) <= {"action", "anyway", "when_idle"} and \
                 all(isinstance(body.get(k, False), bool) for k in ("anyway", "when_idle")):
             # A Mac's VM: the Mac copies the disk first, then starts it (updates.request_host_apply).
@@ -3517,8 +3529,8 @@ class StoreHandler(BaseHTTPRequestHandler):
         if set(body) == {"channel"} and body["channel"] in updates.CHANNELS:
             return self._json(200, {**updates.set_channel(body["channel"]), **updates.status()})
         return self._json(400, {"error": 'send {"mode": "auto"|"ask"}, {"channel": "stable"|"latest"}, '
-                                         '{"action": "apply"[, "anyway": true | "when_idle": true]}, {"action": "check"} or '
-                                         '{"action": "when_idle_cancel"|"when_idle_quiet"}'})
+                                         '{"action": "apply"[, "anyway": true | "when_idle": true]}, {"action": "check"}, '
+                                         '{"action": "hermes_update"} or {"action": "when_idle_cancel"|"when_idle_quiet"}'})
 
     def do_GET(self):  # noqa: N802
         self._go("GET")
@@ -4080,6 +4092,9 @@ def main(argv: list[str] | None = None) -> int:
     if argv and argv[0] == "agents":   # the agents and the apps each may use (Connections → Agents)
         from .agent_access import main as agents_main
         return agents_main(argv[1:])
+    if argv and argv[:2] == ["hermes", "catch-up"]:   # the owner's Update tap (wizard-os#1485), started detached
+        from .hermes_behind import main as catch_up_main
+        return catch_up_main(argv[2:])
     if argv and argv[0] == "hermes":
         from .hermes_update import main as hermes_main
         return hermes_main(argv[1:])

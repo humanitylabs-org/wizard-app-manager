@@ -545,7 +545,7 @@ def _retry_target(home: Path | None, run: str | None, have: str | None) -> str |
 def status(home: Path | None = None, base: str | None = None, fresh: bool = False) -> dict:
     """`latest` is what Update moves this box to (its channel's release); `stable` is the promoted release.
     Automatic installs the channel's release too (auto_target): stable on stable, the newest Latest on latest."""
-    from . import hermes_update, hermes_promotion
+    from . import hermes_behind, hermes_promotion
     run = install_state(home)
     chan = channel(home)
     have, want = installed(home), latest(base, fresh=fresh, chan=chan)
@@ -599,7 +599,8 @@ def status(home: Path | None = None, base: str | None = None, fresh: bool = Fals
             "waiting_for": _waiting_for(home, imp),
             # "Update when they finish": the waiting request, and whether its 6 hours are up (ask the owner again).
             "when_idle": when_idle(home),
-            "hermes": hermes_update.status(home, base),
+            # With wizard/hermes-behind-pin (wizard-os#1485) the shell reads behind / move_to / can_update here.
+            "hermes": hermes_behind.status(home, base),
             # Signed releases (#565): the release file's signature state and the last update's check (warn-only).
             "signature": _signature_status(home, want, base)}
 
