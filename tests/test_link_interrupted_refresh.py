@@ -44,17 +44,34 @@ def test_an_install_cut_short_is_put_back_then_refreshed(relink):
     assert w.link_record()['plugin_sha256'] == w.plugin_fingerprint(hh)
 
 
-def test_a_copy_that_is_not_ours_is_still_kept_and_the_link_stops(relink):
+def test_a_copy_that_is_not_ours_is_kept_aside_and_the_update_goes_through(relink):
+    # wizard-os#1477: a leftover copy that matches nothing used to stop every later update; both it and the changed
+    # plugin are now kept aside whole and the release plugin goes in.
     w, _, hh, _ = relink
     plugin = hh / 'plugins' / w.PLUGIN_NAME
     backup = leftover(w, hh)
     backup.mkdir(parents=True)
     (backup / 'plugin.yaml').write_text('name: wizard-os\nref: someone-elses\n')
     (plugin / 'plugin.yaml').write_text('name: wizard-os\nref: owner-edit\n')
-    with pytest.raises(w.Fail, match='Unfinished plugin refresh'):
-        w.cmd_link(ns(hh, ref='bbbb'))
-    assert (backup / 'plugin.yaml').read_text().endswith('someone-elses\n')
-    assert plugin_ref(w, hh) == 'owner-edit'
+    out = w.cmd_link(ns(hh, ref='bbbb'))
+    assert out['ok'] and plugin_ref(w, hh) == 'bbbb' and not backup.exists()
+    kept = sorted(Path(k) for k in out['plugin_kept'])
+    assert [Path(k).name.split('Z-', 1)[1] for k in out['plugin_kept']] == ['unfinished-refresh-copy', 'changed']
+    texts = {(k / 'plugin.yaml').read_text() for k in kept}
+    assert texts == {'name: wizard-os\nref: someone-elses\n', 'name: wizard-os\nref: owner-edit\n'}
+
+
+def test_an_old_link_that_cannot_be_attested_is_kept_aside_and_refreshed(relink):
+    # wizard-os#1477: an early link has no fingerprint; when its plugin can't be matched to its recorded upstream
+    # commit (here: no install metadata at all) the update used to stop for good.
+    w, _, hh, _ = relink
+    rec = w.link_record()
+    rec.pop('plugin_sha256')
+    w.save_record(rec)
+    out = w.cmd_link(ns(hh, ref='bbbb'))
+    assert out['ok'] and plugin_ref(w, hh) == 'bbbb'
+    assert (Path(out['plugin_kept'][0]) / 'plugin.yaml').read_text() == 'name: wizard-os\nref: aaaa\n'
+    assert w.link_record()['plugin_sha256'] == w.plugin_fingerprint(hh)
 
 
 def test_a_finished_refresh_records_the_new_plugin_before_dropping_its_copy(relink, monkeypatch):

@@ -1026,20 +1026,45 @@ def attest_legacy_plugin(home, rec):
                    'Review/back up the owner plugin before replacing it.') from None
 
 
+def keep_plugin_copy(src: Path, rec: dict, what: str) -> str:
+    """wizard-os#1477: set a copy of a wizard-os plugin tree aside in the link's backup folder, so the refresh can go on
+    without losing whatever was in it. Returns where it went."""
+    import shutil
+    import time as _t
+    base = Path(rec['backup']) / f"plugin-kept-{_t.strftime('%Y%m%dT%H%M%SZ', _t.gmtime())}-{what}"
+    dest, n = base, 1
+    while dest.exists():
+        n += 1
+        dest = base.with_name(f'{base.name}-{n}')
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(src, dest, symlinks=True)
+    rec.setdefault('notes', []).append(f'the wizard-os plugin differed from what WizardOS installed ({what}); '
+                                       f'kept it at {dest} and installed the release plugin')
+    rec.setdefault('plugin_kept', []).append(str(dest))
+    save_record(rec)
+    return str(dest)
+
+
 def refresh_owned_plugin(home, rec, ns):
-    """Refresh only a plugin whose last installed bytes we can attest."""
+    """Refresh the plugin WizardOS installed. wizard-os#1477: one that no longer matches what this link last installed
+    (an edit, a hand reinstall, an old unattested link) used to stop every later WizardOS update for good; it is now
+    copied aside whole (keep_plugin_copy) and replaced by the release's plugin. Returns the copies set aside."""
     import shutil
     root = home / 'plugins' / PLUGIN_NAME
+    kept = []
     if not rec.get('plugin_installed'):
         raise Fail('tool_error', 'Existing wizard-os plugin is owner-managed; preserving it. Update it explicitly before relinking.')
     if not rec.get('plugin_sha256'):
-        attest_legacy_plugin(home, rec)
+        try:
+            attest_legacy_plugin(home, rec)
+        except Fail:
+            pass   # unattested: kept aside below like any other difference
     backup = Path(rec['backup']) / 'plugin-before-refresh'
     if backup.exists():
         # wizard-os#1418: a refresh stopped half-way (reboot, killed update) left its copy behind, and every later
         # link refused it, so no update could finish. Finish it here when the bytes say what happened: the plugin
         # still is what this link last installed (the copy was cut short: drop it), or the copy is (the install
-        # was cut short: put it back). Anything else is the owner's to review.
+        # was cut short: put it back). A copy that matches neither is kept aside (wizard-os#1477), never dropped.
         if root.is_dir() and plugin_fingerprint(home) == rec['plugin_sha256']:
             shutil.rmtree(backup)
         elif backup.is_dir() and plugin_tree_fingerprint(backup) == rec['plugin_sha256']:
@@ -1047,9 +1072,11 @@ def refresh_owned_plugin(home, rec, ns):
             shutil.copytree(backup, root, symlinks=True)
             shutil.rmtree(backup)
         else:
-            raise Fail('tool_error', f'Unfinished plugin refresh: preserved backup at {backup}; recover before retrying')
-    if plugin_fingerprint(home) != rec['plugin_sha256']:
-        raise Fail('tool_error', 'Owner modified wizard-os plugin; preserving it. Review changes before upgrading.')
+            kept.append(keep_plugin_copy(backup, rec, 'unfinished-refresh-copy'))
+            shutil.rmtree(backup)
+    if root.is_dir() and plugin_fingerprint(home) != rec.get('plugin_sha256'):
+        kept.append(keep_plugin_copy(root, rec, 'changed'))
+    root.mkdir(parents=True, exist_ok=True)
     shutil.copytree(root, backup, symlinks=True)
     try:
         args = ['plugins', 'install', ns.plugin_source or PLUGIN_SOURCE, '--force', '--no-enable']
@@ -1066,6 +1093,7 @@ def refresh_owned_plugin(home, rec, ns):
     rec['plugin_sha256'] = plugin_fingerprint(home)
     save_record(rec)   # before the copy goes: a stop in between leaves a copy the next link drops (above)
     shutil.rmtree(backup)
+    return kept
 
 
 def reverse_edit(home, e):
@@ -1141,7 +1169,7 @@ def cmd_link(ns) -> dict:
         if Path(rec['hermes_home']) != home:
             raise Fail('usage', 'Wizard OS is linked to a different Hermes home; unlink it first')
         loaded_before = hermes_loads(home)
-        refresh_owned_plugin(home, rec, ns)
+        kept = refresh_owned_plugin(home, rec, ns)
         entry = (raw_config(home).get('mcp_servers') or {}).get(MCP_NAME)
         if isinstance(entry, dict) and '/wizard/mcp' in str(entry.get('url', '')) and 'lazy' not in entry:
             key = f'mcp_servers.{MCP_NAME}.lazy'
@@ -1166,6 +1194,10 @@ def cmd_link(ns) -> dict:
         res = note_restart(home, rec, hermes_loads(home) != loaded_before, ns.restart)
         out = {"ok": True, "already_linked": True, 'builder': builder, 'plugin_refreshed': True,
                **res, "record": str(os_home() / LINK_FILE)}
+        if kept:
+            out['plugin_kept'] = kept
+            out['plugin_kept_why'] = ('the wizard-os plugin differed from what WizardOS installed; it was copied there '
+                                      'and the release plugin installed')
         if repaired:
             out['token_repaired'] = True
             if res['restart_needed']:
