@@ -23,7 +23,8 @@ provisioned by the same `os.sh`), so one engine serves all of them; the Mac app 
 - **Backup health in Home › Resources** (wizard-ux#1743, on for everyone, `wam/backup_health.py`): with
   scheduled backups on, Health has a Backup row built from `backup-status.json` (green: last backup, checked, kept;
   amber: older than 36 h, not checked, or warnings in plain words; red: older than 48 h, failed, or never succeeded;
-  7x the ages on a weekly schedule), read by the shell at `store-install/_backup-health` (owner only). While the last backup left the main agent out (#885), a Main agent row offers **Include it**: the #960 disk
+  7x the ages on a weekly schedule; a run that stopped itself for low disk reads "Last backup 20h ago, stopped for
+  low disk on 8 Dec" with the free/kept numbers, green while the last good backup is recent, #1492), read by the shell at `store-install/_backup-health` (owner only). While the last backup left the main agent out (#885), a Main agent row offers **Include it**: the #960 disk
   estimate with the host Hermes counted in, then `wam alongside` only when it fits; otherwise it says how much is
   needed and free. The first run that leaves it out sends one Notifications message (link: `?view=backup-health`);
   it is sent again only after a backup included it in between.
@@ -252,27 +253,31 @@ estimate as `backup` (`need_bytes`, `free_bytes`, `fits`, `main_agent_left_out`,
 (the free space when stopped), `min_free_bytes` (the floor on that filesystem), and a plain `message` saying how to
 retry. `last_success_at` still refers to the previous successful run.
 
-**Disk.** No copy of the capture is staged: the tar is streamed into restic. What a run writes on the box: each
-agent's `hermes backup` archive **without its SQLite databases and without its files of 1 MiB or more** (the
-scheduled run asks Hermes, through wam's one-run patch, to put an empty member naming each `*.db` and each big file
-in their place; the big files are read straight from the agent's home into the stream when its turn comes, #960;
-one that changed size meanwhile is cut or padded and listed in `changed_while_reading`), then, one agent at a time just before that
-agent streams, a consistent snapshot of its databases (the same one-step SQLite backup copy, made by the agent's own
-Hermes as the home's owner). The agent's archive is built while it streams: a stored zip of the Hermes members (minus
-per-machine entries) and the snapshots, read straight into the stream, with no second, uncompressed copy on disk;
-the snapshots are deleted right after (#771). Each app's data archive (made with the app stopped, as for an export)
-follows, one app at a time, deleted right after it is read. So the peak is about the larger of one agent's
-databases and the largest single app archive, plus the agents' small files: for a box whose agent has a 41.7 GB
-`state.db`, about 42 GB rather than about twice that, and a host Hermes with 66 GiB of other files no longer adds
-them (#960). The size estimate never enters the folders `hermes backup` skips (`__pycache__`, `.git`, ...) and passes
-over entries it cannot look at. On a test box whose transcriber app holds
-~0.97 GB of model files the peak was 0.99 GB for a 1.08 GB capture: that one app dominates. The run samples this and
-records the peak as `peak_extra_disk_bytes`; restic's local cache (`~/.cache/wizard-backup/restic`,
-`restic_cache_bytes`, tens of KB on that box) comes on top. A Hermes the patch does not fit backs its databases up
-inside its own archive as before (that archive is still streamed without a rewritten copy). The databases are
-snapshotted a little later than the agent's other files (after the Wizard home is read); each database is itself
-consistent. Next step if app archives matter: stream each app's tar straight into the capture (one counting pass for
-the tar header's size, one streaming pass, app still stopped), which brings the peak down to one agent's databases.
+**Disk.** No copy of the capture is staged: the tar is streamed into restic, and since #1492 no copy of an agent
+is staged either. What a run writes on the box: each agent's `hermes backup` archive with **every file and every
+SQLite database replaced by an empty member that names it** (wam's one-run patch of Hermes; Hermes still chooses
+what goes in), so it is a few hundred bytes per file. When that agent's turn comes its archive is built while it
+streams, a stored zip of the Hermes members (minus per-machine entries): each file is read straight from the agent's
+home (one that changed size meanwhile is cut or padded and listed in `changed_while_reading`, #960), and each
+database straight from a helper run by the agent's own Hermes Python as the home's owner, which holds one read
+transaction per database from before the zip starts until its pages are sent. In WAL mode the helper reads the
+committed WAL frames when it starts (checksums checked; past 256 MB they spill into an unlinked file in the work
+folder) and every other page from the database file, which no checkpoint may change while that read lock is held,
+so the database is the one of a single commit and the agent keeps writing meanwhile. A rollback-journal database is
+read under its shared lock, sent first and released as soon as it is sent. Small files come next (their size and
+their read are close together), then the WAL databases, then the big files. Each app's data archive (made with the
+app stopped, as for an export) follows, one app at a time, deleted right after it is read. So the peak is the
+agents' name-only archives plus the larger of one agent's WAL files and the largest single app archive: for James's
+box (41.9 GB `state.db`, ~14 GB of small agent files) it was ~56 GB before #1492 and is now well under 1 GB plus the
+apps. The start check (`need_space`) counts the same. The size estimate never enters the folders `hermes backup`
+skips (`__pycache__`, `.git`, ...) and passes over entries it cannot look at. On a test box whose transcriber app
+holds ~0.97 GB of model files the peak was 0.99 GB for a 1.08 GB capture: that one app dominates. The run samples
+this and records the peak as `peak_extra_disk_bytes`; restic's local cache (`~/.cache/wizard-backup/restic`,
+`restic_cache_bytes`, tens of KB on that box) comes on top. A Hermes the patch does not fit backs its files and
+databases up inside its own archive as before (that archive is still streamed without a rewritten copy). The
+databases are read a little later than the agent's other files are listed (after the Wizard home is read); each
+database is itself consistent. Next step if app archives matter: stream each app's tar straight into the capture
+(one counting pass for the tar header's size, one streaming pass, app still stopped).
 
 The capture also checks available space **before starting, every 15 seconds while running, and before closing the
 finished stream to restic** on the filesystems holding the work folder (`WAM_BACKUP_WORK`, normally

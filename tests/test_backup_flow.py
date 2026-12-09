@@ -566,10 +566,10 @@ def test_scheduled_stream_agent_zip_is_stored_and_filtered(world, monkeypatch):
     z = zipfile.ZipFile(io.BytesIO(c["agents/research/hermes-backup.zip"]))
     assert "config.yaml" in z.namelist() and not [n for n in z.namelist() if n.startswith(("logs/", "bin/"))]
     assert all(i.compress_type == zipfile.ZIP_STORED for i in z.infolist())
-    kept = capture._du(home, capture._agent_skip)
     work = [need for _p, need, what in asks if what == "the work folder"][0]
-    # every agent's zip as Hermes wrote it (logs included; the stream drops them) beside one agent's databases
-    assert work - capture.MARGIN >= kept + log_size
+    # Hermes' zips only name the agents' files and databases, which are read straight from the homes (#1492): the
+    # work folder needs room for the names, not for the files
+    assert work - capture.MARGIN < min(64 << 10, log_size)
 
 
 def test_work_folder_budget_counts_only_the_largest_raw_agent_zip(world, monkeypatch):

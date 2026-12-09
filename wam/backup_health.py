@@ -7,7 +7,8 @@ tools/system-health.mjs: {key, label, status, value, detail}.
 
   Backup row (only while scheduled backups are on): green "Last backup 11h ago, checked, 4 kept"; amber after 36 h,
   when the last run wasn't checked or carries warnings (in plain words); red after 48 h, when the last run failed
-  (with its error) or when no backup ever succeeded. A weekly schedule gets 7x those ages.
+  (with its error) or when no backup ever succeeded. A weekly schedule gets 7x those ages. A run that stopped
+  itself for low disk (#1492) says so with the numbers and the date; with a recent good backup it stays green.
   Main agent row (#885): while the last backup left the box's main agent out, with an `include` action. Include it
   runs the disk estimate `wam alongside` shows (#960) with the host Hermes counted in, and only when it fits turns
   alongside mode on (the same code as the CLI), so the next backup includes it; otherwise it says why, with numbers.
@@ -99,11 +100,13 @@ def backup_row(home: Path, now: float | None = None) -> dict | None:
     row = {"key": "backups", "label": "Backup"}
     age = _age_hours(st.get("last_success_at"), now)
     if age is None:
-        err = _clip(st.get("error"))
+        err = _clip(st.get("message") if st.get("stopped_low_disk") else st.get("error"))
         return {**row, "status": "error", "value": "No backup yet",
                 "detail": f"No backup has finished yet. {err}".strip() if err else
                 "No backup has finished yet. The first one runs tonight."}
     when = ago(age)
+    if st.get("ok") is False and st.get("stopped_low_disk"):
+        return low_disk_row(row, st, when, age, k)
     if st.get("ok") is False:
         return {**row, "status": "error", "value": "Last backup failed",
                 "detail": f"{_clip(st.get('error'), 240) or 'The last backup did not finish.'} Last good backup {when}."}
@@ -124,6 +127,21 @@ def backup_row(home: Path, now: float | None = None) -> dict | None:
         return {**row, "status": "warn", "value": f"Last backup {when}, {n} warning{'s' if n > 1 else ''}",
                 "detail": " ".join(warnings)}
     return {**row, "status": "ok", "value": f"Last backup {when}, checked{kept}", "detail": ""}
+
+
+def low_disk_row(row: dict, st: dict, when: str, age: float, k: int) -> dict:
+    """A run that stopped itself to keep the disk from filling (#1492): the box's own status, with the numbers and
+    the last good backup. While that backup is recent it is only information; it turns amber/red as any late backup."""
+    from .backup.box import human
+    ts = st.get("finished_at") or st.get("started_at")
+    ok_ts = isinstance(ts, (int, float)) and not isinstance(ts, bool)
+    on = time.strftime("%d %b", time.localtime(ts)).lstrip("0") if ok_ts else "its last run"
+    free, floor = st.get("free_bytes"), st.get("min_free_bytes")
+    nums = (f"only {human(free)} was free and it keeps at least {human(floor)} free"
+            if isinstance(free, int) and isinstance(floor, int) else "the disk was nearly full")
+    detail = f"The backup on {on} stopped to protect your Wizard: {nums}. Nothing was changed. Last good backup {when}."
+    status = "ok" if age <= AMBER_HOURS * k else "warn" if age <= RED_HOURS * k else "error"
+    return {**row, "status": status, "value": f"Last backup {when}, stopped for low disk on {on}", "detail": detail}
 
 
 def main_agent_row(home: Path) -> dict | None:

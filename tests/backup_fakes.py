@@ -255,6 +255,8 @@ elif a[0] == "run":
     env.update({k: host(v) for k, v in envs.items() if k.startswith("WAM_")})
     if entry.endswith("/hermes"):
         r = subprocess.run([sys.executable, os.environ["FAKE_HERMES_PY"]] + [host(x) for x in rest], env=env)
+    elif "WAM_BACKUP_STREAM_DBS" in envs:   # the database stream helper (#1492): requests and pages as they come
+        r = subprocess.run([sys.executable] + [host(x) for x in rest], env=env, stdin=sys.stdin)
     else:
         data = sys.stdin.read()
         for dst, src in mounts.items():

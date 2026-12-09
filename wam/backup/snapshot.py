@@ -2,8 +2,9 @@
 
 One snapshot = one file, `/wizard.tar`: the same tar stream a `.wizardbackup` file holds (manifest.json first,
 checksums.json last, same member rules), unencrypted on the box's side because restic encrypts it. It is written
-straight into `restic backup --stdin`, so no copy of the capture is staged on disk; only the agents' database
-snapshots (`hermes backup`) and Runtipi's per-app archives exist on disk while it runs. Dedupe-friendly form: agent
+straight into `restic backup --stdin`, so no copy of the capture is staged on disk; only the agents' name-only
+`hermes backup` archives (their files and databases are read straight into the stream, #1492) and Runtipi's per-app
+archives exist on disk while it runs. Dedupe-friendly form: agent
 archives with stored (uncompressed) members and app archives decompressed (`apps/<id>/data.tar`).
 
 Restore reads the snapshot back with `restic dump` straight into the same verify-and-stage pass as a file import

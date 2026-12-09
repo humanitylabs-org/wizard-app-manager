@@ -83,6 +83,25 @@ def test_red_after_48h_on_failure_or_never(tmp_path):
     assert row(_home(tmp_path, None))["status"] == "error"     # scheduled, but nothing ran yet
 
 
+def test_a_low_disk_stop_is_the_boxs_own_status_with_the_numbers(tmp_path):
+    """#1492: a run that stopped itself for low disk says so with its numbers and date; with a good backup from last
+    night it is information (green), later it turns amber and red like any late backup."""
+    def stopped(good_hours):
+        return {"ok": False, "verified": False, "error": "stopped: free disk below floor", "stopped_low_disk": True,
+                "free_bytes": 19 << 30, "min_free_bytes": 20 << 30, "kind": "LowDiskStop",
+                "message": "Backup stopped to protect your Wizard: only 19.0 GB free, needs 20.0 GB.",
+                "finished_at": NOW - 600, "last_success_at": NOW - int(good_hours * 3600)}
+    on = time.strftime("%d %b", time.localtime(NOW - 600)).lstrip("0")
+    r = row(_home(tmp_path, stopped(20)))
+    assert r["status"] == "ok" and r["value"] == f"Last backup 20h ago, stopped for low disk on {on}", r
+    assert "19.0 GB was free" in r["detail"] and "20.0 GB" in r["detail"] and "Last good backup 20h ago" in r["detail"]
+    assert row(_home(tmp_path, stopped(40)))["status"] == "warn"
+    assert row(_home(tmp_path, stopped(50)))["status"] == "error"
+    never = {k: v for k, v in stopped(1).items() if k != "last_success_at"}
+    r = row(_home(tmp_path, never))
+    assert r["status"] == "error" and "only 19.0 GB free" in r["detail"]
+
+
 def test_weekly_schedule_waits_a_week(tmp_path):
     assert row(_home(tmp_path, _st(60), every="weekly"))["status"] == "ok"
     assert row(_home(tmp_path, _st(49 * 7), every="weekly"))["status"] == "error"
