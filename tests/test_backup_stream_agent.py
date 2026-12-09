@@ -187,6 +187,9 @@ def test_scheduled_stream_reads_each_agents_databases_straight_into_it(old, monk
     # the container agents ran the patched backup with the databases deferred
     runs = [x["argv"] for x in old.tool_calls() if x["tool"] == "docker" and x["argv"][0] == "run"]
     assert any("WAM_BACKUP_DEFER_DBS=1" in a for a in runs)
+    # the database pages come out on the helper's stdout: Docker must not also log them to its own disk (#1492)
+    streams = [a for a in runs if any(x.startswith("WAM_BACKUP_STREAM_DBS=") for x in a)]
+    assert streams and all(a[a.index("--log-driver") + 1] == "none" for a in streams)
     assert not Path(box.work_dir()).exists() or not list(Path(box.work_dir()).rglob("*.db"))
 
 

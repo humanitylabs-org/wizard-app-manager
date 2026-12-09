@@ -678,9 +678,9 @@ class DbStream:
 
     MARK = b"wam-stream "
 
-    def __init__(self, argv: list[str], env: dict, agent_id: str, done=None) -> None:
+    def __init__(self, argv: list[str], env: dict, agent_id: str, done=None, gone=None) -> None:
         import tempfile
-        self.agent_id, self.done, self.err = agent_id, done, tempfile.TemporaryFile()
+        self.agent_id, self.done, self.gone, self.err = agent_id, done, gone, tempfile.TemporaryFile()
         try:
             self.p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.err, env=env)
         except FileNotFoundError:
@@ -718,18 +718,29 @@ class DbStream:
         return _Exact(self, int(got["size"]))
 
     def close(self) -> None:
+        """End the helper: no more requests (it exits), and nothing more is read (one stopped mid-stream gets a
+        broken pipe). One that is still there after 30 s is stopped; a container that did not end cleanly is
+        removed (killing the docker client alone would leave it running)."""
         try:
-            if self.p.stdin and not self.p.stdin.closed:
+            for f in (self.p.stdin, self.p.stdout):
                 try:
-                    self.p.stdin.close()
+                    f.close()
                 except OSError:
                     pass
             try:
-                self.p.wait(timeout=60)
+                self.p.wait(timeout=30)
             except subprocess.TimeoutExpired:
-                self.p.kill()
-                self.p.wait()
-            self.p.stdout.close()
+                self.p.terminate()
+                try:
+                    self.p.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    self.p.kill()
+                    self.p.wait()
+            if self.p.returncode and self.gone:
+                try:
+                    self.gone()
+                except (OSError, subprocess.SubprocessError):
+                    pass
         finally:
             self._finish()
 
@@ -941,11 +952,14 @@ class HermesRunner:
         return u, g
 
     def _docker_argv(self, agent: Agent, entry: str, args: list[str], mounts: list[tuple[Path, str, bool]],
-                     env: dict | None = None) -> list[str]:
+                     env: dict | None = None, name: str | None = None) -> list[str]:
         st = datafs.stat(agent.home)
         uid, gid = self.container_owner(st.st_uid, st.st_gid)
-        cmd = [*docker(self.box.child_env), "run", "--rm", "-i", "--network", "none", "-u", f"{uid}:{gid}",
-               "-e", "HERMES_HOME=/opt/data", "-e", "HOME=/opt/data", "-v", f"{agent.home}:/opt/data"]
+        # --log-driver none: Docker's default json-file logger would write everything the helper prints (a
+        # database's pages, #1492) to /var/lib/docker on the box's disk as well
+        cmd = [*docker(self.box.child_env), "run", "--rm", "-i", "--log-driver", "none", "--network", "none",
+               "-u", f"{uid}:{gid}", "-e", "HERMES_HOME=/opt/data", "-e", "HOME=/opt/data",
+               "-v", f"{agent.home}:/opt/data", *(["--name", name] if name else [])]
         for k, v in (env or {}).items():
             cmd += ["-e", f"{k}={v}"]
         for src, dst, ro in mounts:
@@ -1026,11 +1040,19 @@ class HermesRunner:
             env = child_env({**self._host_env(agent), **req, "WAM_BACKUP_STREAM_DIR": str(work)})
             return DbStream(argv, env, agent.id)
         os.chmod(work, 0o777)                  # the one-off container (the home's owner) may spill a big WAL there
+        name = f"wam-backup-dbs-{os.getpid()}-{os.urandom(4).hex()}"
+
+        def done() -> None:
+            os.chmod(work, 0o700)
         try:
             code = "import sys\n" + HERMES_BACKUP_PATCH + HERMES_MAIN
             argv = self._docker_argv(agent, self.IMAGE_PYTHON, ["-c", code], [(work, "/work", False)],
-                                     env={**req, "WAM_BACKUP_STREAM_DIR": "/work"})
-            return DbStream(argv, child_env(self.box.env), agent.id, done=lambda: os.chmod(work, 0o700))
+                                     env={**req, "WAM_BACKUP_STREAM_DIR": "/work"}, name=name)
+            # a helper that did not end by itself (the run stopped mid-stream) is removed, never left reading
+            return DbStream(argv, child_env(self.box.env), agent.id, done=done,
+                            gone=lambda: subprocess.run([*docker(self.box.child_env), "rm", "-f", name],
+                                                        capture_output=True, timeout=60, env=self.box.child_env,
+                                                        stdin=subprocess.DEVNULL))
         except BaseException:
             os.chmod(work, 0o700)
             raise

@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from backup_fakes import HERMES_MODS, make_fresh, make_source, write_tools  # noqa: E402
 from wam.backup import capture, crypto, keys as keylib, restic, snapshot  # noqa: E402
 from wam.backup import cli as bcli  # noqa: E402
-from wam.backup.box import HERMES_BACKUP_PATCH, HERMES_MAIN  # noqa: E402
+from wam.backup.box import HERMES_BACKUP_PATCH, HERMES_MAIN, DbStream, HermesError  # noqa: E402
 
 
 def _restic_bin() -> str | None:
@@ -193,6 +193,26 @@ def test_stream_helper_applies_a_big_wal_spilled_to_disk(tmp_path):
     assert _counts(out) == ("ok", 51, 3500)
     assert [p.name for p in work.iterdir()] == ["mods"]
     assert peak_kb < base_kb + 6144, (peak_kb, base_kb)          # holding the 9 MB would be ~13 MB over
+
+
+def test_a_run_stopped_mid_stream_ends_the_helper_and_removes_its_container(tmp_path):
+    """A backup that stops while a database streams (low disk, an error) closes the helper: it gets a broken pipe
+    and ends, and its container is removed, never left writing (the tester saw one left running, #1492)."""
+    home = tmp_path / "home"
+    home.mkdir()
+    _history(home / "state.db", 6000)
+    env = {**os.environ, "PYTHONPATH": str(_mods(tmp_path)), "HERMES_HOME": str(home),
+           "WAM_BACKUP_STREAM_DBS": json.dumps([[str(home / "state.db"), "db0"]])}
+    removed = []
+    s = DbStream([sys.executable, "-c", CODE], env, "research", gone=lambda: removed.append(1))
+    r = s.open("db0")
+    assert len(r.read(4096)) == 4096                  # the run stops here, with most of the database unread
+    t0 = time.monotonic()
+    s.close()
+    assert s.p.returncode not in (None, 0) and removed == [1]
+    assert time.monotonic() - t0 < 20
+    with pytest.raises(HermesError):
+        DbStream([sys.executable, "-c", "import sys; sys.exit(3)"], env, "research").sizes
 
 
 # ---------------------------------------------------------------- a whole scheduled run, real restic

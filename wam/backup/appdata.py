@@ -438,7 +438,9 @@ console.log(JSON.stringify(JSON.parse(process.argv[1]).map(name => {
         for v in vols:
             if not VOLUME_NAME.match(v):
                 raise AppDataError(f"bad volume name {v[:60]!r}")
-        cmd = [*docker(self.box.child_env), "run", "--rm", "--network", "none", "-u", "0:0"]
+        # --log-driver none: the archive comes out on stdout, which Docker's json-file logger would also write to
+        # /var/lib/docker on the same disk (#1492)
+        cmd = [*docker(self.box.child_env), "run", "--rm", "--log-driver", "none", "--network", "none", "-u", "0:0"]
         for k, p in paths.items():
             cmd += ["-v", f"{p}:/w/{k}:ro"]
         for v in vols:
