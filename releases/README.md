@@ -4577,3 +4577,9 @@ Channel: on latest only.
 Canonical: wizard-os releases/0.3.737.json (release train). SHA256: `66cfe06a3683eeee2789eb4e0bfad6a102d04d3ec2a6449a2c6419cbe4dc9395`.
 Latest 0.3.736 with Wizard UX e9adf82a -> 10f72f9e, Agent Service 0fb9287f -> 48f3741b. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2710 Switch-default: one app frame is on for everyone; humanitylabs-org/wizard-agent-service#900 Recommended fix: Working rows are timed and previewed by the owner's newest message; humanitylabs-org/wizard-agent-service#903 Recommended fix: Catch me up retries the chat listing after a transient Hermes 5xx (Refs #. Stable stays 0.3.735 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.738 provenance
+
+Canonical: wizard-os releases/0.3.738.json (release train). SHA256: `55c61639aa280014b748325b03c89bbc85fad0bf0c789dc791b13a52c06b3ad4`.
+Latest 0.3.737 with Wizard UX 10f72f9e -> 5dc7e1ef, Agent Service 48f3741b -> ba3431eb. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2710 Switch-default: one app frame is on for everyone; humanitylabs-org/wizard-agent-service#900 Recommended fix: Working rows are timed and previewed by the owner's newest message; humanitylabs-org/wizard-agent-service#903 Recommended fix: Catch me up retries the chat listing after a transient Hermes 5xx (Refs #; humanitylabs-org/wizard-agent-service#904 Recommended fix: Stop retries for ended messaging chats. Stable stays 0.3.735 until the installed upgrade test passes.
+Channel: on latest only.
