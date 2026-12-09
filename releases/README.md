@@ -4565,3 +4565,9 @@ Channel: on latest only.
 
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1504 (release train). `releases/stable` → 0.3.735; `promotions/0.3.735.json` sha256 `a64fd10087ab309f718ea5733439b191d0229939ba0b7c45f20893926b538bdc`.
 Fast-tracked as **feature** after 1h 21m on For testers (2026-12-09T17:31:03Z → 2026-12-09T18:52:44Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.735.json`. Installed upgrade 0.3.727 → 0.3.735 passed: wizard-os docs/acceptance/promote-0.3.735.md.
+
+## 0.3.736 provenance
+
+Canonical: wizard-os releases/0.3.736.json (release train). SHA256: `3132598f7a866703ef5cf8df51fb22a330522cc834ccce41df95f3f384d4a1c3`.
+Latest 0.3.735 with Wizard UX 6b2a6650 -> e9adf82a, Agent Service cb91db05 -> 0fb9287f. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2710 Switch-default: one app frame is on for everyone; humanitylabs-org/wizard-agent-service#900 Recommended fix: Working rows are timed and previewed by the owner's newest message; humanitylabs-org/wizard-agent-service#903 Recommended fix: Catch me up retries the chat listing after a transient Hermes 5xx (Refs #. Stable stays 0.3.735 until the installed upgrade test passes.
+Channel: on latest only.
