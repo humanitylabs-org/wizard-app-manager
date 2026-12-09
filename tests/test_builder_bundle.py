@@ -349,17 +349,25 @@ def test_repeat_link_migrates_legacy_entry_and_journals_original(homes, wizard, 
             assert cfg['mcp_servers']['wizard']['lazy'] is False
 
 
-def test_modified_plugin_refresh_is_refused(homes, wizard):
+def test_modified_plugin_is_kept_aside_and_the_refresh_goes_on(homes, wizard):
+    # wizard-os#1477: a changed WizardOS plugin used to stop every later update for good ("Owner modified wizard-os
+    # plugin; preserving it"). The changed copy is now set aside whole and the release plugin installed.
     _, hh = homes
     w, _ = wizard
     w.cmd_link(ns(hh))
     p = hh / 'plugins' / w.PLUGIN_NAME / 'main.py'
     p.write_text('owner changes')
-    with pytest.raises(w.Fail, match='modified'):
-        w.cmd_link(ns(hh))
-    assert p.read_text() == 'owner changes'
+    (p.parent / 'extra.py').write_text('mine = 1\n')
+    out = w.cmd_link(ns(hh))
+    assert out['ok']
+    kept = Path(out['plugin_kept'][0])
+    assert (kept / 'main.py').read_text() == 'owner changes' and (kept / 'extra.py').exists()
+    assert kept.parent == Path(w.read_record()['backup']) and kept.name.endswith('-changed')
+    assert p.read_text() == 'kernel = "wizard-builder"\n'
+    assert w.read_record()['plugin_sha256'] == w.plugin_fingerprint(hh)
+    assert 'plugin_kept' not in w.cmd_link(ns(hh))          # a plugin left as installed is not copied again
     w.cmd_unlink(ns(hh))
-    assert p.read_text() == 'owner changes'
+    assert (kept / 'main.py').read_text() == 'owner changes'
 
 
 def test_failed_link_rolls_back_discovery(homes, wizard, monkeypatch):
