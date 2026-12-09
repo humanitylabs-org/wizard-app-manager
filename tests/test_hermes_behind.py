@@ -1,5 +1,5 @@
 """Hermes behind the release pin: notice, one Notifications entry, one-tap update (wizard-os#1485,
-switch wizard/hermes-behind-pin)."""
+on for everyone)."""
 import http.server
 import io
 import json
@@ -134,10 +134,12 @@ def test_one_notifications_entry_per_behind_version(box):
     assert not (box / hermes_behind.STATE).exists()
 
 
-def test_the_notice_needs_the_switch(box):
+def test_the_notice_is_told_once_after_a_read(box, monkeypatch):
     st = {"behind": True, "running_version": "v0.22.2", "move_to": {"tag": "v0.23.3"}}
-    assert hermes_behind.after_read(box, st, on=lambda h: False) == "off"
-    assert not (box / hermes_behind.STATE).exists()
+    calls = []
+    monkeypatch.setattr(hermes_behind, "tell_once", lambda h, s: calls.append(s) or "told")
+    assert hermes_behind.after_read(box, st) == "told"
+    assert calls == [st]
 
 
 def test_start_runs_the_catch_up_detached_only_when_it_can_act(box, monkeypatch):
@@ -196,7 +198,7 @@ def test_catch_up_moves_only_the_hermes_app_on_a_container_box(box, monkeypatch)
     assert out["state"] == "rolled_back" and "pull failed" in out["reason"]
 
 
-def test_the_updates_route_refuses_the_tap_while_the_switch_is_off(box, monkeypatch):
+def test_the_updates_route_runs_the_tap(box, monkeypatch):
     from wam import cli, store_install as si
     (box / "links.json").write_text(json.dumps({"host": "box.ts.net"}))
     monkeypatch.setattr(si, "peer_uid", lambda *a, **k: 0)
@@ -217,10 +219,6 @@ def test_the_updates_route_refuses_the_tap_while_the_switch_is_off(box, monkeypa
         return sent[-1]
     started = []
     monkeypatch.setattr(hermes_behind, "start", lambda *a, **k: started.append(1) or {"started": True})
-    monkeypatch.setattr(hermes_behind, "switch_on", lambda *a: False)
-    code, b = call({"action": "hermes_update"})
-    assert code == 409 and hermes_behind.SWITCH in b["error"] and not started
-    monkeypatch.setattr(hermes_behind, "switch_on", lambda *a: True)
     assert call({"action": "hermes_update"}) == (200, {"started": True}) and started
 
 

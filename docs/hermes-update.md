@@ -84,9 +84,9 @@ restart itself from inside that service. A matching active `hermes-gateway*`
 user/system unit is required; ambiguous or unsupervised installations are left
 for manual updating. No service units are installed or rewritten.
 
-## Told when Hermes is behind the pin (switch `wizard/hermes-behind-pin`, wizard-os#1485)
+## Told when Hermes is behind the pin (wizard-os#1485)
 
-Off by default; off changes nothing. With it on, `wam/hermes_behind.py` compares the box's Hermes with its release
+`wam/hermes_behind.py` compares the box's Hermes with its release
 pin for every install type (git host, a host Hermes installed outside WizardOS by its `/health` version, the
 `hermes-agent` app by its installed recipe) and adds `behind`, `move_to` (exactly the pinned tag and commit, never
 newer), `can_update`, `updating` and `why_not` to the `hermes` block of `wam updates` / `_updates`. Settings and Home

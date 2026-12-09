@@ -599,7 +599,7 @@ def status(home: Path | None = None, base: str | None = None, fresh: bool = Fals
             "waiting_for": _waiting_for(home, imp),
             # "Update when they finish": the waiting request, and whether its 6 hours are up (ask the owner again).
             "when_idle": when_idle(home),
-            # With wizard/hermes-behind-pin (wizard-os#1485) the shell reads behind / move_to / can_update here.
+            # The shell reads behind / move_to / can_update here (wizard-os#1485).
             "hermes": hermes_behind.status(home, base),
             # Signed releases (#565): the release file's signature state and the last update's check (warn-only).
             "signature": _signature_status(home, want, base)}

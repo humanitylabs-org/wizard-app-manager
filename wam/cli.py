@@ -3479,7 +3479,7 @@ class StoreHandler(BaseHTTPRequestHandler):
         from . import updates
         if method == "GET":
             st = updates.status()
-            if (st.get("hermes") or {}).get("behind"):   # wizard-os#1485: one Notifications entry (switch-gated)
+            if (st.get("hermes") or {}).get("behind"):   # wizard-os#1485: one Notifications entry
                 from . import hermes_behind
                 threading.Thread(target=hermes_behind.after_read, args=(None, st["hermes"]), daemon=True).start()
             return self._json(200, st)
@@ -3495,11 +3495,9 @@ class StoreHandler(BaseHTTPRequestHandler):
         if body == {"action": "check"}:
             return self._json(200, updates.check())
         if body == {"action": "hermes_update"}:
-            # Hermes behind the release pin (wizard-os#1485, switch wizard/hermes-behind-pin): move it to exactly the
-            # pin through the existing explicit path, started detached. Refused while the switch is off.
+            # Hermes behind the release pin (wizard-os#1485): move it to exactly the pin through the existing
+            # explicit path, started detached.
             from . import hermes_behind
-            if not hermes_behind.switch_on():
-                return self._json(409, {"started": False, "error": f"turn on {hermes_behind.SWITCH} first"})
             res = hermes_behind.start()
             return self._json(200 if res.get("started") or not res.get("error") else 409, res)
         if body.get("action") == "apply" and set(body) <= {"action", "anyway", "when_idle"} and \
