@@ -117,23 +117,25 @@ def test_streamed_run_reads_big_files_from_the_home_not_the_work_folder(tmp_path
 
 def test_jamess_numbers_fit_now(tmp_path, monkeypatch):
     """105.7 GiB that `hermes backup` reads, 39.4 GiB of it databases, 71.9 GiB free: the run used to ask for ~106
-    GiB. Now it needs the small files plus one database snapshot."""
+    GiB, then the small files plus one database snapshot (~56 GB, #1492). Now only the zip naming the files and a
+    WAL, whatever the database size."""
     b = _host_box(tmp_path)
     b.free = int(71.9 * GiB)
     monkeypatch.setattr(capture, "_agent_sizes", lambda home: {"raw": int(105.7 * GiB), "kept": int(105.7 * GiB),
-                                                              "dbs": int(39.4 * GiB), "small": 2 * GiB})
+                                                              "dbs": int(39.4 * GiB), "wal": 64 << 20,
+                                                              "index": 200 << 20})
     box = b.box()
     agents = box.agents(box.installed())
     sizes = {a.id: capture._agent_sizes(a.home) for a in agents}
     room = capture._room(box, agents, sizes, [1 << 20])
-    assert room["fits"] and room["need"] < 42 * GiB, room
+    assert room["fits"] and room["need"] < 1 * GiB, room
 
 
 def test_host_hermes_too_big_is_left_out_and_everything_else_is_backed_up(tmp_path, monkeypatch):
     b = _host_box(tmp_path)
     b.free = 400 << 20
     real = capture._agent_sizes
-    monkeypatch.setattr(capture, "_agent_sizes", lambda home: {**real(home), "dbs": 500 << 20}
+    monkeypatch.setattr(capture, "_agent_sizes", lambda home: {**real(home), "index": 500 << 20}
                         if Path(home).name == ".hermes" else real(home))
     res, c = _stream(b.box())
     assert res["ok"] and res["agents"] == [] and res["apps"] == ["notes-app"]

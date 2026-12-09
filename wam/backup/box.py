@@ -456,23 +456,183 @@ try:
             _hb._zip_sqlite_snapshot = _defer_db
 except Exception as _e:                    # a Hermes without these names: run it stock
     print("wam: hermes backup runs stock (%s)" % _e, file=_s.stderr)
-# The other half of the deferred run (#771): with WAM_BACKUP_SNAPSHOT_DBS=1 this run only snapshots the databases
-# named on stdin ({"dir": D, "dbs": [[src, name], ...]}) with the same one-step copy, prints the result and exits
-# before Hermes' own main. A database deleted since is reported "gone".
-if _o.environ.get("WAM_BACKUP_SNAPSHOT_DBS") == "1":
-    import json as _j
-    _req, _res = _j.loads(_s.stdin.read()), {}
-    for _src, _name in _req["dbs"]:
-        _dst = _P(_req["dir"]) / _name
-        if not _o.path.exists(_src):
-            _res[_name] = "gone"
-            continue
-        if not callable(getattr(_hb, "_safe_copy_db", None)) or not _hb._safe_copy_db(_P(_src), _dst):
-            print(_j.dumps({"ok": False, "failed": _src}))
-            _s.exit(1)
-        _o.chmod(_dst, 0o644)              # read by wam; the work folder itself stays the box owner's, 0700
-        _res[_name] = "ok"
-    print(_j.dumps({"ok": True, "dbs": _res}))
+# The other half of the deferred run (#771, #1492): with WAM_BACKUP_STREAM_DBS=[[src, name], ...] this run reads
+# the databases a deferred backup named straight into wam's stream, with no copy on disk, and exits before Hermes'
+# own main. Each database gets one read transaction, opened now and held until its pages are sent, so its size is
+# known before the zip starts and its pages are those of one commit. Rollback-journal mode: the shared lock keeps
+# the file as it was. WAL mode: the committed WAL frames are read now (checksums checked; past
+# WAM_BACKUP_STREAM_MEM bytes they go to an unlinked file in WAM_BACKUP_STREAM_DIR) and every other page comes from
+# the database file, which nobody may write while the read lock is held (a checkpoint only copies frames up to the
+# oldest reader's, and those pages come from the frames). Prints `wam-stream {name: {"size", "wal"} | "gone"}`, then
+# sends each database asked for on stdin (one name per line) as exactly `size` bytes.
+if _o.environ.get("WAM_BACKUP_STREAM_DBS"):
+    import json as _j, struct as _st, tempfile as _tf
+    _out = _s.stdout.buffer
+    _s.stdout = _s.stderr                  # nothing else may write into the byte stream
+    _mem = int(_o.environ.get("WAM_BACKUP_STREAM_MEM") or (256 << 20))
+
+    class _Pages:
+        # WAL pages by page number: the committed ones, and those of the transaction being read (staged until its
+        # commit frame). Both share one memory budget; past it, pages go to an unlinked file in the work folder.
+        def __init__(self, psz):
+            self.psz, self.mem, self.at, self.pmem, self.pat, self.used, self.f = psz, {}, {}, {}, {}, 0, None
+
+        def _drop(self, pg, mem, at):
+            old = mem.pop(pg, None)
+            self.used -= len(old) if old is not None else 0
+            at.pop(pg, None)
+
+        def stage(self, pg, data):
+            self._drop(pg, self.pmem, self.pat)
+            if self.used + len(data) <= _mem:
+                self.pmem[pg] = data
+                self.used += len(data)
+                return
+            if self.f is None:
+                self.f = _tf.TemporaryFile(dir=_o.environ.get("WAM_BACKUP_STREAM_DIR") or None)
+            self.f.seek(0, 2)
+            self.pat[pg] = self.f.tell()
+            self.f.write(data)
+
+        def commit(self):
+            for pg, d in self.pmem.items():
+                self._drop(pg, self.mem, self.at)
+                self.mem[pg] = d
+            for pg, off in self.pat.items():
+                self._drop(pg, self.mem, self.at)
+                self.at[pg] = off
+            self.pmem, self.pat = {}, {}
+
+        def get(self, pg):
+            if pg in self.mem:
+                return self.mem[pg]
+            if pg in self.at:
+                self.f.seek(self.at[pg])
+                return self.f.read(self.psz)
+            return None
+
+        def close(self):
+            if self.f is not None:
+                self.f.close()
+
+    def _wal_into(path, psz, pages):
+        # the frames of committed transactions, in order; returns the database size in pages after the last one
+        try:
+            f = open(path, "rb")
+        except FileNotFoundError:
+            return 0
+        with f:
+            hdr = f.read(32)
+            if len(hdr) < 32:
+                return 0
+            magic, _v, wpsz, _cp, salt1, salt2, h1, h2 = _st.unpack(">8I", hdr)
+            if magic not in (0x377F0682, 0x377F0683) or wpsz != psz:
+                return 0
+            order = ">" if magic & 1 else "<"
+
+            def _ck(data, a, b):
+                w = _st.unpack("%s%dI" % (order, len(data) // 4), data)
+                for i in range(0, len(w), 2):
+                    a = (a + w[i] + b) & 0xFFFFFFFF
+                    b = (b + w[i + 1] + a) & 0xFFFFFFFF
+                return a, b
+            a, b = _ck(hdr[:24], 0, 0)
+            if (a, b) != (h1, h2):
+                return 0
+            size = 0
+            while True:
+                fr = f.read(24 + psz)
+                if len(fr) < 24 + psz:
+                    break
+                pg, commit, s1, s2, c1, c2 = _st.unpack(">6I", fr[:24])
+                if (s1, s2) != (salt1, salt2) or not pg:
+                    break
+                a, b = _ck(fr[:8] + fr[24:], a, b)
+                if (a, b) != (c1, c2):
+                    break
+                pages.stage(pg, fr[24:])
+                if commit:
+                    pages.commit()
+                    size = commit
+            return size
+
+    class _Snap:
+        def __init__(self, src):
+            self.src, self.pages = src, None
+            self.con = _sq.connect(_P(src).resolve().as_uri() + "?mode=ro", uri=True, timeout=60,
+                                   isolation_level=None)
+            try:
+                self.con.execute("begin")
+                self.con.execute("select count(*) from sqlite_master").fetchone()     # the read lock, held from here
+                self.wal = str(self.con.execute("pragma journal_mode").fetchone()[0]).lower() == "wal"
+                self.psz = int(self.con.execute("pragma page_size").fetchone()[0])
+                self.n = int(self.con.execute("pragma page_count").fetchone()[0])
+                self.f = open(src, "rb")
+                if self.wal:
+                    self.pages = _Pages(self.psz)
+                    self.n = _wal_into(src + "-wal", self.psz, self.pages) or self.n
+            except BaseException:
+                self.close()
+                raise
+            self.size = self.n * self.psz
+
+        def send(self):
+            pg = 1
+            while pg <= self.n:
+                k = min(256, self.n - pg + 1)
+                self.f.seek((pg - 1) * self.psz)
+                buf = bytearray(self.f.read(k * self.psz))
+                have = len(buf) // self.psz
+                buf[have * self.psz:] = bytes(k * self.psz - have * self.psz)
+                for i in range(k):
+                    d = self.pages.get(pg + i) if self.pages is not None else None
+                    if d is not None:
+                        buf[i * self.psz:(i + 1) * self.psz] = d
+                    elif i >= have:
+                        raise RuntimeError("page %d of %s is in neither the file nor its WAL" % (pg + i, self.src))
+                _out.write(buf)
+                pg += k
+            _out.flush()
+
+        def close(self):
+            for x in (getattr(self, "f", None), self.pages):
+                if x is not None:
+                    x.close()
+            try:
+                self.con.rollback()
+            finally:
+                self.con.close()
+
+    _snaps, _res = {}, {}
+    try:
+        for _src, _name in _j.loads(_o.environ["WAM_BACKUP_STREAM_DBS"]):
+            if not _o.path.exists(_src):
+                _res[_name] = "gone"
+                continue
+            _snaps[_name] = _Snap(_src)
+            _res[_name] = {"size": _snaps[_name].size, "wal": _snaps[_name].wal}
+        _out.write(b"wam-stream " + _j.dumps(_res).encode() + b"\n")
+        _out.flush()
+        while True:
+            _line = _s.stdin.buffer.readline()
+            if not _line:
+                break
+            _name = _line.decode("utf-8", "surrogateescape").strip()
+            _snap = _snaps.pop(_name, None)
+            if _snap is None:
+                raise RuntimeError("no open database named %r" % _name[:80])
+            try:
+                _snap.send()
+            finally:
+                _snap.close()             # a rollback-journal database's writers go on as soon as it is sent
+    except BrokenPipeError:
+        _s.exit(1)
+    except Exception as _e:
+        print("wam: streaming the databases failed: %s" % _e, file=_s.stderr)
+        _s.exit(1)
+    finally:
+        for _snap in _snaps.values():
+            _snap.close()
     _s.exit(0)
 """
 DEFER_DB_MARK = b"wam-defer-db:"          # the comment of a database member HERMES_BACKUP_PATCH deferred
@@ -511,6 +671,106 @@ def hermes_backup_argv(launcher: Path, _depth: int = 0) -> list[str] | None:
         if py:
             return [py, "-c", "import sys\n" + HERMES_BACKUP_PATCH + HERMES_MAIN]
     return None
+
+class DbStream:
+    """One agent's databases read by HERMES_BACKUP_PATCH's stream mode (#1492). `sizes`: {name: {"size", "wal"} |
+    "gone"}; `open(name)` asks the helper for that database and returns a reader of exactly its size."""
+
+    MARK = b"wam-stream "
+
+    def __init__(self, argv: list[str], env: dict, agent_id: str, done=None, gone=None) -> None:
+        import tempfile
+        self.agent_id, self.done, self.gone, self.err = agent_id, done, gone, tempfile.TemporaryFile()
+        try:
+            self.p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.err, env=env)
+        except FileNotFoundError:
+            self._finish()
+            raise HermesError(f"{Path(argv[0]).name} is not installed on this box") from None
+        try:
+            for _ in range(10000):         # whatever Hermes printed while it loaded comes first
+                line = self.p.stdout.readline()
+                if not line or line.startswith(self.MARK):
+                    break
+            if not line.startswith(self.MARK):
+                raise HermesError(f"could not read the databases of agent {agent_id}: {self.stderr()}")
+            self.sizes = json.loads(line[len(self.MARK):])
+        except BaseException:
+            self.close()
+            raise
+
+    def stderr(self) -> str:
+        try:
+            self.p.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            pass
+        self.err.seek(0)
+        return (self.err.read().decode(errors="replace").strip()[-400:]) or "no output"
+
+    def open(self, name: str) -> "_Exact":
+        got = self.sizes.get(name)
+        if not isinstance(got, dict):
+            raise HermesError(f"agent {self.agent_id}: no database {name}")
+        try:
+            self.p.stdin.write(name.encode() + b"\n")
+            self.p.stdin.flush()
+        except OSError:
+            raise HermesError(f"could not read the databases of agent {self.agent_id}: {self.stderr()}") from None
+        return _Exact(self, int(got["size"]))
+
+    def close(self) -> None:
+        """End the helper: no more requests (it exits), and nothing more is read (one stopped mid-stream gets a
+        broken pipe). One that is still there after 30 s is stopped; a container that did not end cleanly is
+        removed (killing the docker client alone would leave it running)."""
+        try:
+            for f in (self.p.stdin, self.p.stdout):
+                try:
+                    f.close()
+                except OSError:
+                    pass
+            try:
+                self.p.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                self.p.terminate()
+                try:
+                    self.p.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    self.p.kill()
+                    self.p.wait()
+            if self.p.returncode and self.gone:
+                try:
+                    self.gone()
+                except (OSError, subprocess.SubprocessError):
+                    pass
+        finally:
+            self._finish()
+
+    def _finish(self) -> None:
+        self.err.close()
+        if self.done:
+            self.done, done = None, self.done
+            done()
+
+
+class _Exact:
+    """Exactly `n` bytes of one database from the helper's stdout. A helper that stops early fails the backup:
+    a database is never padded."""
+
+    def __init__(self, s: DbStream, n: int) -> None:
+        self.s, self.left = s, n
+
+    def read(self, k: int = -1) -> bytes:
+        if self.left <= 0:
+            return b""
+        k = self.left if k is None or k < 0 else min(k, self.left)
+        b = self.s.p.stdout.read(k)
+        if len(b) < k:
+            raise HermesError(f"reading the databases of agent {self.s.agent_id} stopped: {self.s.stderr()}")
+        self.left -= len(b)
+        return b
+
+    def close(self) -> None:
+        pass
+
 
 class HermesRunner:
     """Runs stock Hermes for one agent. Container agents: `docker run` of the agent app's own image with the home
@@ -691,18 +951,24 @@ class HermesRunner:
                               f"host user; give the home an owner inside the map (the owner or their subordinate ids)")
         return u, g
 
-    def _docker(self, agent: Agent, entry: str, args: list[str], mounts: list[tuple[Path, str, bool]],
-                stdin: str | None = None, timeout: int = 3600, env: dict | None = None) -> str:
+    def _docker_argv(self, agent: Agent, entry: str, args: list[str], mounts: list[tuple[Path, str, bool]],
+                     env: dict | None = None, name: str | None = None) -> list[str]:
         st = datafs.stat(agent.home)
         uid, gid = self.container_owner(st.st_uid, st.st_gid)
-        cmd = [*docker(self.box.child_env), "run", "--rm", "-i", "--network", "none", "-u", f"{uid}:{gid}",
-               "-e", "HERMES_HOME=/opt/data", "-e", "HOME=/opt/data", "-v", f"{agent.home}:/opt/data"]
+        # --log-driver none: Docker's default json-file logger would write everything the helper prints (a
+        # database's pages, #1492) to /var/lib/docker on the box's disk as well
+        cmd = [*docker(self.box.child_env), "run", "--rm", "-i", "--log-driver", "none", "--network", "none",
+               "-u", f"{uid}:{gid}", "-e", "HERMES_HOME=/opt/data", "-e", "HOME=/opt/data",
+               "-v", f"{agent.home}:/opt/data", *(["--name", name] if name else [])]
         for k, v in (env or {}).items():
             cmd += ["-e", f"{k}={v}"]
         for src, dst, ro in mounts:
             cmd += ["-v", f"{src}:{dst}" + (":ro" if ro else "")]
-        cmd += ["--entrypoint", entry, self.image(agent), *args]
-        return self._run(cmd, stdin=stdin, timeout=timeout)
+        return cmd + ["--entrypoint", entry, self.image(agent), *args]
+
+    def _docker(self, agent: Agent, entry: str, args: list[str], mounts: list[tuple[Path, str, bool]],
+                stdin: str | None = None, timeout: int = 3600, env: dict | None = None) -> str:
+        return self._run(self._docker_argv(agent, entry, args, mounts, env), stdin=stdin, timeout=timeout)
 
     # ---- host agent
     def host_binary(self) -> str:
@@ -734,8 +1000,8 @@ class HermesRunner:
     # ---- the three operations
     def backup(self, agent: Agent, out_zip: Path, defer_dbs: bool = False, defer_files: int | None = None) -> None:
         """Stock `hermes backup` (SQLite backup API, Hermes' own excludes) into out_zip. defer_dbs: each SQLite
-        database becomes an empty member whose comment names it (DEFER_DB_MARK), for `snapshot_dbs` to copy just
-        before the zip is streamed (#771); with defer_files too, so does each other file of at least that many bytes
+        database becomes an empty member whose comment names it (DEFER_DB_MARK), for `stream_dbs` to read straight
+        into the stream (#771, #1492); with defer_files too, so does each other file of at least that many bytes
         (DEFER_FILE_MARK), read from the home as it streams (#960). A Hermes the patch does not fit backs them up
         as usual."""
         out_zip.parent.mkdir(parents=True, exist_ok=True)
@@ -760,34 +1026,36 @@ class HermesRunner:
         if not out_zip.is_file():
             raise HermesError(f"hermes backup wrote no archive for agent {agent.id}")
 
-    def snapshot_dbs(self, agent: Agent, dbs: list[tuple[str, str]], work: Path) -> dict[str, str]:
-        """Consistent copies of the databases a deferred backup named ([(path in the agent's runtime, file name in
-        work)]), made by the agent's own Hermes Python as the home's owner. Returns {name: "ok" | "gone"}."""
-        req = json.dumps({"dir": str(work) if agent.runtime == "host" else "/work", "dbs": [list(d) for d in dbs]})
-        snap = {"WAM_BACKUP_SNAPSHOT_DBS": "1"}
+    def stream_dbs(self, agent: Agent, dbs: list[tuple[str, str]], work: Path) -> "DbStream":
+        """Read the databases a deferred backup named ([(path in the agent's runtime, name)]) straight into the
+        backup (#1492): the agent's own Hermes Python, as the home's owner, holds one read transaction per database
+        and sends its pages when asked. Nothing is copied to disk (a WAL past 256 MB spills into an unlinked file in
+        `work`). The returned DbStream gives each database's size (or "gone") and opens it; close() ends it."""
+        req = {"WAM_BACKUP_STREAM_DBS": json.dumps([list(d) for d in dbs])}
         if agent.runtime == "host":
             # the same patched launcher as the backup (only that one can have deferred anything)
             argv = hermes_backup_argv(Path(self.host_binary()).resolve())
             if not argv:
-                raise HermesError(f"cannot run the host Hermes to snapshot the databases of agent {agent.id}")
-            out = self._run(argv, env={**self._host_env(agent), **snap}, stdin=req, timeout=4 * 3600)
-        else:
-            os.chmod(work, 0o777)
-            try:
-                out = self._docker(agent, self.IMAGE_PYTHON, ["-c", "import sys\n" + HERMES_BACKUP_PATCH + HERMES_MAIN],
-                                   [(work, "/work", False)], stdin=req, timeout=4 * 3600, env=snap)
-            finally:
-                os.chmod(work, 0o700)
-        res = {}
-        for line in reversed((out or "").strip().splitlines()):
-            try:
-                res = json.loads(line)
-                break
-            except ValueError:
-                continue
-        if not res.get("ok") or not isinstance(res.get("dbs"), dict):
-            raise HermesError(f"could not snapshot the databases of agent {agent.id}")
-        return res["dbs"]
+                raise HermesError(f"cannot run the host Hermes to read the databases of agent {agent.id}")
+            env = child_env({**self._host_env(agent), **req, "WAM_BACKUP_STREAM_DIR": str(work)})
+            return DbStream(argv, env, agent.id)
+        os.chmod(work, 0o777)                  # the one-off container (the home's owner) may spill a big WAL there
+        name = f"wam-backup-dbs-{os.getpid()}-{os.urandom(4).hex()}"
+
+        def done() -> None:
+            os.chmod(work, 0o700)
+        try:
+            code = "import sys\n" + HERMES_BACKUP_PATCH + HERMES_MAIN
+            argv = self._docker_argv(agent, self.IMAGE_PYTHON, ["-c", code], [(work, "/work", False)],
+                                     env={**req, "WAM_BACKUP_STREAM_DIR": "/work"}, name=name)
+            # a helper that did not end by itself (the run stopped mid-stream) is removed, never left reading
+            return DbStream(argv, child_env(self.box.env), agent.id, done=done,
+                            gone=lambda: subprocess.run([*docker(self.box.child_env), "rm", "-f", name],
+                                                        capture_output=True, timeout=60, env=self.box.child_env,
+                                                        stdin=subprocess.DEVNULL))
+        except BaseException:
+            os.chmod(work, 0o700)
+            raise
 
     def import_zip(self, agent: Agent, zip_path: Path) -> None:
         """Stock `hermes import --force` of zip_path into the agent's home."""

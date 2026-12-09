@@ -28,7 +28,7 @@ def denied_host(monkeypatch):
     def popen(cmd, **kw):
         if '--entrypoint' in cmd and cmd[cmd.index('--entrypoint') + 1] == 'node':
             launches.append(cmd)
-            assert cmd[:8] == ['docker', 'run', '--rm', '-i', '--network', 'none', '-u', '0:0']
+            assert cmd[:10] == ['docker', 'run', '--rm', '-i', '--log-driver', 'none', '--network', 'none', '-u', '0:0']
             assert cmd.count('-v') == 1  # cross-bind rename would be EXDEV on Linux
             assert not any('docker.sock' in arg for arg in cmd)
             assert 'WIZARD_BACKUP_KEY' not in kw['env']

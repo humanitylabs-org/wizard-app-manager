@@ -41,6 +41,7 @@ from .box import (DEFER_DB_MARK, DEFER_FILE_MARK, DEFER_FILES_MIN, MAIN_AGENT, A
                   skip_home_entry)
 
 MARGIN = 256 << 20
+INDEX_ENTRY = 400      # bytes a named (not copied) file takes in the streamed run's zip: headers and its home path
 
 
 class ExportError(RuntimeError):
@@ -188,11 +189,13 @@ def _emit_app_archive(box: Box, bw, app_id: str, urn: str, info: dict, vols: lis
 
 def _stream_agent_zip(box: Box, bw, a: Agent, z: Path, work: Path) -> None:
     """Stream one agent's archive into the bundle as a stored zip, without its per-machine entries, built while it
-    streams (#771). A database the deferred `hermes backup` only named is snapshotted now, read straight into the
-    stream and deleted: the work folder holds one agent's databases at a time and never a second copy of them."""
+    streams (#771). `hermes backup` only named its files and databases (#960, #1492): each file is read from the
+    agent's home and each database straight from the agent's own Hermes Python (one read transaction each, no copy
+    on disk) when the stream reaches it. Order: rollback-journal databases first (their writers wait for the read
+    lock), then the small files (read soon after their size is taken), the WAL databases, the big files."""
     drop = agentlib.export_drop(z)
     zin = zipfile.ZipFile(z)
-    snaps: list[Path] = []
+    dbs = None
     try:
         infos = [i for i in zin.infolist() if not (drop and drop(i.filename))]
         deferred = {}
@@ -201,20 +204,19 @@ def _stream_agent_zip(box: Box, bw, a: Agent, z: Path, work: Path) -> None:
                 src = i.comment[len(DEFER_DB_MARK):].decode("utf-8", "surrogateescape")
                 if not src.endswith(".db"):
                     raise ExportError(f"agent {a.id}: unexpected database entry {i.filename[:120]}")
-                deferred[i.filename] = (src, f"agent-{a.id}-db{len(deferred)}.db")
-        done = {}
+                deferred[i.filename] = (src, f"db{len(deferred)}")
         if deferred:
-            log(f"agent {a.id}: snapshotting {len(deferred)} database(s)")
-            snaps = [work / name for _src, name in deferred.values()]
+            log(f"agent {a.id}: reading {len(deferred)} database(s) straight into the backup")
             try:
-                done = box.runner.snapshot_dbs(a, list(deferred.values()), work)
+                dbs = box.runner.stream_dbs(a, list(deferred.values()), work)
             except HermesError as e:
                 raise ExportError(f"agent {a.id}: {e}") from None
         entries = []
         for i in infos:
             e = bundle.ZipEntry(i.filename, i.date_time, i.external_attr, i.create_system)
+            rank = 1
             if i.comment.startswith(DEFER_FILE_MARK) and not i.is_dir():
-                # a big file `hermes backup` only named (#960): read from the agent's home as it streams
+                # a file `hermes backup` only named (#960, #1492): read from the agent's home as it streams
                 p = _home_file(a, i.comment[len(DEFER_FILE_MARK):].decode("utf-8", "surrogateescape"))
                 try:
                     st = datafs.lstat(p)
@@ -225,25 +227,28 @@ def _stream_agent_zip(box: Box, bw, a: Agent, z: Path, work: Path) -> None:
                     continue
                 name = f"agents/{a.id}/hermes-backup.zip:{i.filename}"
                 e.size, e.open = st.st_size, (lambda p=p, n=st.st_size, name=name: _Exactly(p, n, bw.changed, name))
+                rank = 1 if st.st_size < DEFER_FILES_MIN else 3
             elif i.filename in deferred:
                 name = deferred[i.filename][1]
-                if done.get(name) == "gone":
+                got = dbs.sizes.get(name)
+                if got == "gone":
                     continue                       # deleted since `hermes backup` listed it: nothing to keep
-                if done.get(name) != "ok":
+                if not isinstance(got, dict):
                     raise ExportError(f"agent {a.id}: no snapshot of {i.filename[:120]}")
-                p = work / name
-                e.size, e.open = datafs.stat(p).st_size, (lambda p=p: datafs.open(p, "rb"))
+                e.size, e.open = int(got["size"]), (lambda name=name: dbs.open(name))
+                rank = 2 if got.get("wal") else 0
             elif not i.is_dir():
                 e.size, e.open = i.file_size, (lambda i=i: zin.open(i))
-            entries.append(e)
+            entries.append((rank, e))
+        entries.sort(key=lambda x: x[0])           # stable: Hermes' own order within each group
         try:
-            bw.add_stored_zip(f"agents/{a.id}/hermes-backup.zip", entries)
-        except (ValueError, zipfile.BadZipFile) as e:
+            bw.add_stored_zip(f"agents/{a.id}/hermes-backup.zip", [e for _r, e in entries])
+        except (ValueError, zipfile.BadZipFile, HermesError) as e:
             raise ExportError(f"agent {a.id}: {e}") from None
     finally:
         zin.close()
-        for p in snaps:
-            p.unlink(missing_ok=True)
+        if dbs is not None:
+            dbs.close()
         z.unlink(missing_ok=True)
 
 
@@ -300,9 +305,10 @@ class _Exactly:
 def _agent_sizes(home: Path) -> dict:
     """One walk of what `hermes backup` reads in an agent home; the folders it skips (__pycache__, .git, ...) are
     never entered, and an entry that cannot be looked at is passed over (an estimate, #960). raw: all of it;
-    kept: what the backup keeps of it (no per-machine entries); dbs: its SQLite databases; small: its other files
-    under DEFER_FILES_MIN, the only ones a streamed run writes to the work folder."""
-    out = dict.fromkeys(("raw", "kept", "dbs", "small"), 0)
+    kept: what the backup keeps of it (no per-machine entries); dbs: its SQLite databases and their WAL files;
+    wal: the WAL files alone (a streamed run may spill one agent's into the work folder); index: the zip a streamed
+    run writes to the work folder, which names every file and holds none (#1492)."""
+    out = dict.fromkeys(("raw", "kept", "dbs", "wal", "index"), 0)
     home = Path(home)
     if not home.is_dir():
         return out
@@ -321,12 +327,13 @@ def _agent_sizes(home: Path) -> dict:
                 continue
             n = st.st_size
             out["raw"] += n
+            out["index"] += INDEX_ENTRY + 3 * len(rel.encode("utf-8", "surrogateescape"))
             if not _agent_skip(rel, False):
                 out["kept"] += n
             if rel.endswith((".db", ".db-wal")):
                 out["dbs"] += n
-            elif n < DEFER_FILES_MIN:
-                out["small"] += n
+            if rel.endswith(".db-wal"):
+                out["wal"] += n
     return out
 
 
@@ -446,9 +453,9 @@ def export(box: Box, out: Path | None = None, *, keys: fmt.Keys | None = None, p
             z = work / f"agent-{a.id}.zip"
             log(f"agent {a.id}: hermes backup")
             try:
-                # a stream leaves the databases out here and snapshots them when the agent streams (#771)
+                # a stream names the databases and files here and reads them when the agent streams (#771, #1492)
                 if plain_stream is not None:
-                    box.runner.backup(a, z, defer_dbs=True, defer_files=DEFER_FILES_MIN)
+                    box.runner.backup(a, z, defer_dbs=True, defer_files=0)   # every file named, none copied
                 else:
                     box.runner.backup(a, z)
             except HermesError as e:
@@ -627,11 +634,11 @@ def _app_sizes(box: Box, installed: dict, agent_urns: set) -> list[int]:
 
 
 def _stream_need(agents: list[Agent], sizes: dict, app_sizes: list[int]) -> int:
-    """Work folder a streamed run needs (#771, #960): every agent's small files in its zip, then, one agent at a
-    time, that agent's database snapshots while it streams (its big files are read straight from its home); the
-    app archives come after, one at a time."""
-    return (sum(sizes[a.id]["small"] for a in agents)
-            + max(max((sizes[a.id]["dbs"] for a in agents), default=0), max(app_sizes, default=0)) + MARGIN)
+    """Work folder a streamed run needs (#771, #960, #1492): every agent's zip that names its files, then, one agent
+    at a time, at most its WAL files (frames past what the stream helper keeps in memory; the databases and files
+    themselves are read straight into the stream); the app archives come after, one at a time."""
+    return (sum(sizes[a.id]["index"] for a in agents)
+            + max(max((sizes[a.id]["wal"] for a in agents), default=0), max(app_sizes, default=0)) + MARGIN)
 
 
 def _room(box: Box, agents: list[Agent], sizes: dict, app_sizes: list[int]) -> dict:

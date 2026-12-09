@@ -1,6 +1,6 @@
-"""#771: a scheduled run streams each agent's archive into restic. Its SQLite databases are snapshotted just before
-the agent streams and read straight into a stored zip built on the fly, so the work folder never holds a second
-uncompressed copy: peak extra disk is about one agent's databases, not ~2x state.db."""
+"""#771, #1492: a scheduled run streams each agent's archive into restic. Its SQLite databases are read straight
+into a stored zip built on the fly (one read transaction each), so the work folder never holds a copy of them:
+peak extra disk does not grow with state.db."""
 import io
 import json
 import os
@@ -96,13 +96,18 @@ def test_patch_defers_databases_and_snapshot_script_copies_them(tmp_path):
     out2 = tmp_path / "work" / "b.zip"
     assert subprocess.run([sys.executable, "-c", code, "backup", "-o", str(out2)], env=env).returncode == 0
     assert zipfile.ZipFile(out2).getinfo("state.db").file_size > 0
-    # the snapshot run (it exits before Hermes' main): a consistent copy, a gone database reported, not an error
-    req = {"dir": str(out.parent), "dbs": [[str(home / "state.db"), "s0.db"], [str(home / "gone.db"), "s1.db"]]}
-    r = subprocess.run([sys.executable, "-c", code, "backup"], env={**env, "WAM_BACKUP_SNAPSHOT_DBS": "1"},
-                       input=json.dumps(req), capture_output=True, text=True)
+    # the stream run (it exits before Hermes' main, #1492): the database's pages, a gone database reported, not an
+    # error, and nothing written beside the zip
+    req = [[str(home / "state.db"), "db0"], [str(home / "gone.db"), "db1"]]
+    r = subprocess.run([sys.executable, "-c", code, "backup"], env={**env, "WAM_BACKUP_STREAM_DBS": json.dumps(req),
+                                                                    "WAM_BACKUP_STREAM_DIR": str(out.parent)},
+                       input=b"db0\n", capture_output=True)
     assert r.returncode == 0, r.stderr
-    assert json.loads(r.stdout.strip().splitlines()[-1]) == {"ok": True, "dbs": {"s0.db": "ok", "s1.db": "gone"}}
-    assert sqlite3.connect(out.parent / "s0.db").execute("select count(*) from sessions").fetchone()[0] == 50
+    head, _, pages = r.stdout.partition(b"\n")
+    assert json.loads(head[len(b"wam-stream "):]) == {"db0": {"size": len(pages), "wal": True}, "db1": "gone"}
+    (tmp_path / "restored.db").write_bytes(pages)
+    assert sqlite3.connect(tmp_path / "restored.db").execute("select count(*) from sessions").fetchone()[0] == 50
+    assert sorted(p.name for p in out.parent.iterdir()) == ["a.zip", "b.zip"]
 
 
 @pytest.fixture
@@ -140,7 +145,7 @@ class _Watch(io.BytesIO):
         self.t.join()
 
 
-def test_scheduled_stream_snapshots_each_agents_databases_just_in_time(old, monkeypatch):
+def test_scheduled_stream_reads_each_agents_databases_straight_into_it(old, monkeypatch):
     home = old.home / "agents/research/home"
     (home / "state.db").unlink()
     _db(home / "state.db", 3000, 1500)                   # ~9 MB of history
@@ -150,14 +155,14 @@ def test_scheduled_stream_snapshots_each_agents_databases_just_in_time(old, monk
     monkeypatch.setattr(capture, "need_space", lambda *a, **k: None)
     snaps = []
     box = old.box()
-    real = box.runner.snapshot_dbs
+    real = box.runner.stream_dbs
 
-    def snapshot(a, dbs, work):
-        res = real(a, dbs, work)
-        snaps.append((a.id, sum((Path(work) / n).stat().st_size for _s, n in dbs if res[n] == "ok"),
+    def stream(a, dbs, work):
+        s = real(a, dbs, work)
+        snaps.append((a.id, sum(v["size"] for v in s.sizes.values() if isinstance(v, dict)),
                       sum(p.stat().st_size for p in Path(work).rglob("*") if p.is_file())))
-        return res
-    monkeypatch.setattr(box.runner, "snapshot_dbs", snapshot)
+        return s
+    monkeypatch.setattr(box.runner, "stream_dbs", stream)
     stream = _Watch(box)
     try:
         res = capture.export(box, plain_stream=stream)
@@ -173,15 +178,18 @@ def test_scheduled_stream_snapshots_each_agents_databases_just_in_time(old, monk
     got = Path(old.base) / "restored.db"
     got.write_bytes(z.read("state.db"))
     assert sqlite3.connect(got).execute("select count(*) from sessions").fetchone()[0] == 3000
-    # both agents' databases were snapshotted only when their turn came, and the work folder never held more
-    # than the agent's database snapshot plus the small database-free zips
+    # both agents' databases were read when their turn came, and the work folder never held a copy of one: only
+    # the small zips that name the agents' files (#1492)
     assert sorted(s[0] for s in snaps) == ["hermes", "research"]
     research = [s for s in snaps if s[0] == "research"][0]
-    assert research[2] <= research[1] + (1 << 20)
-    assert stream.peak <= 1.1 * db_size, (stream.peak, db_size)
+    assert research[1] >= db_size and research[2] < 1 << 20
+    assert stream.peak < 1 << 20, (stream.peak, db_size)
     # the container agents ran the patched backup with the databases deferred
     runs = [x["argv"] for x in old.tool_calls() if x["tool"] == "docker" and x["argv"][0] == "run"]
     assert any("WAM_BACKUP_DEFER_DBS=1" in a for a in runs)
+    # the database pages come out on the helper's stdout: Docker must not also log them to its own disk (#1492)
+    streams = [a for a in runs if any(x.startswith("WAM_BACKUP_STREAM_DBS=") for x in a)]
+    assert streams and all(a[a.index("--log-driver") + 1] == "none" for a in streams)
     assert not Path(box.work_dir()).exists() or not list(Path(box.work_dir()).rglob("*.db"))
 
 
@@ -191,7 +199,7 @@ def test_stream_falls_back_when_hermes_keeps_the_databases(old, monkeypatch):
     box = old.box()
     real = box.runner.backup
     monkeypatch.setattr(box.runner, "backup", lambda a, z, defer_dbs=False, defer_files=None: real(a, z))
-    monkeypatch.setattr(box.runner, "snapshot_dbs", lambda *a: pytest.fail("nothing was deferred"))
+    monkeypatch.setattr(box.runner, "stream_dbs", lambda *a: pytest.fail("nothing was deferred"))
     stream = io.BytesIO()
     assert capture.export(box, plain_stream=stream)["ok"]
     with tarfile.open(fileobj=io.BytesIO(stream.getvalue()), mode="r:") as t:

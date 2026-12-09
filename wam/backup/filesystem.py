@@ -124,7 +124,9 @@ class Access:
         if path is not None and not self.owns(path):
             raise PermissionError(f"outside container-owned backup roots: {path}")
         if self.proc is None:
-            cmd = [*docker(self.box.child_env), 'run', '--rm', '-i', '--network', 'none', '-u', '0:0']
+            # file contents come back on stdout: never into Docker's json-file log as well (#1492)
+            cmd = [*docker(self.box.child_env), 'run', '--rm', '-i', '--log-driver', 'none', '--network', 'none',
+                   '-u', '0:0']
             # Atomic set-aside/Undo renames must remain within ONE bind mount:
             # separate app-data/home binds return EXDEV even on one host fs.
             common = HostPath(os.path.commonpath((self.box.runtipi_root, self.box.home)))
