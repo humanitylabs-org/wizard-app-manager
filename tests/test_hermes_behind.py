@@ -15,6 +15,11 @@ from wam import hermes_behind, hermes_update, updates
 REPO = Path(__file__).resolve().parent.parent
 RELEASE = (REPO / "releases/latest").read_text().strip()
 DOC = json.loads((REPO / f"releases/{RELEASE}.json").read_text())
+# The box's release pins exactly the lock, like every cut does (#1235: right after a lock move the newest mirrored
+# release can still pin the replaced engine until the train cuts one on the new lock).
+LOCK = json.loads((REPO / "releases/hermes-lock.json").read_text())
+DOC["hermes"] = LOCK["hermes"]
+DOC["default_apps"]["agent"] = {**DOC["default_apps"]["agent"], **LOCK["agent_recipe"]}
 PIN = DOC["hermes"]
 AGENT = DOC["default_apps"]["agent"]
 
@@ -24,8 +29,11 @@ def box(tmp_path, monkeypatch):
     h = tmp_path / "wos"
     h.mkdir()
     (h / "release.json").write_text(json.dumps({"release": RELEASE, "status": "pinned"}))
+    rel = tmp_path / "releases"
+    rel.mkdir()
+    (rel / f"{RELEASE}.json").write_text(json.dumps(DOC))
     monkeypatch.setenv("WIZARD_OS_HOME", str(h))
-    monkeypatch.setenv("WIZARD_RELEASE_BASE", (REPO / "releases").as_uri())
+    monkeypatch.setenv("WIZARD_RELEASE_BASE", rel.as_uri())
     monkeypatch.delenv("WIZARD_HERMES_PROMOTION", raising=False)
     return h
 
