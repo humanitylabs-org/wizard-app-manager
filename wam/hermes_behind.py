@@ -207,11 +207,12 @@ def tell_once(home: Path | None, st: dict, notify=None) -> str:
             return "cleared"
         return "nothing"
     to = (st.get("move_to") or {}).get("tag")
+    tested = (st.get("move_to") or {}).get("recipe") or to   # the hermes-agent app: its recipe version
     key = f"{st.get('running_version') or '?'}->{to}"
     if told.get("told") == key:
         return "already told"
     have = st.get("running_version") or "an older version"
-    msg = (f"Your Wizard's Hermes runs {have}; the version WizardOS tested is {to}. "
+    msg = (f"Your Wizard's Hermes runs {have}; the version WizardOS tested is {tested}. "
            + ("Open Settings › About & updates and tap Update to move it to exactly that version."
               if st.get("can_update") else (st.get("why_not") or "")))
     base = backup_health._base_url(h)
