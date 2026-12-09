@@ -1,0 +1,16 @@
+{
+  "version": "0.3.725",
+  "latest_since": "2026-12-09T03:35:04Z",
+  "promoted_at": "2026-12-09T04:05:14Z",
+  "upgrade_test": {
+    "from": "0.3.724",
+    "to": "0.3.725",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.725.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (none: forced proof run). Installed upgrade 0.3.724 -> 0.3.725 passed on a disposable KVM guest (public os.sh): 229 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#2646 [feature] Phone sheet: three collapsing steps (Sign in to Tailscale, Get the companion app; wizard-setup#5 [feature] Setup page: Tailscale card words, time-left rule (a few minutes / about N min / . Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
