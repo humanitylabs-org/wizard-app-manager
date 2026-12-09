@@ -4507,3 +4507,8 @@ Fast-tracked as **feature** after 0h 28m on For testers (2026-12-09T05:29:14Z �
 Canonical: wizard-os releases/0.3.727.json (release train). SHA256: `8017ba0884f46455c3a7f2a674b2134ea76738230c5067dac4d3803130b433a5`.
 Latest 0.3.726 with Wizard UX ae7c5a8b -> 6c4c1d62, Agent Service 502fe394 -> 036d635d, App Manager ad7cc4a0 -> ec3972c8, Setup page d56b0356 -> 4ee4a85d. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2652 Recommended fix: Save on a photo in the Android app puts it in Gallery and says when it co; humanitylabs-org/wizard-ux#2654 Recommended fix: Look up accepts the server-picked fast model and shows what is missing; humanitylabs-org/wizard-agent-service#886 Recommended fix: Look up answers through the owner's own Claude or ChatGPT connection; humanitylabs-org/wizard-app-manager#1494 Recommended fix: the nightly backup no longer needs free disk the size of the agent's hist. Stable stays 0.3.725 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.727
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1492 (release train). `releases/stable` → 0.3.727; `promotions/0.3.727.json` sha256 `3e7dd360b0b86336916a1dc51c9a2c899a28232b63d1dc3d95a8534513e4d842`.
+Fast-tracked as **feature** after 0h 47m on For testers (2026-12-09T09:09:46Z → 2026-12-09T09:57:43Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.727.json`. Installed upgrade 0.3.725 → 0.3.727 passed: wizard-os docs/acceptance/promote-0.3.727.md.
