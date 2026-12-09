@@ -39,7 +39,8 @@
         "commit": "caafe5389ae585ef77387a962aee05b1bcf17029",
         "image": {
           "ref": "docker.io/nousresearch/hermes-agent:v0.23.3",
-          "digest": "sha256:3e9fe4c6ef36490f43aa0d0d80f9df64e9c92a576eee3042f1a97c8813c05355"
+          "digest": "sha256:3e9fe4c6ef36490f43aa0d0d80f9df64e9c92a576eee3042f1a97c8813c05355",
+          "commit": "caafe5389ae585ef77387a962aee05b1bcf17029"
         }
       },
       "agent_recipe": {
