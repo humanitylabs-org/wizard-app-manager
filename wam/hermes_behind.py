@@ -1,8 +1,7 @@
 """Tell the owner when this box's Hermes is behind its release's Hermes pin, with a one-tap update (wizard-os#1485).
 
 The shared Hermes lock only decides what new installs and explicit updates get; nothing told an owner that the
-box's engine had stayed behind the pin. Behind the box switch `wizard/hermes-behind-pin` (off by default; off = no
-change from today: the fields below are only read by the shell while the switch is on, and the action refuses):
+box's engine had stayed behind the pin. On for everyone (James said yes at show-and-tell, 9 Dec 2026):
 
   status(home)   `hermes_update.status` plus, for every install type, `behind` (the running engine is older than the
                  release pin), `move_to` ({tag, commit}: exactly the pin, never newer), `can_update` (the one tap can
@@ -33,17 +32,11 @@ from pathlib import Path
 
 from . import hermes_update, updates
 
-SWITCH = "wizard/hermes-behind-pin"
 STATE = "hermes-behind.json"
 NOTE_TITLE = "Hermes is behind the tested version"
 VIEW = "/wizard-os-home/?view=updates"
 UNIT = "wizard-os-hermes-catch-up"
 APP = "hermes-agent"
-
-
-def switch_on(home: Path | None = None) -> bool:
-    from . import feature_switches
-    return feature_switches.is_on(SWITCH, home, timeout=4)
 
 
 def _release(home: Path, base: str | None) -> dict | None:
@@ -225,11 +218,9 @@ def tell_once(home: Path | None, st: dict, notify=None) -> str:
     return "told"
 
 
-def after_read(home: Path | None, st: dict, on=None) -> str:
-    """After the shell read the update status: with the switch on, tell the owner once (best effort)."""
+def after_read(home: Path | None, st: dict) -> str:
+    """After the shell read the update status: tell the owner once (best effort)."""
     try:
-        if not (on or switch_on)(home):
-            return "off"
         return tell_once(home, st)
     except Exception as exc:  # noqa: BLE001 - a notice must never break the status read
         print(f"note: Hermes notice not sent: {exc}", file=sys.stderr)
