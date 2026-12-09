@@ -4571,3 +4571,9 @@ Fast-tracked as **feature** after 1h 21m on For testers (2026-12-09T17:31:03Z â†
 Canonical: wizard-os releases/0.3.736.json (release train). SHA256: `3132598f7a866703ef5cf8df51fb22a330522cc834ccce41df95f3f384d4a1c3`.
 Latest 0.3.735 with Wizard UX 6b2a6650 -> e9adf82a, Agent Service cb91db05 -> 0fb9287f. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2710 Switch-default: one app frame is on for everyone; humanitylabs-org/wizard-agent-service#900 Recommended fix: Working rows are timed and previewed by the owner's newest message; humanitylabs-org/wizard-agent-service#903 Recommended fix: Catch me up retries the chat listing after a transient Hermes 5xx (Refs #. Stable stays 0.3.735 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.737 provenance
+
+Canonical: wizard-os releases/0.3.737.json (release train). SHA256: `66cfe06a3683eeee2789eb4e0bfad6a102d04d3ec2a6449a2c6419cbe4dc9395`.
+Latest 0.3.736 with Wizard UX e9adf82a -> 10f72f9e, Agent Service 0fb9287f -> 48f3741b. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2710 Switch-default: one app frame is on for everyone; humanitylabs-org/wizard-agent-service#900 Recommended fix: Working rows are timed and previewed by the owner's newest message; humanitylabs-org/wizard-agent-service#903 Recommended fix: Catch me up retries the chat listing after a transient Hermes 5xx (Refs #. Stable stays 0.3.735 until the installed upgrade test passes.
+Channel: on latest only.
