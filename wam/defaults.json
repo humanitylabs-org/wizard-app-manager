@@ -5,10 +5,10 @@
     "ids": ["health-data"]
   },
   "fresh_install": {
-    "about": "App Store apps a new box gets once at install time, after its defaults (`wam bootstrap`, wam/fresh_apps.py, WAM#1279). Ordinary apps, not spots: they update like any installed app and the owner may uninstall them (never put back). Tinfoil is here so Welcome's private AI Yes opens its sign-in at once. A row with `switch` is listed only while that feature switch is on (or its `env` installer setting is 1 on a fresh install, which has no switches yet); while on, a box that already ran Wizard gets it once too. `new_box: true`: every new box gets that row too, switch or not (its `env` setting 0 leaves it off, as the Mac disk build does). Messenger (WAM#1281, try-wizard#308: on every new Wizard) fills the phone bar's Messenger slot.",
+    "about": "App Store apps a new box gets once at install time, after its defaults (`wam bootstrap`, wam/fresh_apps.py, WAM#1279). Ordinary apps, not spots: they update like any installed app and the owner may uninstall them (never put back). Tinfoil is here so Welcome's private AI Yes opens its sign-in at once (a new box only). `every_box: true` (Messenger, WAM#1281, on for everyone since 9 Dec 2026): due once on every box, new or already running; its `env` installer setting 0 leaves it off the one box that decides it (the Mac disk build), permanently. Messenger fills the phone bar's Messenger slot.",
     "apps": [
       {"app": "wizard-tinfoil", "repo": "humanitylabs-org/wizard-tinfoil"},
-      {"app": "messenger", "repo": "humanitylabs-org/wizard-messenger", "switch": "wizard/messenger-default", "env": "WIZARD_MESSENGER_DEFAULT", "new_box": true, "issues": ["humanitylabs-org/wizard-app-manager#1281", "humanitylabs-org/try-wizard#308"]}
+      {"app": "messenger", "repo": "humanitylabs-org/wizard-messenger", "env": "WIZARD_MESSENGER_DEFAULT", "every_box": true, "issues": ["humanitylabs-org/wizard-app-manager#1281", "humanitylabs-org/try-wizard#308"]}
     ]
   },
   "private_first_prefetch": {

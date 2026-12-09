@@ -25,8 +25,7 @@ Wizard additions:
                                 (saved, kept across updates); --act turns repairs back on
   wam setup-page [--json] [--dry-run]  install/update the first-run setup page the release pins (wizard-setup)
   wam agent-runtime [--json] [--dry-run]  install/update the agent runtime helper the Agent Service creates agents with
-  wam fresh-apps [--switched]   install the fresh-install apps due now (a switched one, e.g. Messenger with switch
-                                wizard/messenger-default, once it is on; WAM#1281)
+  wam fresh-apps              install the fresh-install apps due now (e.g. Messenger, every_box; WAM#1281)
   wam human-handoff [--ensure] [--json]  Human Handoff for the host agent (on for every host-agent box, wizard-os#775):
                                         status, or
                                 install it (status with no flags)
@@ -1980,14 +1979,10 @@ def fresh_install_apps(c: Config, rt, before, done=()) -> dict | None:
     return out
 
 
-def fresh_apps_now(c: Config | None = None, only_switched: bool = False) -> dict | None:
-    """`wam fresh-apps` (WAM#1281): install the fresh-install apps due on this box now, outside an installer run: a
-    switched one (Messenger, wizard/messenger-default) the owner just turned on. `only_switched` (the hourly tick):
-    do nothing unless such a switch is on, so a box with every switch off reads one look.json and changes nothing."""
-    from . import fresh_apps
+def fresh_apps_now(c: Config | None = None) -> dict | None:
+    """`wam fresh-apps` (WAM#1281): install the fresh-install apps due on this box now, outside an installer run
+    (an `every_box` row, e.g. Messenger, catching up a box whose record predates it)."""
     c = c or Config()
-    if only_switched and not fresh_apps.switched_on(c.home):
-        return None
     return fresh_install_apps(c, c.runtipi(), None)
 
 
@@ -4228,7 +4223,6 @@ def main(argv: list[str] | None = None) -> int:
     spg = sub.add_parser("setup-page", help="install/update the first-run setup page the release pins (wizard-setup)")
     spg.add_argument("--json", action="store_true"); spg.add_argument("--dry-run", action="store_true")
     fap = sub.add_parser("fresh-apps", help="install the fresh-install apps due on this box now (WAM#1279, #1281)")
-    fap.add_argument("--switched", action="store_true", help="only when a switched one (e.g. Messenger) is on")
     hh = sub.add_parser("human-handoff", help="Human Handoff for the host agent (on for every host-agent box, wizard-os#775)")
     hh.add_argument("--json", action="store_true")
     hh.add_argument("--ensure", action="store_true", help="install or refresh it now (otherwise the hourly tick does)")
@@ -4355,7 +4349,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(res, indent=2))
         return 0 if res.get("done") or res.get("fallback") else 1
     if args.cmd == "fresh-apps":
-        res = fresh_apps_now(only_switched=args.switched)
+        res = fresh_apps_now()
         print(json.dumps(res or {"installed": [], "failed": {}}, indent=2))
         return 1 if (res or {}).get("failed") else 0
     if args.cmd == "human-handoff":
@@ -4372,8 +4366,8 @@ def main(argv: list[str] | None = None) -> int:
             human_handoff.tick()
             from . import phone_sync        # and puts back a missing phone-sync timer, telling the owner (WAM#1242)
             phone_sync.timer_tick()
-            try:                            # and installs a switched fresh-install app turned on (WAM#1281)
-                fresh_apps_now(only_switched=True)
+            try:                            # and catches up a fresh-install app's every_box row (WAM#1281)
+                fresh_apps_now()
             except Exception as e:  # noqa: BLE001 - never stops the update tick
                 print(f"note: fresh-install apps not checked ({str(e)[:160]})", file=sys.stderr)
         res = (au_.set_mode("auto") if args.auto else au_.set_mode("ask") if args.ask

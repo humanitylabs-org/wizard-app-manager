@@ -33,8 +33,8 @@
 # WIZARD_CHECK=1 (read-only preflight), WIZARD_HERMES_USER / HERMES_HOME (which Hermes), WIZARD_AGENT_SAFE=1|0,
 # WIZARD_PRIVATE_FIRST=1|0 (Agent Service env: first-run setup starts private; unset by default, WAM#759),
 # WIZARD_BROWSER_BOUNDARY=0 (a new box starts with the browser boundary off; on by default, wizard-os#133),
-# WIZARD_MESSENGER_DEFAULT=1|0 (Messenger is installed once on every new box, try-wizard#308; 0 leaves it off that
-# install, 1 also gives it to a box that already runs Wizard; switch wizard/messenger-default, WAM#1281).
+# WIZARD_MESSENGER_DEFAULT=0 (Messenger is a default app on every box, new or already running, WAM#1281, on for
+# everyone since 9 Dec 2026; 0 leaves it off the box that decides it, as the Mac disk build does).
 #
 # Release pins (wizard-os#27): the install follows one WizardOS release file, wizard-os/releases/<version>.json,
 # which names the App Manager commit and the image digests. WIZARD_RELEASE=<version> picks one; without it the
