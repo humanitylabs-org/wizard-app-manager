@@ -44,7 +44,6 @@ def box(tmp_path, monkeypatch):
     calls = []
     c = SimpleNamespace(home=home, runtipi_root=root, index="https://index.test", runtipi=lambda: None)
     monkeypatch.setattr(ab, "_pullable", lambda compose: [])
-    monkeypatch.setattr(ab, "previews_on", lambda home=None: False)   # switch wizard/agent-build-previews, off
     monkeypatch.setattr(cli, "installed_ids", lambda rt: set(installed))
 
     def lifecycle(kind):
@@ -339,13 +338,14 @@ def test_build_link_prints_the_install_link(box, monkeypatch):
     assert not hasattr(builder, "OFF_STEP")
     early = builder.build_link(box.src, os_home, env={})
     assert early["link"] == f"/wizard-os-home/?view=install&build=galaxy-calc&sha256={sha}" and "do" not in early
-    # the box writes the marker (wam serve's watch) with the shell's origin
+    # the box writes the marker (wam serve's watch) with the shell's origin; previews are on for everyone, so the
+    # link now says preview (humanitylabs-org/wizard-ux#2410)
     monkeypatch.setattr(ab, "shell_origin", lambda c: "https://box.example.ts.net:8444")
     assert ab.sync_markers(box.c) == [str(box.dev)]
     on = builder.build_link(box.src, os_home, env={})
     assert on["link"] == f"https://box.example.ts.net:8444/wizard-os-home/?view=install&build=galaxy-calc&sha256={sha}"
-    assert on["say"].endswith("Tap Install to add it to your Apps.") and on["say"].endswith(builder.TAP)
-    assert "preview" not in on["note"]
+    assert on["say"].endswith(builder.PREVIEW_TAP) and "as a preview" in builder.PREVIEW_TAP
+    assert "as a preview" in on["note"]
     assert builder.build_link(box.src, os_home, env={"WIZARD_SHELL_ORIGIN": "https://other.example.ts.net"})[
         "link"].startswith("https://other.example.ts.net/wizard-os-home/?view=install&build=galaxy-calc&sha256=")
     # the link's selection installs exactly that build
@@ -391,34 +391,20 @@ def test_build_link_runs_in_the_stock_agent_container():
 
 
 # --- previews (Jan, 26 Nov 2026): the build runs beside its chat, out of Apps, until the owner saves it ----------
-# behind switch wizard/agent-build-previews (off by default)
+# on for everyone (humanitylabs-org/wizard-ux#2410)
 
 def _psel(box, session="wizard_1_chat", sha=None):
     return {**_sel(box, "preview", sha), "session": session}
 
 
 @pytest.fixture
-def previews(box, monkeypatch):
-    monkeypatch.setattr(ab, "previews_on", lambda home=None: True)
+def previews(box):
+    """Previews are on for everyone now (humanitylabs-org/wizard-ux#2410); kept as an alias so the tests below
+    read as they did when the switch still needed turning on."""
     return box
 
 
-def test_previews_off_change_nothing(box, monkeypatch):
-    with pytest.raises(ValueError, match="previews are off"):
-        ss.resolve(box.c, "galaxy-calc", _psel(box))
-    srv = _serve(box, monkeypatch)
-    try:
-        assert _call(srv, "GET", "/_previews")[0] == 404
-        assert _call(srv, "POST", "/_previews/galaxy-calc/save", {})[0] == 404
-    finally:
-        srv.shutdown()
-    assert ab.sync_markers(box.c) == [str(box.dev)]
-    assert "previews" not in json.loads((box.dev / ab.MARKER).read_text())
-    assert builder.build_link(box.src, box.dev.parent, env={})["say"].endswith(builder.TAP)
-
-
-def test_build_link_says_preview_while_the_switch_is_on(previews):
-    box = previews
+def test_build_link_says_preview(box):
     assert ab.sync_markers(box.c) == [str(box.dev)]
     assert json.loads((box.dev / ab.MARKER).read_text())["previews"] is True
     got = builder.build_link(box.src, box.dev.parent, env={})
@@ -535,15 +521,6 @@ def test_the_previews_routes_answer_through_the_gateway_listener(previews, monke
     finally:
         srv.shutdown()
     assert "galaxy-calc" in box.installed
-
-
-def test_previews_off_the_gateway_answers_404_too(box, monkeypatch):
-    srv, proof = _gateway_serve(box, monkeypatch)
-    try:
-        assert _call(srv, "GET", "/_previews", headers=proof)[0] == 404
-        assert _call(srv, "POST", "/_previews/galaxy-calc/save", {}, headers=proof)[0] == 404
-    finally:
-        srv.shutdown()
 
 
 def _remove_by_hand(box, app="galaxy-calc"):

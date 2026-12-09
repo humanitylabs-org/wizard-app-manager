@@ -268,17 +268,9 @@ def describe(c, build: str) -> dict:
 # chat until I do; the chat lingers around forever". A preview is a real install (same container, data and address as
 # the saved app later), marked here with the chat it belongs to. The shell keeps marked apps out of Apps and search and
 # shows them beside their chat. Saving removes the mark: nothing moves and the data stays. Nothing expires.
-# Behind the owner's switch wizard/agent-build-previews (off by default): off, no selection may say `preview`, the
-# `_previews` routes answer 404 and `wam build-link` keeps its Install wording.
+# On for everyone (humanitylabs-org/wizard-ux#2410): every build is previewed; `wam build-link` always says so.
 PREVIEWS = "agent-previews.json"
-PREVIEWS_SWITCH = "wizard/agent-build-previews"
 _previews_lock = threading.Lock()
-
-
-def previews_on(home=None) -> bool:
-    """Whether the owner turned wizard/agent-build-previews on (tests monkeypatch this)."""
-    from . import feature_switches
-    return feature_switches.is_on(PREVIEWS_SWITCH, home, timeout=4)
 
 
 def _previews_path(c) -> Path:
@@ -365,7 +357,7 @@ def save_preview(c, app_id: str) -> dict:
 
 def resolve(c, app_id: str, body: dict) -> dict:
     """The server-side selection for a `build` body (store_selection.resolve hands it here). Operation `preview`
-    (with the chat's `session`) only while the owner has switch wizard/agent-build-previews on."""
+    (with the chat's `session`) is always available."""
     keys = {"source", "build", "sha256", "operation"} | ({"session"} if body.get("operation") == "preview" else set())
     if set(body) != keys:
         raise ValueError("exact source, build, sha256 and operation required; ask your agent for a new link")
@@ -377,8 +369,6 @@ def resolve(c, app_id: str, body: dict) -> dict:
         raise ValueError("invalid build selection")
     if build != app_id:
         raise ValueError("the build and the app id differ")
-    if operation == "preview" and not previews_on(getattr(c, "home", None)):
-        raise ValueError("previews are off on this Wizard; ask your agent for a new link")
     return {"source": "build", "build": build, "sha256": sha, "operation": operation,
             **({"session": session} if operation == "preview" else {}),
             # what store_install.start compares a second tap against
@@ -530,13 +520,12 @@ def shell_origin(c) -> str:
     return got[0] if got else ""
 
 
-def sync_markers(c, previews: bool | None = None) -> list[str]:
+def sync_markers(c) -> list[str]:
     """Write `dev/.install-agent-builds.json` (`on` stays for agent bundles from before the switch was removed) in every agent's dev folder, so the agent's `wam build-link` knows which
-    origin to print, and (`previews`) whether the box shows the build beside its chat (wizard/agent-build-previews).
+    origin to print; `previews` is always true now the owner's switch is on for everyone (humanitylabs-org/wizard-ux#2410).
     Returns the folders changed. A forged marker only changes the wording or origin of a link the Store route still
     checks."""
-    previews = previews_on(getattr(c, "home", None)) if previews is None else previews
-    body = json.dumps({"on": True, "origin": shell_origin(c), **({"previews": True} if previews else {})}) + "\n"
+    body = json.dumps({"on": True, "origin": shell_origin(c), "previews": True}) + "\n"
     changed = []
     for base in (b for a in agents(c) for b in dev_folders(c, a, create=True)):
         m = base / MARKER
