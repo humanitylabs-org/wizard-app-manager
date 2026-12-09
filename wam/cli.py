@@ -3071,9 +3071,7 @@ class StoreHandler(BaseHTTPRequestHandler):
             return self._host_access(method, app_id.removeprefix('_host-access/'))
         if app_id == '_previews' or app_id.startswith('_previews/'):   # agent builds running for a chat, not yet saved
             from . import agent_builds
-            if agent_builds.previews_on(c.home):   # switch wizard/agent-build-previews; off, nothing answers here
-                return self._previews(method, app_id.removeprefix('_previews').lstrip('/'))
-            return self._json(404, {"error": "not found"})
+            return self._previews(method, app_id.removeprefix('_previews').lstrip('/'))
         if app_id.startswith('_builds/'):   # #997: the Install sheet's read of what the agent built
             if method == 'GET':
                 return self._builds(app_id.removeprefix('_builds/'))

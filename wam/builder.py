@@ -637,9 +637,11 @@ def build_link(root, os_home=None, env=None):
     """`wam build-link <source>` (#997): the link the owner taps to install (or update) what the agent built here.
 
     The box writes `<dev>/.install-agent-builds.json` into the agent's dev folder (agent_builds.sync_markers) with the
-    shell origin to print; without it the link is path-only. With `previews` in it (switch wizard/agent-build-previews)
-    the owner's Wizard runs the build beside the chat as a preview, and the words say so. The link carries only the app id and the source hash:
-    the box finds the folder itself and refuses the link once a file changes."""
+    shell origin to print; without it the link is path-only. Once that marker carries `previews` (sync_markers always
+    sets it now previews are on for everyone, humanitylabs-org/wizard-ux#2410) the owner's Wizard runs the build
+    beside the chat as a preview, and the words say so; an older marker from before the next sync still gets the
+    plain Install wording. The link carries only the app id and the source hash: the box finds the folder itself and
+    refuses the link once a file changes."""
     env = os.environ if env is None else env
     root = Path(root).resolve()
     os_home = (Path(os_home) if os_home is not None else _home()).resolve()
@@ -666,7 +668,8 @@ def build_link(root, os_home=None, env=None):
             origin = cand.strip().rstrip('/')
             break
     link = f'{origin}/wizard-os-home/?view=install&build={app_id}&sha256={digest}'
-    # switch wizard/agent-build-previews (the box writes `previews` into the marker while it is on)
+    # the marker's `previews` (sync_markers always sets it now previews are on for everyone); an older, not-yet-synced
+    # marker still gets the plain Install wording until the next sync.
     preview = marker.get('previews') is True
     shows, done = (('Wizard shows the app beside this chat as a preview', 'saved before he saves it') if preview else
                    ('Wizard opens its Install page beside this chat', 'installed before he installs it'))
