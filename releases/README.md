@@ -4666,3 +4666,9 @@ Channel: on latest only.
 Canonical: wizard-os releases/0.3.751.json (release train). SHA256: `e18189b828fd43d34980cbefaf3f05881c6df15ea8ea7ae87d0e3f8c01f13161`.
 Latest 0.3.750 with Wizard UX 32b8ade9 -> 3e784011, Agent Service 46d9cdb1 -> a3c2aff1. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2765 Recommended fix: a reply above my own latest message is read (no New pill, not unread); humanitylabs-org/wizard-ux#2766 Recommended fix: the phone bar's Apps tile never shows a link page's title, and tile names; humanitylabs-org/wizard-ux#2769 Recommended fix: the desktop's AI chats list is the phone's (Inbox and Sent tabs, 48 px pi. Stable stays 0.3.749 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.752 provenance
+
+Canonical: wizard-os releases/0.3.752.json (release train). SHA256: `d6bba458848f1a892be0f016227a20e6be84c6e8ae69b09f45ff745e648bea96`.
+Latest 0.3.751 with Wizard UX 3e784011 -> d187313d, Agent Service a3c2aff1 -> fd4457a2. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2765 Recommended fix: a reply above my own latest message is read (no New pill, not unread); humanitylabs-org/wizard-ux#2766 Recommended fix: the phone bar's Apps tile never shows a link page's title, and tile names; humanitylabs-org/wizard-ux#2769 Recommended fix: the desktop's AI chats list is the phone's (Inbox and Sent tabs, 48 px pi. Stable stays 0.3.749 until the installed upgrade test passes.
+Channel: on latest only.
