@@ -362,7 +362,7 @@ def check(home, runtipi_root, skip=(), only=None, get=_get, wait_s: float = 0) -
         if r["state"] == "ok":
             out["ok"].append(r["name"])
         else:
-            out[r["state"]].append({k: r[k] for k in ("id", "name", "why", "files") if k in r})
+            out[r["state"]].append({k: r[k] for k in ("id", "name", "why", "files", "down") if k in r})
     return out
 
 

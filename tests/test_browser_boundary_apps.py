@@ -413,6 +413,26 @@ def test_a_box_the_installer_switched_on_goes_back_off_when_an_app_would_open_bl
     assert told and told[0][0] == "Apps open the old way again" and "TG style" in told[0][1]
 
 
+def test_an_app_not_answering_yet_is_not_counted_as_passing(monkeypatch, tmp_path, apps):
+    # an app whose page did not answer (stopped or still starting) was never checked: the box stays on but is
+    # left unchecked, so the next installer run asks that app again
+    apps("notes", "cors", "Notes")
+    c, recreated, told = _box(monkeypatch, tmp_path)
+    reg = c.home / "apps.json"
+    doc = json.loads(reg.read_text())
+    doc["apps"].append({"id": "gone", "name": "Gone", "urn": "gone:wizardapps",
+                        "view": {"url": "http://127.0.0.1:59997/app/"}})
+    reg.write_text(json.dumps(doc))
+    monkeypatch.setattr(cli, "boundary_app_check", lambda c_, wait_s=0: ba.check(c_.home, c_.runtipi_root))
+    bb.set_box(c.home, c.runtipi_root, cli.STORE, ["wizard-ux", "wizard-agent-service"], True, why="existing box")
+    cli.bootstrap(c)
+    assert bb.box_on(c.home) and not bb.state(c.home).get("checked")
+    doc["apps"] = [a for a in doc["apps"] if a["id"] != "gone"]
+    reg.write_text(json.dumps(doc))
+    cli.bootstrap(c)
+    assert bb.box_on(c.home) and bb.state(c.home).get("checked")
+
+
 def test_a_new_box_whose_default_app_would_open_blank_ends_off(monkeypatch, tmp_path, apps):
     apps("files", "plain", "Files")
     c, recreated, told = _box(monkeypatch, tmp_path)
