@@ -258,3 +258,50 @@ def test_pages_get_marks_malformed_and_other_versions_unreadable(monkeypatch):
         assert p.get() == (fs.UNREADABLE, "v9")
     monkeypatch.setattr(p, "_req", lambda m, b=None: (200, {"text": json.dumps({"version": 1, "x": 1}), "version": "v9"}))
     assert p.get() == ({"version": 1, "x": 1}, "v9")
+
+
+SETTING_CATALOG = {"tweaks": [*CATALOG["tweaks"], "wizard/update-bug-reports"], "defaults": CATALOG["defaults"]}
+SETTING_MANIFESTS = {**MANIFESTS, "wizard/update-bug-reports": {"name": "Tell the team about failed updates",
+                                                                "setting": "about"}}
+
+
+def setting_fetch(url):
+    if url.endswith("/tweaks/catalog.json"):
+        return SETTING_CATALOG
+    return SETTING_MANIFESTS.get(url.split("/tweaks/", 1)[1].removesuffix("/manifest.json"), {})
+
+
+@pytest.mark.parametrize("channel", ["latest", "stable"])
+def test_an_owner_setting_lists_flips_and_reads_on_both_channels(box, channel, monkeypatch):
+    """wizard-ux#2051 (James, 9 Dec 2026, wizard-ux#2665): a manifest naming `setting` is a lasting owner choice in
+    Settings, not an experiment: For everyone neither hides nor locks it; every other switch stays For testers only."""
+    updates.set_channel(channel, box)
+    pages = FakePages({"version": 1, "tweaks": {"miguel/send-and-go": {"on": True, "at": 5}}})
+    rows = {t["id"]: t for t in fs.listing(box, setting_fetch, pages, app_rows=([], []))["switches"]}
+    assert rows["wizard/update-bug-reports"]["setting"] == "about" and rows["miguel/send-and-go"]["setting"] == ""
+    assert rows["wizard/update-bug-reports"]["locked"] is False and rows["wizard/update-bug-reports"]["on"] is False
+    assert rows["miguel/send-and-go"]["locked"] is (channel == "stable")
+    assert rows["miguel/send-and-go"]["on"] is (channel == "latest")
+    out = fs.set_switch("wizard/update-bug-reports", True, box, setting_fetch, pages, by="wizard-os-tracker")
+    assert out["changed"] == {"id": "wizard/update-bug-reports", "on": True, "by": "wizard-os-tracker"}
+    assert json.loads(pages.text)["tweaks"]["wizard/update-bug-reports"]["on"] is True
+    monkeypatch.setattr(fs, "_pages", lambda home, timeout=10: pages)
+    monkeypatch.setattr(fs, "_get", lambda url, timeout=8: setting_fetch(url))
+    assert fs.is_on("wizard/update-bug-reports", box) is True
+    assert fs.is_on("miguel/send-and-go", box) is (channel == "latest"), "feature switches stay For testers only"
+    if channel == "stable":
+        with pytest.raises(fs.SwitchError) as e:
+            fs.set_switch("miguel/send-and-go", False, box, setting_fetch, pages)
+        assert e.value.code == 409
+
+
+def test_an_owner_setting_reads_off_when_the_shell_manifest_cant_be_read(box, monkeypatch):
+    pages = FakePages({"version": 1, "tweaks": {"wizard/update-bug-reports": {"on": True, "at": 5}}})
+    monkeypatch.setattr(fs, "_pages", lambda home, timeout=10: pages)
+
+    def down(url, timeout=8):
+        raise urllib.error.URLError("refused")
+    monkeypatch.setattr(fs, "_get", down)
+    assert fs.is_on("wizard/update-bug-reports", box) is False     # For everyone, no manifest: not an owner setting
+    assert fs.owner_setting("wizard/update-bug-reports", box, down) is False
+    assert fs.owner_setting("not an id", box, setting_fetch) is False

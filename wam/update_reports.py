@@ -1,8 +1,8 @@
 """Tell the team when an app update fails: file a bug in the app's repo, or comment on the open one (#524).
 
 Before this, a failed or rolled-back app update only reached the owner ("Ask your Wizard to look at it"), so the team
-heard about it only if the owner reported it. With the feature switch `wizard/update-bug-reports` on (Settings > Try new
-features or the WizardOS Tracker; off by default, and always off on For everyone), the nightly app-update run
+heard about it only if the owner reported it. With the owner setting `wizard/update-bug-reports` on (Settings > About &
+updates > Updates, on both channels since wizard-ux#2051; off by default), the nightly app-update run
 (`app_updates.apply`) hands each failure to `report_all`, which for every app:
 
   - finds the app's GitHub repo from the source the App Manager recorded when it installed it (`.wizard-source`);
@@ -30,7 +30,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-SWITCH = "wizard/update-bug-reports"   # feature switch, off by default
+SWITCH = "wizard/update-bug-reports"   # owner setting (wizard-ux#2051), off by default
 OS_REPO = "humanitylabs-org/wizard-os"
 OS_STATE = "update-report-os.json"    # in ~/.wizard-os: the last clean release and the failed run already reported
 API_URL = "https://api.github.com"

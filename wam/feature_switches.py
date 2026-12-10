@@ -2,7 +2,9 @@
 
 Feature switches live in Settings › Appearance ("Try new features", For testers only) and in the WizardOS Tracker
 app, one shared state. Only on the For testers channel (`latest`): on For everyone (`stable`) every switch stays off
-and none can be turned on (the shell enforces the same: wizard-ux core/experience.js).
+and none can be turned on (the shell enforces the same: wizard-ux core/experience.js). Owner settings are the exception
+(James, 9 Dec 2026, wizard-ux#2665): a switch whose shell manifest names `setting: "<Settings page>"` is a lasting owner
+choice shown on that Settings page, not an experiment, so it reads, lists and flips the same on both channels.
 
 Where the state lives (unchanged; this module adds no second copy):
   the owner's Files, Pages/wizard-look/look.json, read and written through the Agent Service Pages file API on the
@@ -48,6 +50,7 @@ from . import browser_boundary
 STORE_PATH = "_feature-switches"     # under /wizard-os-home/store-install/ (StoreHandler)
 ID = re.compile(r"[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9-]*")
 ISSUE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}#\d{1,7}")
+SETTING = re.compile(r"[a-z][a-z0-9-]{0,31}")   # manifest `setting`: same rule as ux core/experience.js settingOf
 LOOK = "/wizard/v1/pages/wizard-look/look.json"
 # A box whose Agent Service is not a Runtipi app (a systemd service beside Hermes, behind the private gateway; #726)
 # has no apps.json row for it or for the shell it serves. Then: WIZARD_AGENT_SERVICE_ORIGIN, else the Agent Service's
@@ -223,6 +226,24 @@ def _get(url: str, timeout: float = 8):
         return json.loads(r.read())
 
 
+def _setting(m) -> str:
+    """The Settings page an owner setting's manifest names, or "" for a feature switch (wizard-ux#2665)."""
+    p = m.get("setting") if isinstance(m, dict) else None
+    return p if isinstance(p, str) and SETTING.fullmatch(p) else ""
+
+
+def owner_setting(tid: str, home: Path | None = None, fetch=_get) -> bool:
+    """Whether the running shell's manifest makes `tid` an owner setting (works on For everyone too). Reads just that
+    one manifest; False when the shell or the manifest can't be read."""
+    origin = shell_origin(home) if isinstance(tid, str) and ID.fullmatch(tid) else None
+    if not origin:
+        return False
+    try:
+        return bool(_setting(fetch(f"{origin}/wizard-os-home/tweaks/{tid}/manifest.json")))
+    except (OSError, ValueError, urllib.error.URLError):
+        return False
+
+
 def catalog(home: Path | None = None, fetch=_get) -> list[dict]:
     """The feature switches the running shell ships: catalog tweaks minus built-ins and views."""
     origin = shell_origin(home)
@@ -249,7 +270,8 @@ def catalog(home: Path | None = None, fetch=_get) -> list[dict]:
         # asked for it, so this, not the id prefix, is the person Settings and the Tracker name ("by Miguel").
         filed_by = m.get("filed_by").strip()[:60] if isinstance(m.get("filed_by"), str) else ""
         out.append({"id": tid, "name": str(m.get("name") or tid)[:120], "description": str(m.get("description") or "")[:600],
-                    "author": tid.split("/")[0], "filed_by": filed_by, "kind": "core", "issues": issues})
+                    "author": tid.split("/")[0], "filed_by": filed_by, "kind": "core", "issues": issues,
+                    "setting": _setting(m)})
     return sorted(out, key=lambda t: (t["name"].lower(), t["id"]))
 
 
@@ -368,8 +390,8 @@ def listing(home: Path | None = None, fetch=_get, pages: Pages | None = None, ap
     locked = chan != "latest"
     doc, _ = (pages or _pages(home)).get()
     saved = _tweaks(doc) if _readable(doc) else {}
-    rows = [{**t, "on": (not locked) and saved.get(t["id"], {}).get("on") is True, "locked": locked}
-            for t in catalog(home, fetch)]
+    rows = [{**t, "on": not (locked and not t["setting"]) and saved.get(t["id"], {}).get("on") is True,
+             "locked": locked and not t["setting"]} for t in catalog(home, fetch)]   # owner settings never lock
     apps, status = _app_rows(home, app_rows)
     return {"channel": chan, "channel_name": "For testers" if chan == "latest" else "For everyone", "locked": locked,
             "note": ("Feature switches are for testers: choose For testers in Settings › About & updates."
@@ -381,10 +403,13 @@ def listing(home: Path | None = None, fetch=_get, pages: Pages | None = None, ap
 
 def is_on(tid: str, home: Path | None = None, pages: Pages | None = None, timeout: float = 10) -> bool:
     """Whether the owner turned feature switch `tid` on, for box-side code gated on a switch (#400). Reads the same
-    look.json `tweaks` map as listing(); always False on For everyone and whenever look.json can't be read.
-    `timeout`: seconds for the Pages read; a caller on a hot path (updates.status) passes a short one."""
+    look.json `tweaks` map as listing(); always False on For everyone (except an owner setting: wizard-ux#2665) and
+    whenever look.json can't be read. `timeout`: seconds for the Pages read; a caller on a hot path (updates.status)
+    passes a short one."""
     try:
-        if not ID.fullmatch(tid) or _channel(home) != "latest":
+        if not ID.fullmatch(tid):
+            return False
+        if _channel(home) != "latest" and not owner_setting(tid, home, lambda u: _get(u, min(timeout, 8))):
             return False
         doc, _ = (pages or _pages(home, timeout)).get()
         return _readable(doc) and _tweaks(doc).get(tid, {}).get("on") is True
@@ -412,9 +437,10 @@ def set_switch(tid: str, on: bool, home: Path | None = None, fetch=_get, pages: 
         raise SwitchError("send {\"id\": \"<author>/<id>\", \"on\": true|false}")
     if not isinstance(on, bool):
         raise SwitchError("\"on\" must be true or false")
-    if _channel(home) != "latest":
+    rows = {t["id"]: t for t in catalog(home, fetch)}
+    if _channel(home) != "latest" and not rows.get(tid, {}).get("setting"):    # owner settings work on both channels
         raise SwitchError("Feature switches are for testers: this Wizard is on For everyone, so they stay off", 409)
-    if tid not in {t["id"] for t in catalog(home, fetch)}:
+    if tid not in rows:
         raise SwitchError(f"{tid} is not a feature switch on this Wizard", 404)
     p = pages or _pages(home)
     doc, version = p.get()
