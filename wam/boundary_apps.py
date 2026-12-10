@@ -1,8 +1,8 @@
 """Do the installed app windows still open inside the browser boundary? (wizard-app-manager#1043, wizard-os#133)
 
 With the boundary on, every app window is a sandboxed frame (an opaque origin). The browser then asks for the
-page's own files from that frame: `Sec-Fetch-Site: cross-site`, no Referer, and for a module script, a
-`modulepreload` or any file marked `crossorigin` also `Origin: null`, which needs an
+page's own files from that frame: `Sec-Fetch-Site: cross-site`, no Referer and `Origin: null` (Chromium sends it on every file, a plain script or
+stylesheet too); a module script, a `modulepreload` or any file marked `crossorigin` also needs an
 `Access-Control-Allow-Origin` answer. An app that answers none of that opens blank (TG style, Files on 25 Nov).
 
 `check()` asks each installed app with a window, on its loopback port, the way the shell asks today and the way the
@@ -157,8 +157,10 @@ def _file_headers(url: str, cors: bool, sandbox: bool, page_url: str, proof) -> 
          "Sec-Fetch-Dest": "script" if re.search(r"\.m?js(\?|$)", url) else "style" if ".css" in url else "empty",
          "Sec-Fetch-Site": "cross-site" if sandbox else "same-origin", **proof(url)}
     if sandbox:
-        if cors:
-            h["Origin"] = "null"   # an opaque document sends no Referer at all
+        # An opaque document sends no Referer at all, and Chromium names its opaque origin on every file it loads,
+        # a plain script, stylesheet or image too (seen on the wire, Chromium 156): an app that refuses a foreign
+        # Origin on its page files opens blank there even though no CORS answer is needed (wizard-calendar#101).
+        h["Origin"] = "null"
     else:
         h["Referer"] = page_url
     return h
@@ -360,7 +362,7 @@ def check(home, runtipi_root, skip=(), only=None, get=_get, wait_s: float = 0) -
         if r["state"] == "ok":
             out["ok"].append(r["name"])
         else:
-            out[r["state"]].append({k: r[k] for k in ("id", "name", "why", "files") if k in r})
+            out[r["state"]].append({k: r[k] for k in ("id", "name", "why", "files", "down") if k in r})
     return out
 
 

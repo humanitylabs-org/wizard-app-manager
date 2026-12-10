@@ -2154,7 +2154,10 @@ def settle_auto_browser_boundary(c: Config, rt, new_box: bool = False) -> dict |
         found = boundary_app_check(c, wait_s=90 if new_box else 20)   # apps installed just now may still start
         held = boundary_apps.reason(found)
         if not held:
-            bb.note_state(c.home, checked=int(time.time()))
+            # an app whose page did not answer yet (stopped or still starting) was not checked: leave the box
+            # unchecked so the next installer run asks it again, instead of counting it as passing
+            if not any(u.get("down") for u in found.get("unchecked", ())):
+                bb.note_state(c.home, checked=int(time.time()))
             tell_boundary_on(c)
             return None
         apps = sorted(_alongside_apps(c, rt))
