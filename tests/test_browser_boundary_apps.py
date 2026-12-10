@@ -40,6 +40,10 @@ def _server(kind):
                 self.send_response(401 if kind == "login" else 404)
                 self.end_headers()
                 return
+            if kind == "origin" and self.headers.get("Origin") not in (None, "http://box.example"):
+                self.send_response(403)   # like Calendar 0.3.40: page files refused for any foreign Origin
+                self.end_headers()
+                return
             if kind == "strict" and self.headers.get("Sec-Fetch-Site") == "cross-site":
                 self.send_response(403)
                 self.end_headers()
@@ -125,6 +129,14 @@ def test_an_app_that_refuses_cross_site_files_would_open_blank(tmp_path, apps):
     apps("strict", "strict", "Strict")
     res = ba.check(_home(tmp_path), tmp_path / "rt")
     assert res["blank"] and "app.css (HTTP 403" in res["blank"][0]["why"]
+
+
+def test_an_app_that_refuses_origin_null_on_plain_files_would_open_blank(tmp_path, apps):
+    # Chromium sends `Origin: null` on a plain stylesheet from a sandboxed frame too, so refusing it blanks the page
+    seen = apps("cal", "origin", "Calendar")
+    res = ba.check(_home(tmp_path), tmp_path / "rt")
+    assert res["blank"] and "/app/app.css (HTTP 403" in res["blank"][0]["why"]
+    assert ("/app/app.css", "null", "cross-site") in seen
 
 
 def test_an_app_this_box_cannot_read_is_not_checked_never_blank(tmp_path, apps):
