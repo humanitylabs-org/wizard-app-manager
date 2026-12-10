@@ -4654,3 +4654,9 @@ Channel: on latest only.
 
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1523 (release train). `releases/stable` → 0.3.749; `promotions/0.3.749.json` sha256 `4eda151c5af7ca17746919bcd12a83fa6ffdd8e0caa8a2c79878fff737ffa7fb`.
 Fast-tracked as **feature** after 0h 33m on For testers (2026-12-10T03:24:59Z → 2026-12-10T03:58:04Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.749.json`. Installed upgrade 0.3.735 → 0.3.749 passed: wizard-os docs/acceptance/promote-0.3.749.md.
+
+## 0.3.750 provenance
+
+Canonical: wizard-os releases/0.3.750.json (release train). SHA256: `d1ff34ed6f10d7b663678ead76eac39523884d7cde4554072e8db091ee8a4d15`.
+Latest 0.3.749 with Wizard UX 0b488037 -> 32b8ade9. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2765 Recommended fix: a reply above my own latest message is read (no New pill, not unread); humanitylabs-org/wizard-ux#2766 Recommended fix: the phone bar's Apps tile never shows a link page's title, and tile names. Stable stays 0.3.749 until the installed upgrade test passes.
+Channel: on latest only.
