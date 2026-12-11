@@ -383,22 +383,36 @@ def _app_rows(home, app_rows):
         return [], [{"id": "", "ok": False, "error": f"app switches: {str(e)[:120]}"}]
 
 
-def listing(home: Path | None = None, fetch=_get, pages: Pages | None = None, app_rows=None) -> dict:
+def listing(home: Path | None = None, fetch=_get, pages: Pages | None = None, app_rows=None, gh=None) -> dict:
     """Every feature switch with whether it is on for this box. On For everyone all core ones are off and locked;
     app switches (`kind: "app"`) follow the app's own state."""
     chan = _channel(home)
     locked = chan != "latest"
     doc, _ = (pages or _pages(home)).get()
     saved = _tweaks(doc) if _readable(doc) else {}
+    cat = catalog(home, fetch)
+    # GitHub is asked only for the real shell (or a test's own gh fake), never for a test's fake shell.
+    gone = set(withdrawn_ids(cat, gh=gh)) if (gh or fetch is _get) else set()
     rows = [{**t, "on": not (locked and not t["setting"]) and saved.get(t["id"], {}).get("on") is True,
-             "locked": locked and not t["setting"]} for t in catalog(home, fetch)]   # owner settings never lock
+             "locked": locked and not t["setting"]} for t in cat]   # owner settings never lock
+    # A withdrawn switch leaves the list at once; one that is still on stays so its owner can turn it off.
+    rows = [r for r in rows if r["id"] not in gone or r["on"]]
     apps, status = _app_rows(home, app_rows)
     return {"channel": chan, "channel_name": "For testers" if chan == "latest" else "For everyone", "locked": locked,
             "note": ("Feature switches are for testers: choose For testers in Settings › About & updates."
                      if locked else ""), "switches": rows + list(apps), "apps": list(status),
             # What this App Manager can do, so the shell only offers what the box supports (#997: the Install
             # sheet for an app the agent built)
-            "install_agent_builds": True}
+            "install_agent_builds": True, "withdrawn": sorted(gone)}
+
+
+def withdrawn_ids(rows=None, home: Path | None = None, fetch=_get, gh=None) -> list[str]:
+    """Core switches whose item was withdrawn or dropped (wam/withdrawn_switches.py); [] when GitHub can't say."""
+    from . import withdrawn_switches
+    try:
+        return withdrawn_switches.withdrawn(catalog(home, fetch) if rows is None else rows, gh)
+    except SwitchError:
+        return []
 
 
 def is_on(tid: str, home: Path | None = None, pages: Pages | None = None, timeout: float = 10) -> bool:

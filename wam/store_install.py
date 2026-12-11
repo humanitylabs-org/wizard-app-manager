@@ -294,7 +294,7 @@ def gateway_path_ok(path: str) -> bool:
     and its previews' list and Save),
     nothing else: removal, host-access and view reverts stay on the root-peer :7791 listener."""
     p = path.strip("/")
-    return (bool(ID.fullmatch(p)) or p in (*GATEWAY_CONTROL[:2], "_disk", "_feature-switches", "_switch-feedback", "_app-updates",
+    return (bool(ID.fullmatch(p)) or p in (*GATEWAY_CONTROL[:2], "_disk", "_feature-switches", "_withdrawn-switches", "_switch-feedback", "_app-updates",
                                          "_backup-health")
             or p == "_connections" or p.startswith("_connections/")
             or (p.startswith("_start/") and bool(ID.fullmatch(p.removeprefix("_start/"))))
