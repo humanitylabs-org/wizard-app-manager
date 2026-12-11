@@ -4755,3 +4755,9 @@ Channel: on latest only.
 Canonical: wizard-os releases/0.3.765.json (release train). SHA256: `355b71d0ee269d57b163d0406503a8756f8aab8a664dd0648c6501a3f6657849`.
 Latest 0.3.764 with Wizard UX 78485a0a -> 05284ce5. Cut by the release train for merged Recommended fixes: no fix (forced proof run). Stable stays 0.3.763 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.766 provenance
+
+Canonical: wizard-os releases/0.3.766.json (release train). SHA256: `2b539f7282992d112c10acb1bdf76af92688924fc61581fcc459ab7248ecd731`.
+Latest 0.3.765 with Setup page b1a9018b -> b4917d50. Cut by the release train for merged Recommended fixes: no fix (forced proof run). Stable stays 0.3.763 until the installed upgrade test passes.
+Channel: on latest only.
