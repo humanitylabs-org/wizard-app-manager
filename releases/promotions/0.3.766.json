@@ -1,0 +1,16 @@
+{
+  "version": "0.3.766",
+  "latest_since": "2026-12-11T04:37:58Z",
+  "promoted_at": "2026-12-11T05:18:26Z",
+  "upgrade_test": {
+    "from": "0.3.763",
+    "to": "0.3.766",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.766.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (none: forced proof run). Installed upgrade 0.3.763 -> 0.3.766 passed on a disposable KVM guest (public os.sh): 305 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#2797 [feature] Chat onboarding v2: skip moves on, typed replies handled, Continue setup, one do; wizard-agent-service#920 [feature] Chat onboarding: onboarding run note for the Meet chat; wizard-setup#10 [feature] Tailscale ready line: quiet centred line, no box. Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
