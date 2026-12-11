@@ -4855,3 +4855,9 @@ Channel: on latest only.
 Canonical: wizard-os releases/0.3.780.json (release train). SHA256: `44376f405680728eb39b9cbcc75c234f1a08a7d604b3e82d3b2776bb1dce5c0b`.
 Latest 0.3.779 with Wizard UX 61ff7171 -> 67f963a8, Agent Service a628d6d3 -> 8aa0edf9. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2830 Recommended fix: onboarding's Meet chat never shows in Sent while setup is unfinished; humanitylabs-org/wizard-ux#2833 Recommended fix: Music stations keep playing after the first song on the phone apps (Phone. Stable stays 0.3.776 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.781 provenance
+
+Canonical: wizard-os releases/0.3.781.json (release train). SHA256: `5cda0d24af8b344c73c325ff46200ab3075c9d89b26225ae5b4e61dcabc44f19`.
+Latest 0.3.780 with Wizard UX 67f963a8 -> e9ddc2ae. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2830 Recommended fix: onboarding's Meet chat never shows in Sent while setup is unfinished; humanitylabs-org/wizard-ux#2833 Recommended fix: Music stations keep playing after the first song on the phone apps (Phone; humanitylabs-org/wizard-ux#2839 Recommended fix: Claude slots run on the subscription, the native extra-usage route says s. Stable stays 0.3.776 until the installed upgrade test passes.
+Channel: on latest only.
