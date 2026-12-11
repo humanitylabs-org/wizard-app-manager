@@ -4796,3 +4796,9 @@ Channel: on latest only.
 Canonical: wizard-os releases/0.3.771.json (release train). SHA256: `55c38de4c8b9eba07b4338cc4fc5c80f2c7b2ddceee27f09455d84ed819b8368`.
 Latest 0.3.770 with Agent Service 15b81744 -> 936fb57a. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2798 Recommended fix: phone bar slot fallback name says Messages; humanitylabs-org/wizard-ux#2803 Recommended fix: the open chat stays in Inbox while the agent works; humanitylabs-org/wizard-agent-service#923 Recommended fix: an archived chat leaves Sent and shows in Archived without Hermes' state.; humanitylabs-org/wizard-agent-service#926 Recommended fix: Telegram/Slack replies from WizardOS reach Hermes on a multiplexed gatewa. Stable stays 0.3.766 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.772 provenance
+
+Canonical: wizard-os releases/0.3.772.json (release train). SHA256: `42f49f41edd76689aefb4e4c8691397d5a37f66d4242dad0b709b03f31867d00`.
+Latest 0.3.771 with Wizard UX 5c44b511 -> df018f18. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2798 Recommended fix: phone bar slot fallback name says Messages; humanitylabs-org/wizard-ux#2803 Recommended fix: the open chat stays in Inbox while the agent works; humanitylabs-org/wizard-ux#2802 Recommended fix: a voice note still sends when the phone locks right after Send (Phone 0.1; humanitylabs-org/wizard-agent-service#923 Recommended fix: an archived chat leaves Sent and shows in Archived without Hermes' state.; humanitylabs-org/wizard-agent-service#926 Recommended fix: Telegram/Slack replies from WizardOS reach Hermes on a multiplexed gatewa. Stable stays 0.3.766 until the installed upgrade test passes.
+Channel: on latest only.
