@@ -4772,3 +4772,9 @@ Fast-tracked as **feature** after 0h 40m on For testers (2026-12-11T04:37:58Z â†
 Canonical: wizard-os releases/0.3.767.json (release train). SHA256: `3acd3cb74d56b812d975c689198bad9bdf0922aec3cae302dd203415fd39971d`.
 Latest 0.3.766 with Wizard UX 05284ce5 -> 74c7c6dc. Cut by the release train for merged Recommended fixes: no fix (forced proof run). Stable stays 0.3.766 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.768 provenance
+
+Canonical: wizard-os releases/0.3.768.json (release train). SHA256: `3a372a4b73523bc4ce392b1e2af2fdee09a0fbdde9febefe4b477d2418c6a195`.
+Latest 0.3.767 with Wizard UX 74c7c6dc -> d532b663, Agent Service aa45a9ff -> 6bcf39b0. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2798 Recommended fix: phone bar slot fallback name says Messages. Stable stays 0.3.766 until the installed upgrade test passes.
+Channel: on latest only.

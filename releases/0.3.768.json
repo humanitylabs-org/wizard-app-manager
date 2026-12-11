@@ -1,0 +1,201 @@
+{
+  "version": "0.3.768",
+  "name": "WizardOS 0.3.768 \u2014 0.3.767 with Wizard UX 74c7c6dc -> d532b663, Agent Service aa45a9ff -> 6bcf39b0 (fixes)",
+  "date": "2026-12-11",
+  "about": "Latest 0.3.767 with Wizard UX 74c7c6dc -> d532b663, Agent Service aa45a9ff -> 6bcf39b0. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2798 Recommended fix: phone bar slot fallback name says Messages. Stable stays 0.3.766 until the installed upgrade test passes.",
+  "install": {
+    "command": "curl -fsSL aiwizards.com/os.sh | bash",
+    "agent": {
+      "start": "curl -fsSL https://aiwizards.com/os.sh | bash -s start",
+      "status": "curl -fsSL https://aiwizards.com/os.sh | bash -s status",
+      "check": "curl -fsSL https://aiwizards.com/os.sh | WIZARD_CHECK=1 bash"
+    },
+    "modes": {
+      "fresh": "blank Ubuntu/Debian box: Runtipi + App Manager + the default app in every spot (including hermes-agent)",
+      "alongside": "box that already runs Hermes (run as its owner): App Manager + apps + the Wizard shell pointed at that Hermes; `wizard link` connects it, `wizard unlink` reverses it byte for byte"
+    },
+    "note": "Fresh and alongside installs both take every default app at the source commit pinned below, and the Wizard UX and Agent Service images at the digests above; the installer reads back what runs (a default app on another source commit fails; index versions are informational and reported as drift). No catalog release is changed by this snapshot."
+  },
+  "components": {
+    "wizard-app-manager": {
+      "repo": "humanitylabs-org/wizard-app-manager",
+      "commit": "a1ba3ef4bacb416f5d96cff22dc535ff7762ab5e",
+      "branch": "main",
+      "note": "Official main at a1ba3ef4 (release train)"
+    },
+    "wizard-troubleshooter": {
+      "repo": "humanitylabs-org/wizard-troubleshooter",
+      "commit": "1baa1a5520d59eb230bc979ee9989fa8b5487562",
+      "branch": "main",
+      "note": "Host tooling, no image: installed by `wam troubleshooter` from exactly this commit. Official main at 1baa1a55 (release train): carries humanitylabs-org/wizard-troubleshooter#44 Recommended fix: the Troubleshooter answers its own sandboxed repair page (browser owner b; humanitylabs-org/wizard-troubleshooter#45 Recommended fix: the sign-in recovery card works on a sandboxed repair page (browser owner; humanitylabs-org/wizard-troubleshooter#48 Recommended fix: a repeat outage is not called fixed; the guardian asks for the cause; humanitylabs-org/wizard-troubleshooter#51 Recommended fix: a usage-limit mark expires on its own and a working Claude shows ready ag; humanitylabs-org/wizard-troubleshooter#52 Recommended fix: Troubleshooter says when Wizard's screens serve an older policy that stop; humanitylabs-org/wizard-troubleshooter#63 Recommended fix: the Troubleshooter goes red when chats can't get a reply, and names the s; humanitylabs-org/wizard-troubleshooter#66 Recommended fix: the Troubleshooter opens as the owner in the Mac window; humanitylabs-org/wizard-troubleshooter#67 Recommended fix: the guardian never restarts the agent while it is working on replies; humanitylabs-org/wizard-troubleshooter#70 Recommended fix: the guardian posts to your chat only when you must act, once per problem; humanitylabs-org/wizard-troubleshooter#71 Recommended fix: a clean wam links that leaves an app address as it is stops the repairs (; humanitylabs-org/wizard-troubleshooter#72 Recommended fix: the Troubleshooter names a stopped app installer (runtipi) and starts it "
+    },
+    "wizard-agent-service": {
+      "repo": "humanitylabs-org/wizard-agent-service",
+      "commit": "6bcf39b0ec1c266f1ae1596c1ee8b0344f0da7d2",
+      "branch": "main",
+      "note": "Official main at 6bcf39b0 (release train)"
+    },
+    "wizard-ux": {
+      "repo": "humanitylabs-org/wizard-ux",
+      "commit": "d532b663c9740c9c9f660f1996a41a277140b039",
+      "branch": "main",
+      "note": "Official main at d532b663 (release train): carries humanitylabs-org/wizard-ux#2798 Recommended fix: phone bar slot fallback name says Messages"
+    },
+    "wizard-setup": {
+      "repo": "humanitylabs-org/wizard-setup",
+      "commit": "b4917d508dca228eddd300db7f65fdbda6461467",
+      "branch": "main",
+      "note": "Host tooling, no image: installed by `wam setup-page` from exactly this commit. Official main at b4917d50 (release train)"
+    }
+  },
+  "images": {
+    "wizard-app-manager": {
+      "ref": "ghcr.io/humanitylabs-org/wizard-app-manager:v4.12.0-wizard.2464-6231b436",
+      "digest": "sha256:f2d6da26f0bfa88d0cbd7a23c6dbe60a8fb5826bb0e3a421e0174b2a3ec41772",
+      "built_from": "wizard-app-manager",
+      "architectures": [
+        "amd64",
+        "arm64"
+      ],
+      "ci_run": "https://github.com/humanitylabs-org/wizard-app-manager/actions/runs/48299754720",
+      "source_commit": "6231b436bb3d1d20fa35eae3417f979a09ee2b03",
+      "image_inputs": [
+        "packages/**",
+        "Dockerfile",
+        ".dockerignore",
+        "package.json",
+        "bun.lock",
+        "turbo.json",
+        "wam/hermes-lock.json",
+        "releases/hermes-lock.json",
+        ".github/workflows/image.yml"
+      ]
+    },
+    "wizard-ux": {
+      "ref": "ghcr.io/humanitylabs-org/wizard-ux:sha-d532b663c9740c9c9f660f1996a41a277140b039",
+      "digest": "sha256:e4a963df2b9aa731e31ea1d81a2a825eb749bda5aa43d59ab2c2a294a3df31dc",
+      "built_from": "wizard-ux",
+      "architectures": [
+        "amd64",
+        "arm64"
+      ],
+      "ci_run": "https://github.com/humanitylabs-org/wizard-ux/actions/runs/48723621637"
+    },
+    "wizard-agent-service": {
+      "ref": "ghcr.io/humanitylabs-org/wizard-agent-service:sha-6bcf39b0ec1c266f1ae1596c1ee8b0344f0da7d2",
+      "digest": "sha256:fdde0e620f53fec9109fcae74eec51e9d8ac441265b50d8dd774d5f3da5e6c32",
+      "built_from": "wizard-agent-service",
+      "architectures": [
+        "amd64",
+        "arm64"
+      ],
+      "ci_run": "https://github.com/humanitylabs-org/wizard-agent-service/actions/runs/48724678453"
+    }
+  },
+  "default_apps": {
+    "shell": {
+      "app": "wizard-ux",
+      "repo": "humanitylabs-org/wizard-ux",
+      "index_version": "0.3.0-candidate.20261012",
+      "commit": "d532b663c9740c9c9f660f1996a41a277140b039",
+      "note": "Alongside installs use the immutable official image above; index drift is informational."
+    },
+    "agent-service": {
+      "app": "wizard-agent-service",
+      "repo": "humanitylabs-org/wizard-agent-service",
+      "index_version": "0.3.0-candidate.20261012",
+      "commit": "6bcf39b0ec1c266f1ae1596c1ee8b0344f0da7d2"
+    },
+    "agent": {
+      "app": "hermes-agent",
+      "repo": "oscarhenrycollins/hermes-agent",
+      "index_version": "0.23.6-wizard1",
+      "alongside": "external: host Hermes",
+      "commit": "e66a6afc5cda82770ba41ec44e1b695d2fc1bb84"
+    },
+    "ai-connection": {
+      "app": "wizard-chatgpt",
+      "repo": "humanitylabs-org/chatgpt-connection",
+      "index_version": "0.2.23",
+      "commit": "84f51077e2681b6fdaf720661a7c06081a8f9710",
+      "note": "chatgpt-connection #25: engine ghcr.io/humanitylabs-org/wizard-chatgpt:0.2.28@sha256:ccf95ad740e5089dc6a0647fa76a48b099eccad06fdd142ee36995bd48dd633a (wizard-app-store #99: connection status answers in under a second when the agent dashboard can't be reached). Refs humanitylabs-org/chatgpt-connection#24."
+    },
+    "claude-subscription": {
+      "app": "wizard-claude",
+      "repo": "humanitylabs-org/claude-connection",
+      "index_version": "0.2.24",
+      "commit": "ddf1ce68fe9e216067e88f1ad1405ecbc6630e0a",
+      "note": "claude-connection #24: engine ghcr.io/humanitylabs-org/wizard-claude:0.2.26@sha256:bb4812461d21852967e3d89187c66c89e8c45a82878dbf81ad6972d7eef83ee1 (wizard-app-store #78: sandboxed sign-in page, private-first sign-in to the standard agent). Refs humanitylabs-org/wizard-app-manager#807."
+    },
+    "files": {
+      "app": "files",
+      "repo": "humanitylabs-org/files",
+      "index_version": "2.63.23-wizard3",
+      "commit": "623c69118b209452d6f1c82b6392980222004a45",
+      "note": "oscarhenrycollins/files main 623c6911 (merge of #2): requests through Tailscale Serve reach File Browser only as exactly one Tailscale-User-Login, the box owner's when WIZARD_OWNER_LOGINS is set (written at install, and on update by App Manager #408). Images unchanged from 8a4dd8ac."
+    },
+    "transcription": {
+      "app": "transcriber",
+      "repo": "humanitylabs-org/transcriber",
+      "index_version": "0.9.0-rc.3.cpu",
+      "commit": "b8d1170a3f97e1d6eed8abc874bdebdf7e9f21dc"
+    },
+    "browser": {
+      "app": "browser",
+      "repo": "oscarhenrycollins/browser",
+      "index_version": "155.0.8059.40",
+      "commit": "4c313284bc73e0af20b7faba7a2554bff1b63513"
+    },
+    "secrets": {
+      "app": "secret-drop",
+      "repo": "humanitylabs-org/secret-drop",
+      "index_version": "0.1.1",
+      "commit": "690b277619847405cffc711917abafd85223f10b",
+      "note": "secret-drop #1: the engine image is pinned by its multi-arch digest (secret-drop:0.1.1@sha256:29ebc6a7\u2026c03302), the same bytes as the 0.1.1 tag in 0.3.19."
+    },
+    "notifications": {
+      "app": "notifications",
+      "repo": "humanitylabs-org/notifications",
+      "index_version": "2.29.0-wizard29",
+      "commit": "1cc652feb960466f44c1158c4acda45875c2d939",
+      "note": "oscarhenrycollins/notifications main 1cc652fe: wizard18-wizard29 after 46cd17cf. wizard18: notification routes stored on the box (Chats, Badge, Daily or Off per source) and api/daily for the Morning Report's Overnight section; wizard19: api/routes names each source; wizard20: Morning Report sections get routes (report:<section id>); wizard21: phone router - Chats-routed items stream to the WizardOS Android app over Tailscale (SSE, since-cursor catch-up, no Google push), first app feed shows quietly; wizard22: scheduled jobs and agent notes can name the app they are about (CRON_JOB_APPS, notify app=<id>); wizard23: friendlier phone inbox layout; wizard24: fixes wizard23's restart loop (minimal view shipped zlib+base64 so the inlined front stays under Linux's 128 KiB per-argument limit); wizard25: scheduled-job relay drops runs that end in [SILENT] on their own line; wizard26: the agent's own notifications always wait in Chats; wizard27: CRON_TRUSTED_JOBS (agent review jobs are not failures for mentioning 'failed') and [CRON_FAILURE] honored; wizard28: compose passes CRON_TRUSTED_JOBS; wizard29: a run ending in NO_CHANGE is silent like [SILENT]. Images unchanged from 46cd17cf (same digest-pinned front python:3.12-alpine@sha256:1b668429b3511ab407d8e00648891631b0b1a4d7e15e3ca70f38ab5b91ad4ab4 and engine binwiederhier/ntfy:v2.29.0@sha256:4c599cf0818965782f93f652bd843e92714992e84d6b88ad17713dc0951cda1f). No migration: volumes unchanged (${APP_DATA_DIR}/inbox:/data, hermes-cron read-only, ${APP_DATA_DIR}/data:/var/lib/ntfy); routes.json and phone.sqlite3 are created on first use inside the existing /data volume; new optional settings (CRON_JOB_APPS, CRON_TRUSTED_JOBS, PHONE_OWNER_LOGIN) default to empty."
+    },
+    "voice": {
+      "app": "wizard-voice-service",
+      "repo": "humanitylabs-org/wizard-voice-service",
+      "index_version": "0.2.2-rc1.app1",
+      "commit": "d28c5f7cd29040ab1df3b5a945a81486f53e445a"
+    },
+    "connection-router": {
+      "app": "wizard-connection-router",
+      "repo": "humanitylabs-org/wizard-connection-router",
+      "index_version": "0.1.4",
+      "commit": "f46a867207deb6e3a465bf86241dd3fe76a6ce5f"
+    },
+    "agent-history": null
+  },
+  "hermes": {
+    "tag": "v0.23.6",
+    "commit": "a6d60eda2aa6d0bf59189a79647ca8e35600a141",
+    "image": {
+      "ref": "docker.io/nousresearch/hermes-agent:v0.23.6",
+      "digest": "sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b",
+      "commit": "a6d60eda2aa6d0bf59189a79647ca8e35600a141"
+    },
+    "test_record": "docs/acceptance/hermes-v0.23.6.md",
+    "rollback": {
+      "tag": "v0.23.3",
+      "commit": "caafe5389ae585ef77387a962aee05b1bcf17029",
+      "image": {
+        "ref": "docker.io/nousresearch/hermes-agent:v0.23.3",
+        "digest": "sha256:3e9fe4c6ef36490f43aa0d0d80f9df64e9c92a576eee3042f1a97c8813c05355"
+      }
+    }
+  },
+  "stock_runtipi": {
+    "channels": [
+      "latest"
+    ]
+  },
+  "notes": "Latest. Exactly 0.3.767 except Wizard UX 74c7c6dc -> d532b663, Agent Service aa45a9ff -> 6bcf39b0."
+}
