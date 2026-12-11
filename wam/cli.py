@@ -3040,6 +3040,11 @@ class StoreHandler(BaseHTTPRequestHandler):
             return self._updates(method)
         if app_id == FEATURE_SWITCHES_PATH:   # the Tracker's Try it and Settings: same origin, owner only (as _updates)
             return self._feature_switches(method)
+        if app_id == WITHDRAWN_SWITCHES_PATH:   # Settings › Try new features hides these at once (Miguel, 11 Dec 2026)
+            if method != "GET":
+                return self._json(405, {"error": "GET only"})
+            from . import feature_switches as fs
+            return self._json(200, {"withdrawn": fs.withdrawn_ids()})
         if app_id == SWITCH_FEEDBACK_PATH:   # the shell's wizard/try-feature-counts package (switch_feedback.record)
             return self._switch_feedback(method)
         if app_id == APP_UPDATES_PATH:   # Settings → About & updates → Apps (on for everyone, wizard-ux#1191)
@@ -3543,6 +3548,7 @@ UPDATES_PATH = "_updates"
 APP_UPDATES_PATH = "_app-updates"
 BACKUP_HEALTH_PATH = "_backup-health"
 FEATURE_SWITCHES_PATH = "_feature-switches"
+WITHDRAWN_SWITCHES_PATH = "_withdrawn-switches"
 SWITCH_FEEDBACK_PATH = "_switch-feedback"
 MAIN_COMPARE_PATH = "_main-compare"
 DISK_PATH = "_disk"
