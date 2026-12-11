@@ -4784,3 +4784,9 @@ Channel: on latest only.
 Canonical: wizard-os releases/0.3.769.json (release train). SHA256: `1a4beb15aee98b0d2efd94f71353953091022fc6a6d1bd4acc4d378eba4f1707`.
 Latest 0.3.768 with Wizard UX d532b663 -> 028b3613, Agent Service 6bcf39b0 -> bada3d51. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2798 Recommended fix: phone bar slot fallback name says Messages; humanitylabs-org/wizard-ux#2803 Recommended fix: the open chat stays in Inbox while the agent works; humanitylabs-org/wizard-agent-service#923 Recommended fix: an archived chat leaves Sent and shows in Archived without Hermes' state.. Stable stays 0.3.766 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.770 provenance
+
+Canonical: wizard-os releases/0.3.770.json (release train). SHA256: `d1754b7138f11bdac5111c6a32372b9ef41d2b5040c62bcace78e529d2d6aeb1`.
+Latest 0.3.769 with Wizard UX 028b3613 -> 5c44b511, Agent Service bada3d51 -> 15b81744. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2798 Recommended fix: phone bar slot fallback name says Messages; humanitylabs-org/wizard-ux#2803 Recommended fix: the open chat stays in Inbox while the agent works; humanitylabs-org/wizard-agent-service#923 Recommended fix: an archived chat leaves Sent and shows in Archived without Hermes' state.. Stable stays 0.3.766 until the installed upgrade test passes.
+Channel: on latest only.
