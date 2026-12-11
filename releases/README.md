@@ -4749,3 +4749,9 @@ Fast-tracked as **feature** after 1h 11m on For testers (2026-12-10T18:28:09Z â†
 Canonical: wizard-os releases/0.3.764.json (release train). SHA256: `7efe7811cbbcdd1027801313047cbd2d79310e6e06cb33f708b73f037d705caa`.
 Latest 0.3.763 with Agent Service 94f6b191 -> aa45a9ff. Cut by the release train for merged Recommended fixes: no fix (forced proof run). Stable stays 0.3.763 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.765 provenance
+
+Canonical: wizard-os releases/0.3.765.json (release train). SHA256: `355b71d0ee269d57b163d0406503a8756f8aab8a664dd0648c6501a3f6657849`.
+Latest 0.3.764 with Wizard UX 78485a0a -> 05284ce5. Cut by the release train for merged Recommended fixes: no fix (forced proof run). Stable stays 0.3.763 until the installed upgrade test passes.
+Channel: on latest only.
