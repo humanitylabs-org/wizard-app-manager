@@ -4849,3 +4849,9 @@ Channel: on latest only.
 Canonical: wizard-os releases/0.3.779.json (release train). SHA256: `6d96a1265ddebe3dd1b65f5571e2a3509217413a8f96afb26da0d8d4c1a752d9`.
 Latest 0.3.778 with Wizard UX 1617488b -> 61ff7171. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2830 Recommended fix: onboarding's Meet chat never shows in Sent while setup is unfinished; humanitylabs-org/wizard-ux#2833 Recommended fix: Music stations keep playing after the first song on the phone apps (Phone. Stable stays 0.3.776 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.780 provenance
+
+Canonical: wizard-os releases/0.3.780.json (release train). SHA256: `44376f405680728eb39b9cbcc75c234f1a08a7d604b3e82d3b2776bb1dce5c0b`.
+Latest 0.3.779 with Wizard UX 61ff7171 -> 67f963a8, Agent Service a628d6d3 -> 8aa0edf9. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2830 Recommended fix: onboarding's Meet chat never shows in Sent while setup is unfinished; humanitylabs-org/wizard-ux#2833 Recommended fix: Music stations keep playing after the first song on the phone apps (Phone. Stable stays 0.3.776 until the installed upgrade test passes.
+Channel: on latest only.
