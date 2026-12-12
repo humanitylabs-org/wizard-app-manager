@@ -208,6 +208,20 @@ def _app_archive(box: Box, urn: str, info: dict, work: Path, volumes: list[str])
     return out, rep
 
 
+def _shared_volume_warnings(app_id: str, vols: list[str], declared: dict[str, list[str]]) -> list[str]:
+    """Named volumes go into the first app that declares them: when that app's archive timed out (#1567), the other
+    apps declaring them are backed up without them. Say so (the run's warnings, status `warnings`)."""
+    out = []
+    for other, theirs in sorted(declared.items()):
+        shared = [v for v in theirs if v in vols]
+        if other != app_id and shared:
+            out.append(f"{other}: its volume {', '.join(shared)} is not in this backup (it is shared with {app_id}, "
+                       "whose backup ran out of time)")
+    for w in out:
+        log("warning: " + w)
+    return out
+
+
 def _emit_app_archive(box: Box, bw, app_id: str, urn: str, info: dict, vols: list[str] | None, work: Path,
                       plain: bool, skipped: list[str], timed_out: list[dict] | None = None) -> None:
     """Archive one app (stopped and started again around it), put it into the bundle, delete it. A plain (restic)
@@ -539,6 +553,7 @@ def export(box: Box, out: Path | None = None, *, keys: fmt.Keys | None = None, p
         # 2) apps: each app's folders and volumes (agent apps carry no data here: their home is the agent above)
         app_rows, app_files, app_skipped, volumes_taken, apps_without_data = [], {}, [], set(), []
         timed_out: list[dict] = []
+        declared: dict[str, list[str]] = {}     # every named volume each app declares (one archive takes a shared one)
         for urn in sorted(installed):
             info = installed[urn]
             app_id, store = info["id"], info["store"]
@@ -575,7 +590,8 @@ def export(box: Box, out: Path | None = None, *, keys: fmt.Keys | None = None, p
             elif not is_agent:
                 # each app is archived just in time, while the file reaches it, and deleted right after: at most one
                 # app archive is on disk at a time. Its named volumes are known now (the manifest comes first).
-                vols = [v for v in box.appdata.volumes(store, app_id) if v not in volumes_taken]
+                declared[app_id] = box.appdata.volumes(store, app_id)
+                vols = [v for v in declared[app_id] if v not in volumes_taken]
                 volumes_taken.update(vols)
                 rec["bytes"] = None
                 rec["volumes"] = vols
@@ -639,8 +655,11 @@ def export(box: Box, out: Path | None = None, *, keys: fmt.Keys | None = None, p
                     bw.add_dir(f"apps/{app_id}/package")
                     bw.add_tree(f"apps/{app_id}/package", pkg)
                 if app_id in app_files:
+                    lost = len(timed_out)
                     _emit_app_archive(box, bw, app_id, *app_files[app_id], work, plain_stream is not None,
                                       app_skipped, timed_out)
+                    if len(timed_out) > lost:
+                        warnings += _shared_volume_warnings(app_id, app_files[app_id][2] or [], declared)
             if include_files and files_root.is_dir():
                 log(f"files: {files_size['count']} files, {human(files_size['bytes'])}")
                 bw.add_dir("files")

@@ -569,7 +569,10 @@ def import_bundle(box: Box, path: Path, keys: fmt.Keys | None, *, yes: bool = Fa
     before_digest_agents = box.agents()
     log("checking the whole file before changing anything")
     r, res = stager() if stager is not None else stage(box, path, keys)
-    m = r.journal["manifest"]
+    # every later step (plan, apply, provider mappings) reads the journal's manifest: an app whose archive ran out of
+    # time during the backup (#1567) is "missing" there too, never an archive that isn't in the bundle
+    m = r.journal["manifest"] = {**r.journal["manifest"], "apps": [
+        _data_missing(a, r.root / "stage") for a in r.journal["manifest"].get("apps") or []]}
     try:
         p = plan(box, m, stage=r.root / "stage")
         _space_after_stage(box, r, p)

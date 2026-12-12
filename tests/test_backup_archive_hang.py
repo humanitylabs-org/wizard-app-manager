@@ -201,3 +201,38 @@ def test_the_owner_is_told_when_an_app_was_left_out():
     assert schedule.tell_timeouts(B(), st, lambda t, m: sent.append((t, m)) or True) == "told"
     (title, msg), = sent
     assert title == schedule.TIMEOUT_TITLE and "Podcasts" in msg and "started again" in msg
+
+
+def test_restore_reads_the_marker_into_the_manifest_every_later_step_uses(tmp_path, monkeypatch):
+    """apply() and its Agent Service provider mappings read the journal's manifest, not plan()'s records (Codex P1)."""
+    from types import SimpleNamespace
+    stage = tmp_path / "r/stage"
+    (stage / "apps/wizard-agent-service").mkdir(parents=True)
+    (stage / "apps/wizard-agent-service/data-missing.json").write_text(json.dumps({"reason": "ran out of time"}))
+    r = SimpleNamespace(root=tmp_path / "r", journal={"manifest": {"format": 1, "apps": [
+        {"id": "wizard-agent-service", "urn": "wizard-agent-service:wizardapps", "data": "archive"},
+        {"id": "notes-app", "urn": "notes-app:wizardapps", "data": "archive"}]}})
+    seen = {}
+
+    def plan(box, m, stage=None, probe=True):
+        seen["m"] = m
+        raise RuntimeError("stop here")
+    monkeypatch.setattr(restore, "check_can_import", lambda box: None)
+    monkeypatch.setattr(restore, "plan", plan)
+    monkeypatch.setattr(restore, "discard", lambda r: None)
+    box = make_fresh(tmp_path, write_tools(tmp_path / "tools")).box()
+    with pytest.raises(RuntimeError, match="stop here"):
+        restore.import_bundle(box, tmp_path / "x", None, stager=lambda: (r, {}))
+    apps = {a["id"]: a for a in r.journal["manifest"]["apps"]}
+    assert seen["m"] is r.journal["manifest"]
+    assert apps["wizard-agent-service"]["data"] == "missing"
+    assert apps["wizard-agent-service"]["data_missing"] == "ran out of time"
+    assert apps["notes-app"]["data"] == "archive"
+    assert "missing" not in restore.DATA_KINDS        # so apply() maps and restores nothing for it
+
+
+def test_apps_sharing_a_timed_out_apps_volume_are_named_in_the_warnings():
+    declared = {"a-app": ["shared_v", "own_v"], "b-app": ["shared_v"], "c-app": ["other_v"]}
+    w = capture._shared_volume_warnings("a-app", ["shared_v", "own_v"], declared)
+    assert w == ["b-app: its volume shared_v is not in this backup (it is shared with a-app, whose backup ran out "
+                 "of time)"]
