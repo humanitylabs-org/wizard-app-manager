@@ -88,7 +88,7 @@ def test_app_undo_archive_fsynced_before_publish_and_parent_after(tmp_path, monk
         ti.size = 3
         t.addfile(ti, io.BytesIO(b'old'))
     stream.seek(0)
-    proc = SimpleNamespace(stdout=stream, wait=lambda: 0, kill=lambda: None)
+    proc = SimpleNamespace(stdout=stream, wait=lambda timeout=None: 0, kill=lambda: None, poll=lambda: 0)
     monkeypatch.setattr(appdata.subprocess, 'Popen', lambda *a, **kw: proc)
     # This test owns only archive fsync ordering, not Docker access probing.
     monkeypatch.setattr(appdata, 'docker', lambda env: ['docker'])

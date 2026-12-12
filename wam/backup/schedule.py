@@ -24,6 +24,7 @@ import getpass
 import json
 import os
 import re
+import signal
 import socket
 import subprocess
 import sys
@@ -305,7 +306,7 @@ def unit_texts(cfg: dict, wam: str) -> dict[str, str]:
     cal = EVERY[cfg.get("every") or "daily"].format(at=cfg.get("at") or "03:30")
     service = (f"[Unit]\nDescription=Wizard scheduled backup (restic)\nAfter=network-online.target\n"
                f"Wants=network-online.target\n\n"
-               f"[Service]\nType=oneshot\nNice=10\nIOSchedulingClass=idle\nTimeoutStartSec=infinity\n"
+               f"[Service]\nType=oneshot\nNice=10\nIOSchedulingClass=idle\nTimeoutStartSec=6h\nKillMode=control-group\n"
                f"ExecStart={wam} backup run --scheduled\n")
     timer = (f"[Unit]\nDescription=Wizard scheduled backup timer\n\n[Timer]\nOnCalendar={cal}\nPersistent=true\n"
              f"RandomizedDelaySec=15min\n\n[Install]\nWantedBy=timers.target\n")
@@ -408,6 +409,9 @@ def run(box: Box, scheduled: bool = False, now: float | None = None) -> dict:
                             "first")
     if scheduled and not cfg.get("enabled"):
         return {"ok": True, "skipped": "scheduled backups are off"}
+    if scheduled:
+        refresh_units(box, cfg)
+    old_term = _stop_on_sigterm()
     try:
         with lock(box):
             st = _run(box, cfg, now)
@@ -415,12 +419,72 @@ def run(box: Box, scheduled: bool = False, now: float | None = None) -> dict:
         if scheduled:
             _note_skipped(box, str(e))
         raise
+    finally:
+        if old_term is not None:
+            signal.signal(signal.SIGTERM, old_term)
     try:   # Home > Resources: tell the owner once when the main agent is left out (wizard-ux#1743)
         from .. import backup_health
         backup_health.after_run(box.home, st)
     except Exception as e:  # noqa: BLE001 - telling the owner never fails the backup
         log(f"backup health note not sent: {str(e)[:120]}")
+    try:
+        tell_timeouts(box, st)
+    except Exception as e:  # noqa: BLE001 - telling the owner never fails the backup
+        log(f"backup timeout note not sent: {str(e)[:120]}")
     return st
+
+
+TIMEOUT_TITLE = "Backup skipped an app"
+
+
+def tell_timeouts(box: Box, st: dict, notify=None) -> str:
+    """One Notifications note when an app's backup ran out of time and the app was started again without one
+    (#1567). Returns what it did (for tests and the log)."""
+    rows = st.get("archive_timeouts") or []
+    if not rows:
+        return "nothing"
+    names = box.registry_rows()
+    shown = [((names.get(r["app"]) or {}).get("name") or r["app"]) for r in rows]
+    one = len(shown) == 1
+    msg = (f"Last night's backup left out {', '.join(shown)}: saving {'its' if one else 'their'} data took too long, "
+           f"so {'it was' if one else 'they were'} started again without a backup. Everything else was backed up; "
+           "the next nightly backup tries again.")
+    if notify is None:
+        from types import SimpleNamespace
+        from .. import app_updates
+
+        def notify(title, message):
+            return app_updates._notify(SimpleNamespace(home=box.home), title, message, priority="high")
+    return "told" if notify(TIMEOUT_TITLE, msg) else "not delivered"
+
+
+def _stop_on_sigterm():
+    """A SIGTERM (systemd's TimeoutStartSec, #1567) ends the run through Python's cleanup, so `finally` blocks start
+    an app that was stopped for its archive again. Returns the old handler (None: not the main thread)."""
+    def stop(signum, frame):
+        raise SystemExit(f"stopped by signal {signum}")
+    try:
+        return signal.signal(signal.SIGTERM, stop)
+    except ValueError:      # not the main thread
+        return None
+
+
+def refresh_units(box: Box, cfg: dict) -> bool:
+    """Rewrite this box's unit files when they differ from what this release writes (an older one had no time
+    limit, #1567). Only when the service file exists; takes effect from the next run. True when rewritten."""
+    d = unit_dir(box)
+    wam = box.env.get("WAM_BIN") or "%h/.local/bin/wam"
+    texts = unit_texts(cfg, wam)
+    svc = d / f"{UNIT}.service"
+    try:
+        if not svc.is_file() or all((d / n).is_file() and (d / n).read_text() == t for n, t in texts.items()):
+            return False
+        write_units(box, cfg)
+    except OSError as e:
+        log(f"note: could not refresh the backup unit files: {e}")
+        return False
+    systemctl(box, ["daemon-reload"])
+    return True
 
 
 def _note_skipped(box: Box, reason: str) -> None:
@@ -583,6 +647,8 @@ def _run(box: Box, cfg: dict, now: float | None = None) -> dict:
                                           "entries", "agents", "apps", "peak_extra_disk_bytes", "restic_cache_bytes")})
             st["backup_seconds"] = bk["seconds"]
             st["apps_without_data"] = bk.get("apps_without_data") or []
+            # apps whose archive ran out of their stop budget and were started again without a backup (#1567)
+            st["archive_timeouts"] = bk.get("archive_timeouts") or []
             for msg in st["apps_without_data"]:
                 log("warning: " + msg)
             # a leftover copy of an app in a second store is left out, never the whole run (#826)
