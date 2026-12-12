@@ -271,6 +271,19 @@ def _version_check(box: Box, a: dict, installed_here: bool, stage: Path | None) 
     return versions.check(a, have, _here_release(box, a["urn"], installed_here))
 
 
+def _data_missing(a: dict, stage: Path | None) -> dict:
+    """The manifest promised this app's data, but its archive ran out of time during the backup (#1567): the bundle
+    holds apps/<id>/data-missing.json instead. Treated like data "missing" (capture.py)."""
+    mark = stage / "apps" / a["id"] / "data-missing.json" if stage else None
+    if a.get("data") != "archive" or mark is None or not mark.is_file():
+        return a
+    try:
+        reason = str(json.loads(mark.read_text()).get("reason") or "")[:300]
+    except (OSError, ValueError, AttributeError):
+        reason = ""
+    return {**a, "data": "missing", "data_missing": reason or "its backup ran out of time"}
+
+
 def plan(box: Box, m: dict, probe: bool = True, stage: Path | None = None) -> dict:
     """What a restore of manifest `m` does on this box. An app whose backup is newer than this box's release is
     `refused` (wizard-os#91): not installed, its data not put back, this box's copy left as it is."""
@@ -288,6 +301,7 @@ def plan(box: Box, m: dict, probe: bool = True, stage: Path | None = None) -> di
     have = {s: sorted({a["id"] for a in here_apps if s in _app_slots(a)}) for s in SYSTEM_SLOTS}
     want = {}
     for a in m.get("apps", []):
+        a = _data_missing(a, stage)
         provided = _app_slots(a)
         kept = set()
         for s in sorted(provided & SYSTEM_SLOTS):

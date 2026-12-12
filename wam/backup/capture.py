@@ -35,7 +35,7 @@ from .filesystem import Path
 from . import filesystem as datafs
 
 from . import EXT, agents as agentlib, bundle, crypto, fmt, keys as keylib
-from .appdata import AppDataError
+from .appdata import AppDataError, ArchiveTimeout
 from .box import (DEFER_DB_MARK, DEFER_FILE_MARK, DEFER_FILES_MIN, MAIN_AGENT, Agent, Box, HermesError, RuntipiError,
                   SpaceError, _existing_parent, human, log, main_agent_warning, need_space, need_spaces,
                   skip_home_entry)
@@ -74,6 +74,14 @@ def schedule_on(box: Box) -> bool:
         return bool(json.loads((box.home / "backup.json").read_text()).get("enabled"))
     except (OSError, ValueError, AttributeError):
         return False
+
+
+class _TimedOut(Exception):
+    """An app's archive ran out of its stop budget (#1567); the app was started again."""
+
+    def __init__(self, app_id: str, message: str, budget: float) -> None:
+        super().__init__(message)
+        self.app_id, self.message, self.budget = app_id, message, budget
 
 
 class _WouldNotRestart(Exception):
@@ -128,9 +136,32 @@ def _missing_images(box: Box, urn: str) -> list[str]:
     return missing
 
 
+# #1567: written instead of apps/<id>/data.tar(.gz) when an app's archive ran out of its stop budget
+DATA_MISSING = "data-missing.json"
+
+# #1567: the longest an app may stay stopped for its backup: 2 min per GB of its data, at least 30 min
+STOP_BUDGET_PER_GB = 120.0
+STOP_BUDGET_FLOOR = 1800.0
+
+
+def stop_budget(nbytes: int) -> float:
+    return max(STOP_BUDGET_FLOOR, STOP_BUDGET_PER_GB * nbytes / 1e9)
+
+
+def _app_bytes(box: Box, store: str, app_id: str, volumes: list[str]) -> int:
+    n = _du(box.runtipi_root / "app-data" / store / app_id) + _du(box.runtipi_root / "user-config" / store / app_id)
+    if volumes:
+        try:
+            n += box.appdata.volume_bytes(volumes)
+        except Exception:  # noqa: BLE001 - a size estimate only sets the budget (the floor still holds)
+            pass
+    return n
+
+
 def _app_archive(box: Box, urn: str, info: dict, work: Path, volumes: list[str]) -> tuple[Path, dict]:
     """Stop the app through Runtipi, archive its folders and named volumes as root (appdata.AppData), start it again
-    if it was running. Returns (archive path, report)."""
+    if it was running: as soon as its data is read, and at the latest when its stop budget runs out (#1567: the
+    archive is then stopped and ArchiveTimeout raised). Returns (archive path, report)."""
     store, app_id = info["store"], info["id"]
     was_running = info.get("status") == "running"
     if was_running:
@@ -138,31 +169,51 @@ def _app_archive(box: Box, urn: str, info: dict, work: Path, volumes: list[str])
         if gone:                       # checked before the manifest too; this catches an image pruned since then
             raise _WouldNotRestart(", ".join(gone))
     out = work / f"app-{app_id}.tar.gz"
+    budget = stop_budget(_app_bytes(box, store, app_id, volumes))
+    t0 = time.monotonic()
+    started = {"done": not was_running, "at": None}
+
+    def start_again() -> None:
+        if started["done"]:
+            return
+        started["done"] = True
+        try:
+            box.rt.start(urn)
+            started["at"] = time.monotonic()
+            if box.wait_status(urn, {"running"}, timeout=900) != "running":
+                log(f"note: {app_id} did not report running again after its backup")
+        except RuntipiError as e:
+            log(f"note: could not start {app_id} again after its backup: {e}")
     try:
         if was_running:
             box.rt.stop(urn)
             st = box.wait_status(urn, {"stopped"}, timeout=600)
             if st != "stopped":
                 raise ExportError(f"{app_id} did not stop for its backup (status {st})")
-        rep = box.appdata.archive(store, app_id, out, volumes=volumes)
+        left = budget - (time.monotonic() - t0)
+        if left <= 0:
+            raise ArchiveTimeout("stopping it took the whole budget")
+        rep = box.appdata.archive(store, app_id, out, volumes=volumes, budget=left, on_read=start_again)
+    except ArchiveTimeout:
+        msg = (f"saving its data took longer than {max(1, round(budget / 60))} min, the most an app may stay "
+               "stopped for its backup")
+        log(f"warning: app {app_id}: {msg}; starting it again")
+        raise _TimedOut(app_id, msg, budget) from None
     except AppDataError as e:
         raise ExportError(f"app {app_id}: {e}") from None
     finally:
-        if was_running:
-            try:
-                box.rt.start(urn)
-                if box.wait_status(urn, {"running"}, timeout=900) != "running":
-                    log(f"note: {app_id} did not report running again after its backup")
-            except RuntipiError as e:
-                log(f"note: could not start {app_id} again after its backup: {e}")
+        start_again()
+    for n in rep.get("notes") or []:
+        log(f"note: app {app_id}: {n}")
     return out, rep
 
 
 def _emit_app_archive(box: Box, bw, app_id: str, urn: str, info: dict, vols: list[str] | None, work: Path,
-                      plain: bool, skipped: list[str]) -> None:
+                      plain: bool, skipped: list[str], timed_out: list[dict] | None = None) -> None:
     """Archive one app (stopped and started again around it), put it into the bundle, delete it. A plain (restic)
     stream gets it decompressed as apps/<id>/data.tar, the file as apps/<id>/data.tar.gz. vols=None: an agent app,
-    only its user-config/ (static: no stop)."""
+    only its user-config/ (static: no stop). An archive that ran out of its stop budget (#1567) puts
+    apps/<id>/data-missing.json in instead (restore: no data for this app) and is added to `timed_out`."""
     if vols is None:
         path = work / f"app-{app_id}.tar.gz"
         try:
@@ -177,6 +228,13 @@ def _emit_app_archive(box: Box, bw, app_id: str, urn: str, info: dict, vols: lis
             # the manifest already promised this app's data: fail the backup rather than publish one without it
             raise ExportError(f"app {app_id}: its image {e} went missing during the backup; it was left running "
                               "and the backup was stopped (update or reinstall the app, then back up again)") from None
+        except _TimedOut as e:
+            # one stuck app never costs the whole backup: the bundle says it holds no data for it, the rest goes on
+            reason = f"{app_id}: not backed up this run: {e.message}; it was started again"
+            bw.add_json(f"apps/{app_id}/{DATA_MISSING}", {"reason": reason})
+            if timed_out is not None:
+                timed_out.append({"app": app_id, "minutes": round(e.budget / 60), "reason": reason})
+            return
     try:
         if plain:
             bw.add_gunzipped(f"apps/{app_id}/data.tar", path)
@@ -480,6 +538,7 @@ def export(box: Box, out: Path | None = None, *, keys: fmt.Keys | None = None, p
 
         # 2) apps: each app's folders and volumes (agent apps carry no data here: their home is the agent above)
         app_rows, app_files, app_skipped, volumes_taken, apps_without_data = [], {}, [], set(), []
+        timed_out: list[dict] = []
         for urn in sorted(installed):
             info = installed[urn]
             app_id, store = info["id"], info["store"]
@@ -581,7 +640,7 @@ def export(box: Box, out: Path | None = None, *, keys: fmt.Keys | None = None, p
                     bw.add_tree(f"apps/{app_id}/package", pkg)
                 if app_id in app_files:
                     _emit_app_archive(box, bw, app_id, *app_files[app_id], work, plain_stream is not None,
-                                      app_skipped)
+                                      app_skipped, timed_out)
             if include_files and files_root.is_dir():
                 log(f"files: {files_size['count']} files, {human(files_size['bytes'])}")
                 bw.add_dir("files")
@@ -615,7 +674,8 @@ def export(box: Box, out: Path | None = None, *, keys: fmt.Keys | None = None, p
            "agents": [a["id"] for a in manifest["agents"]], "apps": [a["id"] for a in manifest["apps"]],
            "files": manifest["files"], "changed_while_reading": bw.changed[:20], "skipped_links": bw.skipped[:20],
            "skipped_in_apps": app_skipped[:50], "skipped_in_apps_count": len(app_skipped),
-           "apps_without_data": apps_without_data, "skipped_app_copies": leftover_copies, "warnings": warnings}
+           "apps_without_data": apps_without_data + [t["reason"] for t in timed_out],
+           "archive_timeouts": timed_out, "skipped_app_copies": leftover_copies, "warnings": warnings}
     if bw.changed:
         log(f"note: {len(bw.changed)} files changed while being read (their new size was cut/padded)")
     if bw.skipped:

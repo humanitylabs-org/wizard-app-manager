@@ -46,6 +46,20 @@ class AppDataError(RuntimeError):
     pass
 
 
+class ArchiveTimeout(AppDataError):
+    """The app's archive ran past its budget (#1567): client and container were stopped, nothing was kept."""
+
+
+# #1567: a `docker run` client can hang after its container exited and the whole stream passed through (futex wait,
+# socket to dockerd still open, SIGTERM ignored). Once the tar stream has ended, wait at most this long for it.
+CLIENT_EXIT_WAIT = 180.0
+
+
+def _too_long(what: str, budget: float | None) -> str:
+    return (f"archiving {what} took longer than {round((budget or 0) / 60)} min "
+            "(the most an app may stay stopped for its backup)")
+
+
 class UnsafeMember(AppDataError):
     pass
 
@@ -421,26 +435,33 @@ console.log(JSON.stringify(JSON.parse(process.argv[1]).map(name => {
 
     # ------------------------------------------------------------ archive
     def archive(self, store: str, app_id: str, out: Path, *, volumes: list[str] | None = None,
-                parts=PARTS) -> dict:
+                parts=PARTS, budget: float | None = None, on_read=None) -> dict:
         """Archive the app (stopped by the caller) into `out` (tar.gz) with `volumes` (default: every named volume
-        its compose file declares that exists). Returns {entries, bytes, volumes, skipped, kept_in_place}."""
+        its compose file declares that exists). Returns {entries, bytes, volumes, skipped, kept_in_place, notes}.
+        `on_read()` runs as soon as the whole tar stream is read (the app's data is captured: start it again);
+        `budget` seconds: past it, the archive is stopped and ArchiveTimeout raised (#1567)."""
         paths = {k: p for k, p in self.paths(store, app_id).items() if p.is_dir() and k in parts}
         if not paths:
             raise AppDataError(f"{app_id} has no folders under Runtipi")
         vols = list(self.volumes(store, app_id) if volumes is None else volumes)
-        return self._tar(paths, vols, self.keep_in_place(store, app_id), out, app_id)
+        return self._tar(paths, vols, self.keep_in_place(store, app_id), out, app_id, budget=budget,
+                         on_read=on_read)
 
     def archive_volumes(self, volumes: list[str], out: Path) -> dict:
         """Only these named volumes, as volumes/<name>/ (an undo copy of volumes an import overwrites)."""
         return self._tar({}, list(volumes), [], out, "volumes " + ", ".join(volumes))
 
-    def _tar(self, paths: dict[str, Path], vols: list[str], keep: list[str], out: Path, what: str) -> dict:
+    def _tar(self, paths: dict[str, Path], vols: list[str], keep: list[str], out: Path, what: str, *,
+             budget: float | None = None, on_read=None) -> dict:
         for v in vols:
             if not VOLUME_NAME.match(v):
                 raise AppDataError(f"bad volume name {v[:60]!r}")
+        # named, so a hung client's container can be removed by name (#1567)
+        name = f"wam-archive-{os.getpid()}-{os.urandom(4).hex()}"
         # --log-driver none: the archive comes out on stdout, which Docker's json-file logger would also write to
         # /var/lib/docker on the same disk (#1492)
-        cmd = [*docker(self.box.child_env), "run", "--rm", "--log-driver", "none", "--network", "none", "-u", "0:0"]
+        dk = docker(self.box.child_env)
+        cmd = [*dk, "run", "--rm", "--name", name, "--log-driver", "none", "--network", "none", "-u", "0:0"]
         for k, p in paths.items():
             cmd += ["-v", f"{p}:/w/{k}:ro"]
         for v in vols:
@@ -451,36 +472,89 @@ console.log(JSON.stringify(JSON.parse(process.argv[1]).map(name => {
                     cmd += ["--mount", f"type=tmpfs,destination=/w/app-data/{rel}"]
         cmd += ["--entrypoint", "tar", self.image(), "-cf", "-", "-C", "/w", *paths, *(["volumes"] if vols else [])]
         skipped: list[str] = []
+        notes: list[str] = []
         kept_out = ["app-data/" + k for k in keep]
         g = MemberGuard()
         out = Path(out)
         part = out.with_name(out.name + ".part")
+        state = {"read": False, "expired": False}
+        guard = threading.Lock()
+
+        def stop_container() -> None:
+            try:
+                subprocess.run([*dk, "rm", "-f", name], capture_output=True, timeout=60, stdin=subprocess.DEVNULL,
+                               env=self.box.child_env)
+            except (OSError, subprocess.SubprocessError):
+                pass
+
+        def expire() -> None:
+            with guard:
+                if state["read"]:
+                    return
+                state["expired"] = True
+            proc.kill()         # ends the stream: the read below stops and raises ArchiveTimeout
+            stop_container()
+
         with tempfile.TemporaryFile() as err:
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err, stdin=subprocess.DEVNULL, env=self.box.child_env)
+            timer = threading.Timer(budget, expire) if budget is not None else None
+            if timer:
+                timer.daemon = True
+                timer.start()
             try:
-                fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-                with os.fdopen(fd, "wb") as raw, tarfile.open(fileobj=raw, mode="w:gz", compresslevel=6) as w, \
-                        tarfile.open(fileobj=proc.stdout, mode="r|") as t:
-                    for m in t:
-                        name = _clean(m.name)
-                        if any(name == k or name.startswith(k + "/") for k in kept_out):
-                            continue
-                        reason = _skip_reason(m, name, g)
-                        if reason:
-                            skipped.append(f"{name} ({reason})")
-                            continue
-                        name = g.check(m)
-                        if name is None:
-                            continue
-                        m.name = name
-                        if m.islnk():
-                            m.linkname = _clean(m.linkname)
-                        m.uname = m.gname = ""
-                        w.addfile(m, t.extractfile(m) if m.isreg() else None)
-                rc = proc.wait()
+                try:
+                    fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                    with os.fdopen(fd, "wb") as raw, tarfile.open(fileobj=raw, mode="w:gz", compresslevel=6) as w, \
+                            tarfile.open(fileobj=proc.stdout, mode="r|") as t:
+                        for m in t:
+                            name_ = _clean(m.name)
+                            if any(name_ == k or name_.startswith(k + "/") for k in kept_out):
+                                continue
+                            reason = _skip_reason(m, name_, g)
+                            if reason:
+                                skipped.append(f"{name_} ({reason})")
+                                continue
+                            name_ = g.check(m)
+                            if name_ is None:
+                                continue
+                            m.name = name_
+                            if m.islnk():
+                                m.linkname = _clean(m.linkname)
+                            m.uname = m.gname = ""
+                            w.addfile(m, t.extractfile(m) if m.isreg() else None)
+                        with guard:
+                            expired = state["expired"]
+                            state["read"] = not expired
+                except (tarfile.TarError, OSError):
+                    if state["expired"]:    # the cut stream after expire(): say why, not how it broke
+                        raise ArchiveTimeout(_too_long(what, budget)) from None
+                    raise
+                if expired:
+                    raise ArchiveTimeout(_too_long(what, budget))
+                if timer:
+                    timer.cancel()
+                if on_read is not None:
+                    on_read()       # every byte is read: the app need not wait for the client or the disk flush
+                try:
+                    rc = proc.wait(timeout=CLIENT_EXIT_WAIT)
+                except subprocess.TimeoutExpired:
+                    # the stream ended (end-of-archive) but the client never exited (#1567): stop it and its
+                    # container; tar's own complaints are still judged from stderr below
+                    proc.kill()
+                    proc.wait()
+                    stop_container()
+                    rc = 0
+                    notes.append(f"the docker client did not exit {int(CLIENT_EXIT_WAIT)} s after the archive of "
+                                 f"{what} was complete; it was stopped (the archive is complete)")
             except BaseException:
-                proc.kill()
-                proc.wait()
+                if timer:
+                    timer.cancel()
+                    if state["expired"]:
+                        timer.join(90)      # its `docker rm -f` finishes before the caller starts the app again
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+                    stop_container()
                 part.unlink(missing_ok=True)
                 raise
             err.seek(0)
@@ -490,7 +564,7 @@ console.log(JSON.stringify(JSON.parse(process.argv[1]).map(name => {
         for x in sockets:   # busybox: "tar: ./app-data/x/gateway.sock: socket ignored"
             body = x.split(":", 1)[1] if ":" in x else x
             skipped.append(_clean(body.rsplit(":", 1)[0].strip()) + " (socket)")
-        if rc not in (0, 1) or (rc == 1 and other):
+        if rc not in (0, 1) or (rc == 1 and other) or (notes and other):
             part.unlink(missing_ok=True)
             raise AppDataError(f"archiving {what} failed: {' '.join(other)[-300:] or f'tar exit {rc}'}")
         # Closing gzip is not a disk flush. Undo snapshots must be durable
@@ -503,7 +577,8 @@ console.log(JSON.stringify(JSON.parse(process.argv[1]).map(name => {
             os.fsync(fd)
         finally:
             os.close(fd)
-        return {"entries": g.entries, "bytes": g.bytes, "volumes": vols, "skipped": skipped, "kept_in_place": keep}
+        return {"entries": g.entries, "bytes": g.bytes, "volumes": vols, "skipped": skipped, "kept_in_place": keep,
+                "notes": notes}
 
     def _helper(self, mounts: list[str], env: dict[str, str], script: str, stdin_tar=None) -> None:
         cmd = [*docker(self.box.child_env), "run", "--rm", "-i", "--network", "none", "-u", "0:0"]
