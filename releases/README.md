@@ -4873,3 +4873,9 @@ Channel: on latest only.
 Canonical: wizard-os releases/0.3.783.json (release train). SHA256: `8f3ca632484a25ae8a12b0dca9fce6f18fc67c4ae9b47e9207d82152f0693306`.
 Latest 0.3.782 with Wizard UX e9ddc2ae -> 44e9e61b. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2830 Recommended fix: onboarding's Meet chat never shows in Sent while setup is unfinished; humanitylabs-org/wizard-ux#2833 Recommended fix: Music stations keep playing after the first song on the phone apps (Phone; humanitylabs-org/wizard-ux#2839 Recommended fix: Claude slots run on the subscription, the native extra-usage route says s; humanitylabs-org/wizard-ux#2841 Recommended fix: the long-task Done toast and phone banner are opaque, and every styleshee; humanitylabs-org/wizard-agent-service#934 Recommended fix: Claude out of extra usage names a quota, not a generic failure. Stable stays 0.3.776 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.784 provenance
+
+Canonical: wizard-os releases/0.3.784.json (release train). SHA256: `d8e24d2957d0ffff4eccb589b3fa3284127c5c42e15dfcf00145e259472d03dc`.
+Latest 0.3.783 with Wizard UX 44e9e61b -> bbd8aa9f. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2830 Recommended fix: onboarding's Meet chat never shows in Sent while setup is unfinished; humanitylabs-org/wizard-ux#2833 Recommended fix: Music stations keep playing after the first song on the phone apps (Phone; humanitylabs-org/wizard-ux#2839 Recommended fix: Claude slots run on the subscription, the native extra-usage route says s; humanitylabs-org/wizard-ux#2841 Recommended fix: the long-task Done toast and phone banner are opaque, and every styleshee; humanitylabs-org/wizard-agent-service#934 Recommended fix: Claude out of extra usage names a quota, not a generic failure. Stable stays 0.3.776 until the installed upgrade test passes.
+Channel: on latest only.
