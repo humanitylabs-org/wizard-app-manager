@@ -41,19 +41,21 @@ def _user_env(c):
 
 def test_update_keeps_the_hosts_the_app_trusts_when_links_json_has_no_host(tmp_path, monkeypatch):
     c = _box(tmp_path, monkeypatch)
-    assert cli.trusted_origin_env(c, "tracker", 8810) == {}   # the state the issue found on the box
+    # the state the issue found on the box: no tailnet name, only the app's own address (#1584) derivable
+    assert cli.trusted_origin_env(c, "tracker", 8810)["WIZARD_TRUSTED_HOSTS"] == "127.0.0.1:8810,localhost:8810"
     cli.keep_trusted_hosts(c, "tracker")
     env = _user_env(c)
-    assert env["WIZARD_TRUSTED_HOSTS"] == f"{HOST}:8796,{HOST}"
-    assert env["WIZARD_TRUSTED_ORIGINS"] == f"https://{HOST}:8796"
+    assert env["WIZARD_TRUSTED_HOSTS"] == f"{HOST}:8796,{HOST},127.0.0.1:8810,localhost:8810"   # the Wizard name first
+    assert env["WIZARD_TRUSTED_ORIGINS"] == f"https://{HOST}:8796,http://127.0.0.1:8810,http://localhost:8810"
 
 
 def test_an_app_that_already_lost_its_hosts_gets_them_from_tailscale(tmp_path, monkeypatch):
     c = _box(tmp_path, monkeypatch, tailnet_host=HOST, live="APP_PORT=8810\n")
     cli.keep_trusted_hosts(c, "tracker")
     env = _user_env(c)
-    assert env["WIZARD_TRUSTED_HOSTS"] == f"{HOST}:8796,{HOST}:8810,{HOST}"
-    assert env["WIZARD_TRUSTED_ORIGINS"] == f"https://{HOST}:8796,https://{HOST}:8810"
+    assert env["WIZARD_TRUSTED_HOSTS"] == f"{HOST}:8796,{HOST}:8810,{HOST},127.0.0.1:8810,localhost:8810"
+    assert env["WIZARD_TRUSTED_ORIGINS"] == (f"https://{HOST}:8796,https://{HOST}:8810,http://127.0.0.1:8810,"
+                                             "http://localhost:8810")
 
 
 def test_derived_and_kept_hosts_are_merged_never_dropped(tmp_path, monkeypatch):
@@ -65,7 +67,8 @@ def test_derived_and_kept_hosts_are_merged_never_dropped(tmp_path, monkeypatch):
     env = _user_env(c)
     assert env["OTHER"] == "1"
     assert env["WIZARD_TRUSTED_HOSTS"].split(",") == [
-        "new.tail1.ts.net:8796", "new.tail1.ts.net:8810", "new.tail1.ts.net", "old.tail1.ts.net"]
+        "new.tail1.ts.net:8796", "new.tail1.ts.net:8810", "new.tail1.ts.net", "old.tail1.ts.net",
+        "127.0.0.1:8810", "localhost:8810"]
     # the generated env's hosts are not revived over the owner's user-config list
     assert cli.keep_trusted_hosts(c, "tracker") == {}   # nothing new: the file is left alone
 
@@ -97,4 +100,4 @@ def test_app_update_keeps_trusted_hosts_before_runtipi_regenerates_the_env(tmp_p
     monkeypatch.setattr(cli, "network_step", lambda *a, **k: {})
     monkeypatch.setattr(cli.time, "sleep", lambda s: None)
     cli._app_update(c, "tracker", backup=False)
-    assert seen["at_update"] == f"{HOST}:8796,{HOST}"
+    assert seen["at_update"] == f"{HOST}:8796,{HOST},127.0.0.1:8810,localhost:8810"

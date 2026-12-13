@@ -60,18 +60,37 @@ def saved_token() -> tuple[str, str]:
     return "", ""
 
 
-def token() -> str:
-    for k in ("GITHUB_TOKEN", "GH_TOKEN"):
-        if os.environ.get(k):
-            return os.environ[k]
-    _, saved = saved_token()
-    if saved:
-        return saved
+def _gh_token() -> str:
     try:
         out = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, timeout=20)
         return out.stdout.strip() if out.returncode == 0 else ""
     except (OSError, subprocess.SubprocessError):
         return ""
+
+
+def logins() -> list[tuple[str, str]]:
+    """Every GitHub login on this box as (where it is, token), in the order token() trusts them, each once.
+    `gh auth token` is asked only when needed: by pull() when the first login can't read a private image (#1584)."""
+    out: list[tuple[str, str]] = []
+    for k in ("GITHUB_TOKEN", "GH_TOKEN"):
+        if os.environ.get(k):
+            out.append((f"${k}", os.environ[k]))
+    selected = token_file()
+    legacy = Path.home() / ".wizard-os/github-token"
+    for path in dict.fromkeys((selected, legacy)):
+        try:
+            saved = path.read_text().strip()
+        except OSError:
+            continue
+        if saved:
+            out.append((str(path).replace(str(Path.home()), "~", 1), saved))
+    seen: set[str] = set()
+    return [(src, tok) for src, tok in out if not (tok in seen or seen.add(tok))]
+
+
+def token() -> str:
+    found = logins()
+    return found[0][1] if found else _gh_token()
 
 
 def _api(path: str, tok: str) -> dict:
@@ -156,14 +175,26 @@ def pull(image: str, tok: str) -> None:
         return
     if not image.startswith("ghcr.io/"):
         raise PrivateError(f"could not pull {image}")
-    with tempfile.TemporaryDirectory() as cfg:
-        env = {**os.environ, "DOCKER_CONFIG": cfg}
-        login = subprocess.run(["docker", "login", "ghcr.io", "-u", "x-access-token", "--password-stdin"],
-                               input=tok, env=env, capture_output=True, text=True)
-        r = subprocess.run(["docker", "pull", "-q", image], env=env, capture_output=True, text=True) if login.returncode == 0 else login
-    if r.returncode:
-        raise PrivateError(f"could not pull {image}: this GitHub login can't read it. Run `gh auth refresh -s read:packages` "
-                           f"(or set GITHUB_TOKEN with read:packages), or ask the owner to make the package public")
+    # #1584: the first login may be an older saved one without read:packages while `gh auth refresh -s read:packages`
+    # gave gh a newer one: try each login on the box before giving up, and say which were tried.
+    found = logins()
+    tokens = [x for x in found if x[1] == tok] or ([("the given login", tok)] if tok else [])
+    tokens += [x for x in found if x[1] != tok]
+    tried = []
+    if (gh := _gh_token()) and gh not in {t for _, t in tokens}:
+        tokens.append(("`gh auth token`", gh))
+    for src, t in tokens:
+        tried.append(src)
+        with tempfile.TemporaryDirectory() as cfg:
+            env = {**os.environ, "DOCKER_CONFIG": cfg}
+            login = subprocess.run(["docker", "login", "ghcr.io", "-u", "x-access-token", "--password-stdin"],
+                                   input=t, env=env, capture_output=True, text=True)
+            if login.returncode == 0 and subprocess.run(["docker", "pull", "-q", image], env=env, capture_output=True,
+                                                        text=True).returncode == 0:
+                return
+    raise PrivateError(f"could not pull {image}: no GitHub login on this box can read it (tried: "
+                       f"{', '.join(tried) or 'none'}). Run `gh auth refresh -s read:packages` (or set GITHUB_TOKEN "
+                       f"with read:packages), or ask the owner to make the package public")
 
 
 def write_sealed_bootstrap(runtipi_root, store, app_id, compose):

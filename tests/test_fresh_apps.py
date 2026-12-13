@@ -178,15 +178,19 @@ def user_env(c):
 
 def test_tinfoil_gets_the_wizard_address_once_the_box_is_signed_in(tmp_path, monkeypatch):
     c, state, restarted = tinfoil_box(tmp_path, monkeypatch)
-    assert cli.address_fresh_apps(c, rt=object()) == []   # not signed in yet: nothing to give, nothing restarted
-    assert restarted == [] and user_env(c).get("WIZARD_TRUSTED_HOSTS", "") == ""
+    # not signed in yet: only its own loopback address (#1584, try-wizard#409), no owner login
+    assert cli.address_fresh_apps(c, rt=object()) == ["wizard-tinfoil"]
+    assert user_env(c)["WIZARD_TRUSTED_HOSTS"] == "127.0.0.1:18804,localhost:18804"
+    assert not user_env(c).get("WIZARD_OWNER_LOGINS") and cli.address_fresh_apps(c, rt=object()) == []
     state["host"] = HOST   # the owner opens the sign-in link, then runs the install command again
     assert cli.address_fresh_apps(c, rt=object()) == ["wizard-tinfoil"]
     env = user_env(c)
-    assert env["WIZARD_TRUSTED_HOSTS"].split(",") == [f"{HOST}:8796", f"{HOST}:18804", HOST]
-    assert env["WIZARD_TRUSTED_ORIGINS"].split(",") == [f"https://{HOST}:8796", f"https://{HOST}:18804"]
+    assert env["WIZARD_TRUSTED_HOSTS"].split(",") == [f"{HOST}:8796", f"{HOST}:18804", HOST, "127.0.0.1:18804",
+                                                      "localhost:18804"]
+    assert env["WIZARD_TRUSTED_ORIGINS"].split(",") == [f"https://{HOST}:8796", f"https://{HOST}:18804",
+                                                        "http://127.0.0.1:18804", "http://localhost:18804"]
     assert env["WIZARD_OWNER_LOGINS"] == "owner@example.com"
-    assert cli.address_fresh_apps(c, rt=object()) == [] and restarted == ["wizard-tinfoil"]   # once, not every run
+    assert cli.address_fresh_apps(c, rt=object()) == [] and restarted == ["wizard-tinfoil"] * 2   # not every run
 
 
 def test_the_installer_rerun_and_wam_links_both_give_it(tmp_path, monkeypatch):

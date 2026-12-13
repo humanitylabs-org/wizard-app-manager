@@ -804,36 +804,71 @@ def trusted_origin_env(c: Config, app_id: str, app_port: int | None = None) -> d
         host = json.loads((c.home / "links.json").read_text()).get("host") or ""
     except (OSError, ValueError):
         host = ""
-    if not host and port:   # #708: links.json can say "missing" while the tailnet is up; ask Tailscale itself
+    if not host:   # #708: links.json can say "missing" while the tailnet is up; ask Tailscale itself
         try:
             from . import links
             host = links.tailnet().get("host") or ""
         except Exception:  # noqa: BLE001 - no Tailscale answer: no derived hosts, as before
             host = ""
-    if not host or not port or not re.fullmatch(r"[A-Za-z0-9.-]+", host):
+    hosts, origins = [], []
+    if host and re.fullmatch(r"[A-Za-z0-9.-]+", host):
+        # #1584: no shell port found (no Runtipi shell in apps.json, no alongside.json, e.g. a Hermes agent box):
+        # still trust the tailnet name and the shell's Serve ports below, instead of nothing.
+        at = f"{host}:{port}" if port else host
+        hosts, origins = list(dict.fromkeys([at, host])), [f"https://{at}"]
+        # Every owner-configured alias of the shell (another tailnet HTTPS port fronting the same shell) opens apps
+        # too; trusting only the first one answers 403 inside the others.
+        try:
+            from . import links
+            aliases = [p for p in links.gateway_shell_ports(links.serve_status(), host, port) if p and p != port]
+        except Exception:
+            aliases = []
+        for p in aliases:
+            hosts.append(f"{host}:{p}")
+            origins.append(f"https://{host}:{p}")
+        if own:
+            hosts.insert(1, f"{host}:{own}")
+            origins.append(f"https://{host}:{own}")
+    from . import store_install
+    for o in sorted(store_install.gateway_origins(c.home)):   # the box's own base_url and aliases (settings.json)
+        if o not in origins:
+            origins.append(o)
+        if (name := o.removeprefix("https://")) not in hosts:
+            hosts.append(name)
+    # #1584: the app always trusts its own addresses, as the shell, the Agent Service and box tools reach it: its
+    # loopback port and its Compose service name on the app network. They grant nothing: whatever reaches them
+    # already reaches the app. Before a Tailscale sign-in (try-wizard#409) or on a box whose address isn't known,
+    # an empty list made it answer 403 "Unknown host." to every request; the tailnet names join on the next update.
+    hosts += [h for h in own_addresses(text, app_port) if h not in hosts]
+    if not hosts:
         return {}
-    hosts, origins = [f"{host}:{port}", host], [f"https://{host}:{port}"]
-    # Every owner-configured alias of the shell (another tailnet HTTPS port fronting the same shell) opens apps
-    # too; trusting only the first one answers 403 inside the others.
-    try:
-        from . import links
-        aliases = [p for p in links.gateway_shell_ports(links.serve_status(), host, port) if p != port]
-    except Exception:
-        aliases = []
-    for p in aliases:
-        hosts.append(f"{host}:{p}")
-        origins.append(f"https://{host}:{p}")
-    if own:
-        hosts.insert(1, f"{host}:{own}")
-        origins.append(f"https://{host}:{own}")
+    if app_port and 0 < int(app_port) < 65536:
+        origins += [o for o in (f"http://127.0.0.1:{app_port}", f"http://localhost:{app_port}") if o not in origins]
     env = {"WIZARD_TRUSTED_HOSTS": ",".join(hosts), "WIZARD_TRUSTED_ORIGINS": ",".join(origins)}
     # Cloudflare and other owner-login recipes need the box owner's tailnet identity.
     if "WIZARD_OWNER_LOGINS" in text:
-        from . import store_install
         owner = store_install.owner_login()
         if owner:
             env["WIZARD_OWNER_LOGINS"] = owner
     return env
+
+
+def own_addresses(compose_text: str, app_port: int | None) -> list[str]:
+    """The hosts an app is reached by on this box itself (#1584): `127.0.0.1:<port>` and `localhost:<port>` for its
+    published loopback port, and `<service>:<internal port>` for its main Compose service on the app network."""
+    out = []
+    if app_port and 0 < int(app_port) < 65536:
+        out += [f"127.0.0.1:{int(app_port)}", f"localhost:{int(app_port)}"]
+    try:
+        services = (yaml.safe_load(compose_text) or {}).get("services") or {}
+    except (yaml.YAMLError, AttributeError):
+        services = {}
+    for name, svc in services.items() if isinstance(services, dict) else ():
+        rt = (svc or {}).get("x-runtipi") if isinstance(svc, dict) else None
+        port = str((rt or {}).get("internal_port") or "") if isinstance(rt, dict) else ""
+        if (rt or {}).get("is_main") and port.isdigit() and re.fullmatch(r"[a-z0-9][a-z0-9_.-]*", str(name)):
+            out.append(f"{name}:{port}")
+    return out
 
 
 TRUST_KEYS = ("WIZARD_TRUSTED_HOSTS", "WIZARD_TRUSTED_ORIGINS")
@@ -867,6 +902,8 @@ def keep_trusted_hosts(c: Config, app_id: str) -> dict[str, str]:
     user, live = env_of(user_p), env_of(c.runtipi_root / "app-data" / STORE / app_id / "app.env")
     port = live.get("APP_PORT") or ""
     derived = trusted_origin_env(c, app_id, int(port) if port.isdigit() else None) if getattr(c, "home", None) else {}
+    mine = own_addresses(text, int(port) if port.isdigit() else None)
+    last = set(mine) | {f"http://{h}" for h in mine if h.startswith(("127.0.0.1:", "localhost:"))}
     out = {}
     for k in TRUST_KEYS:
         merged: list[str] = []
@@ -877,6 +914,9 @@ def keep_trusted_hosts(c: Config, app_id: str) -> dict[str, str]:
                 v = v.strip()
                 if v and v not in merged and re.fullmatch(r"[A-Za-z0-9.:/\[\]-]+", v):
                     merged.append(v)
+        # The app's own addresses go last, so the first host stays the Wizard address the browser names
+        # (boundary_apps._box_host) when only they could be derived today.
+        merged = [v for v in merged if v not in last] + [v for v in merged if v in last]
         if merged and ",".join(merged) != user.get(k, ""):
             out[k] = ",".join(merged)
     if out:
