@@ -331,3 +331,127 @@ def test_a_ledger_folder_that_stays_closed_is_skipped_untouched(tmp_path, monkey
     own.chmod(0o755)
     assert "not writable" in out["skipped"] and rt.calls == []
     assert ledger.is_dir() and not ledger.is_symlink() and _asides(p) == []
+
+
+# ---------------------------------------------------------------- #1582: every other hand-written override is listed
+
+NOTIFY = """services:
+  notifications:
+    command: python /front/front.py
+    volumes:
+      - ${APP_DATA_DIR}/front:/front
+"""
+
+WAM_ONLY = """# App networks: the block marked x-wizard-networks is written by wam (`wam network reconcile`).
+services:
+  messenger:
+    networks: !override
+      - wizard-messenger
+    environment:
+      WIZARD_BOUNDARY: "1"
+    volumes:
+      - /h/.wizard-os/token:/run/wizard/token:ro
+      - {type: bind, source: /h/files, target: /files/shared}
+    labels:
+      runtipi.managed: "false"
+networks:
+  wizard-messenger:
+    external: true
+x-wizard-networks:
+  services: [messenger]
+  networks: [wizard-messenger]
+x-wizard-browser-boundary:
+  service: messenger
+  environment: [WIZARD_BOUNDARY]
+  volumes: ["/h/.wizard-os/token:/run/wizard/token:ro"]
+x-wizard-shares:
+  services: {messenger: [/files/shared]}
+x-wizard-jobs:
+  services: [messenger]
+"""
+
+
+def test_a_command_override_running_code_from_app_data_is_listed_as_serious(tmp_path):
+    front = tmp_path / "app-data" / STORE / "notifications" / "front"
+    front.mkdir(parents=True)
+    (front / "front.py").write_text("print('old')\n")
+    p = _override(tmp_path, "notifications", NOTIFY)
+    before = p.read_text()
+    (row,) = ho.report(tmp_path, STORE)
+    assert row["app"] == "notifications" and row["file"] == str(p) and row["serious"] is True
+    assert any("replaces command (python /front/front.py)" in r for r in row["reasons"])
+    assert any("mounts code from app-data (${APP_DATA_DIR}/front) at /front" in r for r in row["reasons"])
+    assert row["hand_written"] == ["services.notifications.command", "services.notifications.volumes"]
+    assert p.read_text() == before and _asides(p) == []   # reported only, never changed
+    name, ok, detail = ho.doctor_row(tmp_path, STORE)
+    assert ok is False and "replaces command" in detail and str(p) in detail
+
+
+def test_mounts_over_the_shipped_source_or_of_a_code_file_are_serious(tmp_path):
+    code = tmp_path / "hand" / "server.js"
+    code.parent.mkdir()
+    code.write_text("//")
+    _override(tmp_path, "calendar", f"services:\n  calendar:\n    volumes:\n      - /home/x/calendar:/app\n"
+                                    f"      - {code}:/srv/server.js:ro\n")
+    (row,) = ho.report(tmp_path, STORE)
+    assert row["serious"] is True
+    assert any("over the shipped source at /app" in r for r in row["reasons"])
+    assert any(f"mounts the code file {code}" in r for r in row["reasons"])
+
+
+def test_a_hand_setting_that_keeps_the_released_code_is_listed_but_not_serious(tmp_path):
+    data = tmp_path / "app-data" / STORE / "music" / "data"
+    data.mkdir(parents=True)
+    (data / "song.mp3").write_text("x")
+    _override(tmp_path, "music", "services:\n  music:\n    environment:\n      LOG_LEVEL: debug\n"
+                                 "    volumes:\n      - ${APP_DATA_DIR}/data:/music\n")
+    (row,) = ho.report(tmp_path, STORE)
+    assert row["serious"] is False and row["hand_written"] == ["services.music.environment", "services.music.volumes"]
+    assert ho.doctor_row(tmp_path, STORE)[1] is None
+
+
+def test_what_the_app_manager_writes_itself_is_not_listed(tmp_path):
+    _override(tmp_path, "messenger", WAM_ONLY)
+    _override(tmp_path, "wizard-ux", "# Written by wam (alongside mode): the Wizard shell (UX only)\nservices:\n"
+                                     "  wizard-ux:\n    image: ghcr.io/a/b:1\n    network_mode: host\n")
+    _override(tmp_path, "hermes-agent", "services:\n  hermes-agent-engine:\n    volumes:\n"
+                                        "      - {type: bind, source: /s, target: /opt/wizard-os/skills}\n"
+                                        "      - {type: bind, source: /m/a, target: /opt/wizard-files/a}\n"
+                                        "    environment:\n      WIZARD_FILES_ROOT: /opt/wizard-files\n")
+    _override(tmp_path, "claude", "# Claude login: written by wam (alongside).\nservices:\n  claude:\n"
+                                  "    volumes: ['/h/.claude:/claude']\n    user: '1000:1000'\n"
+                                  "x-wizard-claude-login: {folder: /h/.claude, user: '1000:1000', services: [claude]}\n")
+    assert ho.report(tmp_path, STORE) == []
+    assert ho.doctor_row(tmp_path, STORE)[1] is True
+
+
+def test_a_hand_edit_beside_the_app_managers_blocks_is_still_listed(tmp_path):
+    _override(tmp_path, "messenger", WAM_ONLY.replace("    labels:", "    entrypoint: [sh, /hack.sh]\n    labels:"))
+    _override(tmp_path, "wizard-ux", "# Written by wam (alongside mode)\nservices:\n  wizard-ux:\n"
+                                     "    command: node /old/server.js\n")
+    rows = ho.report(tmp_path, STORE)
+    assert [(r["app"], r["serious"]) for r in rows] == [("messenger", True), ("wizard-ux", True)]
+    assert rows[0]["hand_written"] == ["services.messenger.entrypoint"]
+
+
+def test_no_overrides_is_an_empty_list(tmp_path):
+    assert ho.report(tmp_path, STORE) == []
+    (tmp_path / "user-config" / STORE / "notes").mkdir(parents=True)   # an app folder with only app.env
+    assert ho.report(tmp_path, STORE) == []
+
+
+def test_an_unreadable_override_is_named_not_hidden(tmp_path):
+    _override(tmp_path, "photos", "services: [oops\n")
+    (row,) = ho.report(tmp_path, STORE)
+    assert row["app"] == "photos" and row["serious"] is None and "does not parse" in row["reasons"][0]
+
+
+def test_the_command_lists_reported_overrides_after_what_it_retires(tmp_path):
+    from types import SimpleNamespace
+    from wam import cli
+    _override(tmp_path, "wizard-shell", SHELL)
+    _override(tmp_path, "notifications", NOTIFY)
+    c = SimpleNamespace(runtipi_root=tmp_path, home=tmp_path / "home")
+    out = cli.hand_overrides_step(c, FakeRt(installed=["wizard-ux"]), dry_run=True)
+    assert [r["app"] for r in out] == ["wizard-shell", "notifications"]   # the bundle is named once, as retired
+    assert out[1]["serious"] is True

@@ -1885,10 +1885,17 @@ def hand_overrides_step(c: Config, rt: Runtipi, dry_run: bool = False) -> list[d
     """Retire box overrides written by hand (wam/hand_overrides.py, wizard-os#805). Never fails the caller."""
     from . import hand_overrides
     try:
-        return hand_overrides.retire(c.runtipi_root, STORE, rt, c.home, dry_run=dry_run)
+        out = hand_overrides.retire(c.runtipi_root, STORE, rt, c.home, dry_run=dry_run)
     except Exception as e:  # noqa: BLE001 - an installer run never stops on this step
         print(f"WARNING: hand-written overrides not checked: {e}", file=sys.stderr)
-        return []
+        out = []
+    # #1582: every other hand-written override is listed (never changed); a dry run already names the ones it retires
+    skip = {r.get("app") for r in out if r.get("would")} if dry_run else set()
+    try:
+        return out + hand_overrides.report(c.runtipi_root, STORE, skip)
+    except Exception as e:  # noqa: BLE001
+        print(f"WARNING: hand-written overrides not listed: {e}", file=sys.stderr)
+        return out
 
 
 def bootstrap(c: Config) -> dict:
@@ -2745,6 +2752,11 @@ def doctor(c: Config, fix: bool = False) -> list[tuple[str, bool | None, str]]:
             out.append(row)
     except Exception as e:  # noqa: BLE001 - a doctor row, never a crash
         out.append(("Phone update feed is current", None, str(e)[:120]))
+    try:   # #1582: a hand-written override that replaces an app's code keeps released fixes off this box
+        from . import hand_overrides
+        out.append(hand_overrides.doctor_row(c.runtipi_root, STORE))
+    except Exception as e:  # noqa: BLE001 - a doctor row, never a crash
+        out.append(("No hand-written app overrides", None, str(e)[:120]))
     try:
         from . import network
         rep = network.report(c)
@@ -4187,7 +4199,7 @@ def main(argv: list[str] | None = None) -> int:
     sm = sub.add_parser("stock-move", help="move this box between the App Manager and stock Runtipi (wizard-os#822; "
                         "the installer runs it)")
     sm.add_argument("step", choices=["check", "to-stock", "finish", "undo", "to-fork", "settle"])
-    ho = sub.add_parser("hand-overrides", help="retire box overrides written by hand (also runs on every installer run)")
+    ho = sub.add_parser("hand-overrides", help="retire known hand overrides, list every other one (#1582)")
     ho.add_argument("--dry-run", action="store_true")
     ss = sub.add_parser("shell-split", help="move this box from the wizard-shell bundle to the split Agent Service + shell")
     ss.add_argument("--rollback", action="store_true"); ss.add_argument("--force", action="store_true")
