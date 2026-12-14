@@ -20,7 +20,12 @@ reached new installs only; existing boxes (including the publisher's own) kept t
    endpoint refuses the loopback probe anyway (e.g. a host check answering 403) is judged by its containers.
 4. **Roll back** anything that fails from the backup the update just made. If the update never applied (Runtipi kept
    the old version), nothing is restored. A failed version is skipped for 7 days or until a newer version ships.
-5. **Tell the owner** in one Notifications line: what was updated, what was kept back and why.
+5. **Tell the owner** in one Notifications line: what was updated, what was kept back and why. With the feature
+   switch `wizard/quiet-app-updates` on (off by default, #1618) a run whose only news is apps that updated or moved
+   sends nothing: updates are never the owner's job. Anything rolled back, failed or waiting for the owner is still
+   told, as before. Every successful update (the hourly run's and a Store "Update now") is kept in app-updates.json
+   `history` (newest first, 30 days, at most 50: `{id, name, from, to, version, at}`), returned by `wam app-updates`
+   and `_app-updates`, and listed under Settings > About & updates > Apps as "Recently updated" while the switch is on.
 6. **Tell the team** (feature switch `wizard/update-bug-reports`, off by default, testers only; `wam/update_reports.py`):
    each failed or rolled-back app files a bug labelled `bug` in the repo the app was installed from, or comments on
    the open bug with the same failure (app, target version, failing step). It says box (its short host name in a private, team-only repo; an anonymous stable `box-…` id in a public one), app,
