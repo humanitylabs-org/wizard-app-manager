@@ -373,6 +373,33 @@ def model_gate_problems(manifest: dict) -> list[str]:
     return out
 
 
+# Tinfoil only through an attesting client (wizard-os#1623; DECISIONS #118: Tinfoil is private only through a client
+# that verifies its enclave). That is the Tinfoil app, Tinfoil's SDK, or the pinned tinfoil-proxy, none of which needs
+# a Tinfoil host name in app source. A plain HTTPS call to a Tinfoil host checks nothing, so source outside tests must
+# not name one, as a URL or as a bare host (a constant, an env default, a template), comments included. Not calls: the
+# help pages, a tinfoil-proxy `--host` argument (the proxy attests it) and an egress allowlist. An app that itself
+# provides `private-inference` (the Tinfoil app) is the attesting client and is not scanned.
+TINFOIL_HOST = re.compile(r"(?<![a-z0-9.@-])((?:[a-z0-9-]+\.)*tinfoil\.sh)(?![a-z0-9-]|\.[a-z0-9])", re.I)
+TINFOIL_NOT_A_CALL = {"tinfoil.sh", "www.tinfoil.sh", "docs.tinfoil.sh", "dash.tinfoil.sh"}  # web pages, help links
+TINFOIL_ATTESTED_LINE = re.compile(r"--host\b|allowlist", re.I)  # tinfoil-proxy's upstream, an egress allowlist
+
+
+def tinfoil_direct_problems(repo: Path, manifest: dict) -> list[str]:
+    provides = manifest.get("provides")
+    if isinstance(provides, list) and "private-inference" in provides:
+        return []
+    out = []
+    for rel, text in _cloud_sources(repo):
+        for m in TINFOIL_HOST.finditer(text):
+            host = m.group(1).lower()
+            start = text.rfind("\n", 0, m.start()) + 1
+            end = text.find("\n", m.end())
+            if host in TINFOIL_NOT_A_CALL or TINFOIL_ATTESTED_LINE.search(text[start:end if end >= 0 else len(text)]):
+                continue
+            out.append(f"{rel}:{text.count(chr(10), 0, m.start()) + 1} names {host}")
+    return sorted(set(out))
+
+
 # Direct calls to a cloud AI host (DECISIONS #118, wizard-os#1617): an app that talks to a model provider's API itself,
 # not through a `requires.models` feature, declares each host it calls in `cloud_hosts` with what it sends and its gate.
 CLOUD_AI_HOSTS = ("api.anthropic.com", "api.openai.com", "inference.tinfoil.sh", "generativelanguage.googleapis.com",
@@ -538,6 +565,9 @@ def check(repo: Path, github: str | None = None) -> list[tuple[str, bool, str]]:
         if not probs:
             probs = cloud_write_problems(repo, [str(k) for k in cloud] if isinstance(cloud, dict) else [])
             rule("cloud switches are off until the owner turns them on (DECISIONS #118)", not probs, "; ".join(probs)[:300])
+    probs = tinfoil_direct_problems(repo, d)
+    rule("Tinfoil only through the Tinfoil app or another attesting client (wizard-os#1623)", not probs,
+         ("; ".join(probs)[:300] + ": use the Tinfoil app, Tinfoil's SDK or the pinned tinfoil-proxy") if probs else "")
     probs = model_gate_problems(d)
     if probs or (isinstance(d.get("requires"), dict) and d["requires"].get("models")):
         rule("model features are gated by a cloud switch or the owner's tap (DECISIONS #118)", not probs, "; ".join(probs))
