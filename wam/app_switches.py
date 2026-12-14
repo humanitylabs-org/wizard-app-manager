@@ -149,14 +149,18 @@ def declared(home=None) -> list[dict]:
         store = (str(a.get("urn") or "").split(":", 1) + ["wizardapps"])[1] or "wizardapps"
         if not APP_ID.fullmatch(store):
             store = "wizardapps"
-        path = parse(_wizard_md(root, store, a["id"]).get("switches")) or parse(a.get("switches"))
+        md = _wizard_md(root, store, a["id"])
+        path = parse(md.get("switches")) or parse(a.get("switches"))
+        cloud = md.get("switches").get("cloud") if isinstance(md.get("switches"), dict) else None
         view = a.get("view") or {}
         prefix = str(view.get("url") or "")
         local = loopback(a, root, store) if path else None
         if not path or not local:
             continue
         out.append({"id": a["id"], "name": str(a.get("name") or a["id"])[:80], "path": path, "local": local.rstrip("/"),
-                    "prefix": prefix.rstrip("/") if re.fullmatch(r"/[a-z0-9][a-z0-9-]{0,62}/?", prefix) else ""})
+                    "prefix": prefix.rstrip("/") if re.fullmatch(r"/[a-z0-9][a-z0-9-]{0,62}/?", prefix) else "",
+                    # cloud switches (DECISIONS #118): the ids wizard.md says send personal data off the box
+                    "cloud": sorted(str(k) for k in cloud if SWITCH_ID.fullmatch(str(k))) if isinstance(cloud, dict) else []})
     return out
 
 

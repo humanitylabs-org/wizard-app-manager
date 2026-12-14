@@ -2771,6 +2771,11 @@ def doctor(c: Config, fix: bool = False) -> list[tuple[str, bool | None, str]]:
         out.extend(registry.slot_choices(json.loads(regp.read_text())))
         out.extend(doctor_gateway_keys(c, json.loads(regp.read_text())))
         out.extend(doctor_inbox_tokens(c, json.loads(regp.read_text())))
+    try:   # wizard-os#1617 (DECISIONS #118): a cloud switch on with no owner flip is reported and switched off
+        from . import cloud_switches
+        out.append(cloud_switches.doctor_row(c.home))
+    except Exception as e:  # noqa: BLE001 - a doctor row, never a crash
+        out.append(("Cloud switches are on only by the owner's choice (DECISIONS #118)", None, str(e)[:120]))
     try:   # WAM#1043: why the installer left the browser boundary off (apps that would open blank)
         from . import browser_boundary as _bb
         h = _bb.held(c.home)

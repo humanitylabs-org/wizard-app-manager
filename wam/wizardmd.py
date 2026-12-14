@@ -280,6 +280,94 @@ def home_screen(manifest: dict) -> dict:
     return out
 
 
+# Cloud switches (DECISIONS #118, wizard-os#1617): a switch whose feature sends personal data off the box is declared in
+# `switches.cloud`; it is off by default and only the owner's own flip turns it on. Source that writes it on (a
+# default, an adoption or a migration) fails, and so does a model feature no cloud switch or owner tap gates.
+CLOUD_SKIP_DIRS = {".git", "node_modules", "vendor", "_vendor", "tests", "test", "__tests__", "e2e", "qa", "docs",
+                   "fixtures", "examples", ".github"}
+CLOUD_SUFFIXES = {".py", ".js", ".mjs", ".cjs", ".ts", ".json", ".sh", ".go", ".rb", ".yml", ".yaml", ".toml"}
+CLOUD_TEST_FILE = re.compile(r"(^test_.*\.py$|_test\.py$|\.(test|spec)\.[a-z]+$)")
+TRUE = r"(?:True|true)\b"
+
+
+def cloud_switches(manifest: dict) -> object:
+    s = manifest.get("switches")
+    return s.get("cloud") if isinstance(s, dict) else None
+
+
+def cloud_shape_problems(cloud: object) -> list[str]:
+    if not isinstance(cloud, dict) or not cloud:
+        return ["switches.cloud must map each switch id to {sends, to}"]
+    out = []
+    for sid, v in cloud.items():
+        if not SLOT.fullmatch(str(sid)):
+            out.append(f"{sid}: not a switch id")
+        elif not (isinstance(v, dict) and set(v) <= {"sends", "to"} and all(isinstance(v.get(k), str) and str(v.get(k)).strip() for k in ("sends", "to"))):
+            out.append(f"{sid}: needs sends and to (one line each)")
+    return out
+
+
+def _cloud_sources(repo: Path):
+    for p in sorted(repo.rglob("*")):
+        rel = p.relative_to(repo)
+        if any(part in CLOUD_SKIP_DIRS for part in rel.parts[:-1]) or not p.is_file():
+            continue
+        if p.suffix not in CLOUD_SUFFIXES or CLOUD_TEST_FILE.search(p.name):
+            continue
+        try:
+            if p.stat().st_size > 2_000_000:
+                continue
+            yield str(rel), p.read_text(errors="replace")
+        except OSError:
+            continue
+
+
+def cloud_write_problems(repo: Path, ids: list[str]) -> list[str]:
+    """Where source turns a cloud switch on by itself: a default of true, or a literal write of true (switches files,
+    adoption, migration). The owner-flip handler writes the posted value, never a literal true, so it never matches."""
+    files = list(_cloud_sources(repo))
+    out = []
+    for sid in ids:
+        lit = rf"""['"]{re.escape(sid)}['"]"""
+        names = set()
+        for _, text in files:
+            names.update(re.findall(rf"(?m)^\s*(?:export\s+)?(?:const\s+|let\s+|var\s+)?([A-Za-z_]\w*)\s*(?::\s*\w+\s*)?=\s*{lit}\s*;?\s*(?:#.*|//.*)?$", text))
+        key = "(?:" + "|".join([lit] + [rf"\b{re.escape(n)}\b" for n in sorted(names)]) + ")"
+        writes = [rf"{key}\s*:\s*{TRUE}", rf"\[\s*{key}\s*\]\s*=\s*{TRUE}", rf"\(\s*{key}\s*,\s*(?:on\s*=\s*)?{TRUE}"]
+        idkey = re.compile(rf"""['"]?\bid['"]?\s*[:=]\s*{key}""")
+        default_true = re.compile(rf"""['"]?\bdefault['"]?\s*[:=]\s*{TRUE}""")
+        for rel, text in files:
+            for pat in writes:
+                for m in re.finditer(pat, text):
+                    out.append(f"{rel}:{text.count(chr(10), 0, m.start()) + 1} writes {sid} on")
+            for m in idkey.finditer(text):
+                start = max(text.rfind("{", 0, m.start()), text.rfind("(", 0, m.start()), m.start() - 400)
+                end = text.find("}", m.end())
+                end = min(end if end >= 0 else len(text), m.end() + 600)
+                nxt = re.search(r"""['"]?\bid['"]?\s*[:=]""", text[m.end():end])
+                region = text[start:m.end() + nxt.start() if nxt else end]
+                if default_true.search(region):
+                    out.append(f"{rel}:{text.count(chr(10), 0, m.start()) + 1} {sid} defaults on")
+    return sorted(set(out))
+
+
+def model_gate_problems(manifest: dict) -> list[str]:
+    req = manifest.get("requires")
+    models = req.get("models") if isinstance(req, dict) else None
+    if not isinstance(models, dict):
+        return []
+    cloud = cloud_switches(manifest)
+    ids = set(cloud) if isinstance(cloud, dict) else set()
+    out = []
+    for name, f in models.items():
+        f = f if isinstance(f, dict) else {}
+        if f.get("owner_asks") is True:  # private_data narrows the providers; Tinfoil is still a cloud (#118)
+            continue
+        if f.get("switch") not in ids:
+            out.append(f"{name}: name its cloud switch (switch: <id in switches.cloud>) or owner_asks: true")
+    return out
+
+
 def check(repo: Path, github: str | None = None) -> list[tuple[str, bool, str]]:
     out: list[tuple[str, bool, str]] = []
 
@@ -395,6 +483,16 @@ def check(repo: Path, github: str | None = None) -> list[tuple[str, bool, str]]:
     except Exception as e:
         probs = [str(e)]
     rule("storage (rule 15)", not probs, "; ".join(probs))
+    cloud = cloud_switches(d)
+    if cloud is not None:
+        probs = cloud_shape_problems(cloud)
+        rule("cloud switches declare sends and to", not probs, "; ".join(probs))
+        if not probs:
+            probs = cloud_write_problems(repo, [str(k) for k in cloud] if isinstance(cloud, dict) else [])
+            rule("cloud switches are off until the owner turns them on (DECISIONS #118)", not probs, "; ".join(probs)[:300])
+    probs = model_gate_problems(d)
+    if probs or (isinstance(d.get("requires"), dict) and d["requires"].get("models")):
+        rule("model features are gated by a cloud switch or the owner's tap (DECISIONS #118)", not probs, "; ".join(probs))
     if d.get("publisher") is not None:
         rule("publisher is an npub", bool(NPUB.fullmatch(str(d.get("publisher")))), str(d.get("publisher")))
     if github:
