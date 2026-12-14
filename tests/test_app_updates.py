@@ -378,3 +378,75 @@ def test_hourly_runs_do_not_repeat_the_same_waiting_for_you_notice(tmp_path, mon
     assert len(sent) == 4                                 # a day after the last reminder: told again
     run(False)
     assert len(sent) == 5                                 # a run by hand (not the timer) tells every time
+
+
+def _quiet_box(tmp_path, monkeypatch, quiet_on, outcome="ok"):
+    """#1618: one hourly run updating Messages, with wizard/quiet-app-updates on or off. Returns (run, sent)."""
+    from wam import cli, updates
+    monkeypatch.setattr(updates, "installing", lambda home: False)
+    monkeypatch.setattr(au, "candidates", lambda *a, **k: [{"id": "wizard-messenger", "name": "Messages", "from": 252,
+                                                            "to": 253, "to_version": "0.2.0", "status": "running",
+                                                            "skip": None}])
+    monkeypatch.setattr(au, "_containers", lambda urn: ["running"])
+    monkeypatch.setattr(au, "baseline", lambda *a, **k: True)
+    monkeypatch.setattr(au, "settle_record", lambda c, rt, urn, a, res, b, **k: res)
+    monkeypatch.setattr(au, "verify", lambda *a, **k: None if outcome == "ok" else "it did not start")
+    monkeypatch.setattr(au, "rollback", lambda *a, **k: {"rolled_back": True})
+    monkeypatch.setattr(au, "_reports_on", lambda: False)
+    monkeypatch.setattr(cli, "app_update", lambda c, app_id, **k: (
+        (_ for _ in ()).throw(SystemExit("needs your OK")) if outcome == "needs" else {"status": "running"}))
+    monkeypatch.setattr(cli, "write_registry", lambda c, rt: None)
+    monkeypatch.setattr(au, "_quiet_on", lambda: quiet_on)
+    sent = []
+    monkeypatch.setattr(au, "_notify", lambda c, *msg: sent.append(msg) or True)
+
+    class C:
+        home = tmp_path
+        runtipi_root = tmp_path
+
+        def runtipi(self):
+            return type("Rt", (), {"installed": lambda self: []})()
+    return (lambda: au.apply(C(), renames=lambda c, rt: [], moves=lambda *a, **k: [], quiet_repeats=True,
+                             reporter=lambda *a, **k: {})), sent
+
+
+def test_quiet_switch_keeps_successful_updates_out_of_the_inbox(tmp_path, monkeypatch):
+    """#1618 (James): "Things only come to me if you can't handle them on your own." A clean update sends nothing
+    with wizard/quiet-app-updates on, and is kept in the update history instead."""
+    run, sent = _quiet_box(tmp_path, monkeypatch, True)
+    res = run()
+    assert [d["id"] for d in res["updated"]] == ["wizard-messenger"] and sent == []
+    h = au.history(tmp_path)
+    assert [(e["id"], e["name"], e["from"], e["to"], e["version"]) for e in h] == [
+        ("wizard-messenger", "Messages", 252, 253, "0.2.0")]
+
+
+def test_quiet_switch_off_tells_the_owner_as_before(tmp_path, monkeypatch):
+    run, sent = _quiet_box(tmp_path, monkeypatch, False)
+    run()
+    assert sent == [("1 app updated", "Updated Messages (0.2.0).", "default")]
+    assert [e["id"] for e in au.history(tmp_path)] == ["wizard-messenger"]
+
+
+def test_quiet_switch_still_tells_the_owner_about_failures_and_waits(tmp_path, monkeypatch):
+    for outcome, title in (("bad", "App updates need a look"), ("needs", "App updates need a look")):
+        home = tmp_path / outcome
+        home.mkdir()
+        run, sent = _quiet_box(home, monkeypatch, True, outcome)
+        run()
+        assert [m[0] for m in sent] == [title], outcome
+        assert au.history(home) == []
+
+
+def test_update_history_is_newest_first_and_bounded(tmp_path):
+    now = 1_800_000_000
+    au._write(tmp_path, history=[{"id": "old", "at": now - au.HISTORY_SECONDS - 1}, "junk", {"id": "x", "at": True}])
+    for i in range(au.HISTORY_KEEP + 3):
+        au._note_history(tmp_path, [{"id": f"a{i}", "name": f"A{i}", "from": 1, "to": 2, "to_version": None}],
+                         now=now + i)
+    au._note_history(tmp_path, [], [{"id": "movies", "name": "Movies"}], now=now + 99)
+    h = au.history(tmp_path, now=now + 100)
+    assert len(h) == au.HISTORY_KEEP and h[0] == {"id": "movies", "name": "Movies", "moved": True, "at": now + 99}
+    assert h[1]["id"] == f"a{au.HISTORY_KEEP + 2}" and h[1]["version"] == "2"
+    assert all(e["id"] not in ("old", "x") for e in h)
+    assert au.history(tmp_path, now=now + au.HISTORY_SECONDS + 200) == []

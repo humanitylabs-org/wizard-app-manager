@@ -90,6 +90,9 @@ def test_a_store_update_that_stays_up_passes_and_clears_an_old_failure(box):
     res = au.store_update(box.c, "photos", _crashing_update(box), roll=_roll(box), **_checks(states))
     assert not res.get("error") and res["status"] == "running" and box.rt.restored == []
     assert "photos" not in json.loads((box.c.home / au.STATE).read_text())["failed"]
+    # #1618: kept in the update history (what the quiet switch shows instead of an inbox item)
+    assert [(e["id"], e["name"], e["from"], e["to"], e["version"]) for e in au.history(box.c.home)] == [
+        ("photos", "Photos", 4, 5, "0.4.0")]
 
 
 def test_a_rollback_that_fails_says_so(box):

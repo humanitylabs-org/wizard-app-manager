@@ -64,6 +64,12 @@ REPEAT_SECONDS = 3600
 # #1218: Runtipi answered "this app already has an active job" (409) and the job was still going after the update's
 # wait: not a failure (no failed mark, rollback, bug report or notice); the app is simply due again next run.
 BUSY_REASON = "busy with another job in the App Manager; tried again on the next run"
+# #1618 (James, 14 Dec 2026: "Things only come to me if you can't handle them on your own"): with the feature switch
+# on, a run whose only news is apps that updated or moved sends no Notifications item; anything rolled back, failed or
+# waiting for the owner still does. Every successful update is kept in `history` (newest first) so it can be looked up.
+QUIET_SWITCH = "wizard/quiet-app-updates"
+HISTORY_KEEP = 50
+HISTORY_SECONDS = 30 * 86400
 # Moved only by a WizardOS release (updates.py / release_updates), never by this module.
 SYSTEM_APPS = frozenset({"hermes-agent", "wizard-ux", "wizard-agent-service", "wizard-shell"})
 
@@ -403,7 +409,7 @@ def status(c=None, installed: list[dict] | None = None) -> dict:
         installed = _installed_unpinned(c, c.runtipi())
     rows = candidates(installed, store=cli.STORE, runtipi_root=c.runtipi_root, home=c.home)
     return {"app_mode": mode(c.home), "holds": holds(c.home), "due": [r for r in rows if not r["skip"]],
-            "skipped": [r for r in rows if r["skip"]], "last": _state(c.home).get("last")}
+            "skipped": [r for r in rows if r["skip"]], "last": _state(c.home).get("last"), "history": history(c.home)}
 
 
 # ---------------------------------------------------------------- Settings > About & updates (wizard-ux#1191)
@@ -890,6 +896,7 @@ def store_update(c, app_id: str, update, *, settle: float = SETTLE_SECONDS, prob
     if problem is None:
         _clear_failed(c.home, app_id)
         _note_updated(c.home, [app_id])
+        _note_history(c.home, [{**before, "to_version": to_name}])   # an Update now from the Store counts too (#1618)
         return res
     what = f"{name} {to_name or 'update'} " + ("keeps crashing" if "restarting" in problem else "did not work")
     if res.get("stale_record"):   # #895: the new version runs; restoring the backup would throw away its data
@@ -1038,6 +1045,41 @@ def _note_updated(home: Path | None, ids: list[str], now: float | None = None) -
             _write_unlocked(lk.h, {"updated_at": {**keep, **{i: int(now) for i in ids}}})
     except OSError:
         pass
+
+
+def _history_ok(e) -> bool:
+    return (isinstance(e, dict) and isinstance(e.get("id"), str) and isinstance(e.get("at"), int)
+            and not isinstance(e.get("at"), bool))
+
+
+def history(home: Path | None, now: float | None = None) -> list[dict]:
+    """Successful app updates of the last HISTORY_SECONDS, newest first (#1618): {id, name, from, to, version, at}."""
+    now = time.time() if now is None else now
+    h = _state(home).get("history")
+    return [e for e in h if _history_ok(e) and now - e["at"] < HISTORY_SECONDS][:HISTORY_KEEP] \
+        if isinstance(h, list) else []
+
+
+def _note_history(home: Path | None, done: list, renamed: list | tuple = (), now: float | None = None) -> None:
+    """Add this run's successful updates (and moves to a new release) to `history`. Never fails."""
+    now = int(time.time() if now is None else now)
+    new = [{"id": d["id"], "name": d.get("name") or d["id"], "from": d.get("from"), "to": d.get("to"),
+            "version": d.get("to_version") or (str(d["to"]) if d.get("to") is not None else None), "at": now}
+           for d in done]
+    new += [{"id": r["id"], "name": r.get("name") or r["id"], "moved": True, "at": now} for r in renamed]
+    if not new:
+        return
+    try:
+        with _StateLock(home) as lk:
+            _write_unlocked(lk.h, {"history": (new + history(lk.h, now))[:HISTORY_KEEP]})
+    except OSError:
+        pass
+
+
+def _quiet_on() -> bool:
+    """Whether the owner turned on `wizard/quiet-app-updates` (#1618; tests monkeypatch this)."""
+    from . import feature_switches
+    return feature_switches.is_on(QUIET_SWITCH)
 
 
 def wait_reason(home: Path | None, app_id: str, now: float | None = None) -> str | None:
@@ -1482,6 +1524,7 @@ def _apply_locked(c, h: Path, only: list[str] | None, *, dry_run: bool, notify: 
     fails = _write_failed(c.home, fails_read, fails, last=last)
     if done:
         _note_updated(c.home, [d["id"] for d in done])
+    _note_history(c.home, done, renamed)
     repeat = bool(quiet_repeats and needs and not (done or rolled or failed or renamed)
                   and sorted(last["needs_owner"]) == told_needs.get("ids")
                   and time.time() - float(told_needs.get("at") or 0) < NEEDS_REMIND_SECONDS)
@@ -1500,7 +1543,10 @@ def _apply_locked(c, h: Path, only: list[str] | None, *, dry_run: bool, notify: 
             linked[k] = {**fails[k], "bug": url}
         fails = _write_failed(c.home, fails, linked)
     msg = _summary(done, rolled, failed, needs, renamed, told, retrying)
-    if notify and msg and not repeat and _notify(c, *msg) and needs:
+    quiet = bool(msg and notify and not (rolled or failed or needs) and _quiet_on())   # #1618: nothing for the owner
+    if quiet:
+        print("app updates: nothing needs the owner; no Notifications item (wizard/quiet-app-updates)", file=sys.stderr)
+    if notify and msg and not repeat and not quiet and _notify(c, *msg) and needs:
         _write(c.home, needs_told={"ids": sorted(last["needs_owner"]), "at": time.time()})
     return {"started": True, **({"repo_moved": repo_moved} if repo_moved else {}), "renamed": renamed, "updated": done, "rolled_back": rolled, "failed": failed, "needs_owner": needs,
             **({"retrying": retrying} if retrying else {}), **({"busy": busy} if busy else {}),
