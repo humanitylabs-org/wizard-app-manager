@@ -70,9 +70,12 @@ TINFOIL = "Tinfoil only through the Tinfoil app or another attesting client (wiz
 def test_checker_fails_a_direct_tinfoil_call_but_not_attesting_clients():
     # wizard-os#1623: plain HTTPS to a Tinfoil host checks no enclave; the Tinfoil app, its SDK or tinfoil-proxy do.
     r = rules({"app/translation.py": "import json\nURL = 'https://inference.tinfoil.sh/v1/chat/completions'\n"}, cloud=None)
-    assert not r[TINFOIL][0] and "app/translation.py:2 calls inference.tinfoil.sh directly" in r[TINFOIL][1]
+    assert not r[TINFOIL][0] and "app/translation.py:2 names inference.tinfoil.sh" in r[TINFOIL][1]
     assert rules({"app/m.py": "from tinfoil import TinfoilAI\n", "app/h.py": "HELP = 'https://docs.tinfoil.sh/sdk'\n",
-                  "tests/test_t.py": "U = 'https://inference.tinfoil.sh/v1'\n"}, cloud=None)[TINFOIL][0]
+                  "tests/test_t.py": "U = 'https://inference.tinfoil.sh/v1'\n",
+                  "ops/run.py": "cmd = ['tinfoil-proxy', '--host', 'websearch.tinfoil.sh']\n"}, cloud=None)[TINFOIL][0]
+    bare = rules({"server/a.mjs": "const HOSTS = new Set(['inference.tinfoil.sh'])\n"}, cloud=None)
+    assert not bare[TINFOIL][0] and "server/a.mjs:1 names inference.tinfoil.sh" in bare[TINFOIL][1]
 
 
 def test_checker_copy_matches_wizard_os_rule_names():

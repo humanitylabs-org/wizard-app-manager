@@ -370,10 +370,13 @@ def model_gate_problems(manifest: dict) -> list[str]:
 
 # Tinfoil only through an attesting client (wizard-os#1623; DECISIONS #118: Tinfoil is private only through a client
 # that verifies its enclave). That is the Tinfoil app, Tinfoil's SDK, or the pinned tinfoil-proxy, none of which needs
-# a Tinfoil URL in app source. A plain HTTPS call to a Tinfoil host checks nothing, so source outside tests must not name
-# one. An app that itself provides `private-inference` (the Tinfoil app) is the attesting client and is not scanned.
-TINFOIL_URL = re.compile(r"https?://((?:[a-z0-9-]+\.)*tinfoil\.sh)(?![a-z0-9.-])", re.I)
+# a Tinfoil host name in app source. A plain HTTPS call to a Tinfoil host checks nothing, so source outside tests must
+# not name one, as a URL or as a bare host (a constant, an env default, a template), comments included. Not calls: the
+# help pages, a tinfoil-proxy `--host` argument (the proxy attests it) and an egress allowlist. An app that itself
+# provides `private-inference` (the Tinfoil app) is the attesting client and is not scanned.
+TINFOIL_HOST = re.compile(r"(?<![a-z0-9.@-])((?:[a-z0-9-]+\.)*tinfoil\.sh)(?![a-z0-9-]|\.[a-z0-9])", re.I)
 TINFOIL_NOT_A_CALL = {"tinfoil.sh", "www.tinfoil.sh", "docs.tinfoil.sh", "dash.tinfoil.sh"}  # web pages, help links
+TINFOIL_ATTESTED_LINE = re.compile(r"--host\b|allowlist", re.I)  # tinfoil-proxy's upstream, an egress allowlist
 
 
 def tinfoil_direct_problems(repo: Path, manifest: dict) -> list[str]:
@@ -382,10 +385,13 @@ def tinfoil_direct_problems(repo: Path, manifest: dict) -> list[str]:
         return []
     out = []
     for rel, text in _cloud_sources(repo):
-        for m in TINFOIL_URL.finditer(text):
+        for m in TINFOIL_HOST.finditer(text):
             host = m.group(1).lower()
-            if host not in TINFOIL_NOT_A_CALL:
-                out.append(f"{rel}:{text.count(chr(10), 0, m.start()) + 1} calls {host} directly")
+            start = text.rfind("\n", 0, m.start()) + 1
+            end = text.find("\n", m.end())
+            if host in TINFOIL_NOT_A_CALL or TINFOIL_ATTESTED_LINE.search(text[start:end if end >= 0 else len(text)]):
+                continue
+            out.append(f"{rel}:{text.count(chr(10), 0, m.start()) + 1} names {host}")
     return sorted(set(out))
 
 
