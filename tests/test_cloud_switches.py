@@ -17,6 +17,7 @@ KEY = bytes(range(32))
 GATE = "cloud switches are off until the owner turns them on (DECISIONS #118)"
 SHAPE = "cloud switches declare sends and to"
 MODELS = "model features are gated by a cloud switch or the owner's tap (DECISIONS #118)"
+HOSTS = "calls to cloud AI hosts are declared and gated (DECISIONS #118)"
 CLOUD = {"readable-inbox": {"sends": "the text of every notification", "to": "the AI provider the router picks"}}
 OFF = '''READABLE_SWITCH = "readable-inbox"
 SWITCHES = [
@@ -26,7 +27,7 @@ SWITCHES = [
 '''
 
 
-def rules(files, cloud=CLOUD, models=None):
+def rules(files, cloud=CLOUD, models=None, cloud_hosts=None):
     with tempfile.TemporaryDirectory() as t:
         p = Path(t)
         sw = {"contract": "wizard.app-switches/1", "path": "/api/switches"}
@@ -35,6 +36,8 @@ def rules(files, cloud=CLOUD, models=None):
         d = {"wizard": 0.2, "id": "cloud-test", "type": "service", "switches": sw}
         if models is not None:
             d["requires"] = {"models": models}
+        if cloud_hosts is not None:
+            d["cloud_hosts"] = cloud_hosts
         (p / "wizard.md").write_text("---\n" + yaml.safe_dump(d) + "---\n")
         for rel, text in files.items():
             (p / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -64,11 +67,26 @@ def test_checker_shape_and_model_gate():
     assert rules({}, cloud=None, models={"ask": dict(f, owner_asks=True)})[MODELS][0]
 
 
+def test_checker_direct_cloud_host_calls_are_declared_and_gated():
+    call = {"app/summary.py": 'import x\nURL = "https://inference.tinfoil.sh/v1/chat/completions"\n'}
+    r = rules(call)
+    assert not r[HOSTS][0] and "app/summary.py:2 calls inference.tinfoil.sh" in r[HOSTS][1]
+    assert rules(call, cloud_hosts={"inference.tinfoil.sh": {"sends": "a chat", "owner_asks": True}})[HOSTS][0]
+    assert rules(call, cloud_hosts={"inference.tinfoil.sh": {"sends": "a chat", "switch": "readable-inbox"}})[HOSTS][0]
+    for bad in [{}, {"inference.tinfoil.sh": {"owner_asks": True}}, {"inference.tinfoil.sh": {"sends": "x"}},
+                {"inference.tinfoil.sh": {"sends": "x", "switch": "nope"}},
+                {"inference.tinfoil.sh": {"sends": "x", "owner_asks": True, "owner_route": True}}]:
+        assert not rules(call, cloud_hosts=bad)[HOSTS][0], bad
+    quiet = {"app/x.py": 'URL = "https://docs.tinfoil.sh/x"  # api.openai.com.evil.example\n',
+             "tests/test_x.py": 'URL = "https://api.anthropic.com/v1/messages"\n'}
+    assert HOSTS not in rules(quiet)
+
+
 def test_checker_copy_matches_wizard_os_rule_names():
     names = {n for n, _, _ in wizardmd.check(Path("/nonexistent"))}
     assert names == {"wizard.md present"}
     src = Path(wizardmd.__file__).read_text()
-    for name in (GATE, SHAPE, MODELS):
+    for name in (GATE, SHAPE, MODELS, HOSTS):
         assert name in src
 
 
