@@ -5070,3 +5070,9 @@ Channel: on latest only.
 
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1633 (release train). `releases/stable` → 0.3.815; `promotions/0.3.815.json` sha256 `1aa1d458913f1a591e7bd12b97d2d570861a52cc0709a70c586a5d815f56723d`.
 Fast-tracked as **feature** after 2h 26m on For testers (2026-12-14T09:18:02Z → 2026-12-14T11:45:01Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.815.json`. Installed upgrade 0.3.776 → 0.3.815 passed: wizard-os docs/acceptance/promote-0.3.815.md.
+
+## 0.3.816 provenance
+
+Canonical: wizard-os releases/0.3.816.json (release train). SHA256: `6c19ce11d19e85fcda1ea3e85f942c846fdfe64c9a99d0ae76cb630ba2c062b7`.
+Latest 0.3.815 with Wizard UX efc5863f -> 88a6496e, Agent Service ff3c4b07 -> c5a870e4, App Manager dc4cbb80 -> ca086c19. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2916 Recommended fix: opening other apps on the phone no longer stops Music playing; humanitylabs-org/wizard-agent-service#951 Recommended fix: the fast private model reaches Tinfoil only through the attested Tinfoil ; humanitylabs-org/wizard-app-manager#1606 Recommended fix: wam check fails a direct, unverified Tinfoil call; humanitylabs-org/wizard-app-manager#1612 Recommended fix: apps get a reachable router address when the router runs on the host netw; humanitylabs-org/wizard-app-manager#1613 Recommended fix: updating an app with a private image uses the image WAM already pulled. Stable stays 0.3.815 until the installed upgrade test passes.
+Channel: on latest only.
