@@ -168,12 +168,17 @@ def images(compose: dict) -> list[str]:
 
 
 def pull(image: str, tok: str) -> None:
-    """Pull on the host unless the image is already here. Uses a throwaway Docker login, never saved on the box."""
-    if subprocess.run(["docker", "image", "inspect", image], capture_output=True).returncode == 0:
+    """Pull on the host unless the image is already here. Uses a throwaway Docker login, never saved on the box.
+    #1610: the recipe then says `pull_policy: missing`, so Runtipi never pulls it again; a tag already here is
+    refreshed here instead (a digest-pinned image never changes), and the copy here is kept if that fails."""
+    have = subprocess.run(["docker", "image", "inspect", image], capture_output=True).returncode == 0
+    if have and "@sha256:" in image:
         return
     if subprocess.run(["docker", "pull", "-q", image], capture_output=True).returncode == 0:
         return
     if not image.startswith("ghcr.io/"):
+        if have:
+            return
         raise PrivateError(f"could not pull {image}")
     # #1584: the first login may be an older saved one without read:packages while `gh auth refresh -s read:packages`
     # gave gh a newer one: try each login on the box before giving up, and say which were tried.
@@ -192,6 +197,8 @@ def pull(image: str, tok: str) -> None:
             if login.returncode == 0 and subprocess.run(["docker", "pull", "-q", image], env=env, capture_output=True,
                                                         text=True).returncode == 0:
                 return
+    if have:
+        return
     raise PrivateError(f"could not pull {image}: no GitHub login on this box can read it (tried: "
                        f"{', '.join(tried) or 'none'}). Run `gh auth refresh -s read:packages` (or set GITHUB_TOKEN "
                        f"with read:packages), or ask the owner to make the package public")
@@ -335,15 +342,24 @@ def prepare(runtipi_root: Path, store: str, repo: str, tok: str | None = None, *
         # A share link may name a private repo whose images sit in private GHCR: preload those with the
         # server-side login. Best effort, so a public link on a box without Docker CLI access still installs.
         if not source_pin or (source == 'link' and tok):
-            for img in images({"services": {n: s for n, s in (compose.get("services") or {}).items()
-                                            if isinstance(s, dict) and not s.get("build")}}):
-                if source_pin:
+            pulled: dict[str, bool] = {}
+            for svc in (compose.get("services") or {}).values():
+                found = images({"services": {"s": svc}}) if isinstance(svc, dict) and not svc.get("build") else []
+                if not found:
+                    continue
+                img = found[0]
+                if img not in pulled:
                     try:
                         pull(img, tok)
+                        pulled[img] = True
                     except (PrivateError, OSError):
-                        pass
-                else:
-                    pull(img, tok)
+                        if not source_pin:
+                            raise
+                        pulled[img] = False
+                # #1610: Runtipi's update runs `compose pull` with no registry login, which a private image refuses
+                # even when it is already here: use the copy this box's login just pulled.
+                if pulled[img]:
+                    svc.setdefault("pull_policy", "missing")
 
         dst = runtipi_root / "repos" / store / "apps" / app_id
         old_tipi = 0
