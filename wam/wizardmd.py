@@ -6,6 +6,7 @@ Keep the rules identical to the spec and to the index (wizard-app-index src/chec
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -308,9 +309,13 @@ def cloud_shape_problems(cloud: object) -> list[str]:
 
 
 def _cloud_sources(repo: Path):
-    for p in sorted(repo.rglob("*")):
+    found = []
+    for top, dirs, names in os.walk(repo):  # skipped folders are pruned, never walked (node_modules, .git)
+        dirs[:] = [x for x in dirs if x not in CLOUD_SKIP_DIRS]
+        found += [Path(top) / n for n in names]
+    for p in sorted(found):
         rel = p.relative_to(repo)
-        if any(part in CLOUD_SKIP_DIRS for part in rel.parts[:-1]) or not p.is_file():
+        if not p.is_file():
             continue
         if p.suffix not in CLOUD_SUFFIXES or CLOUD_TEST_FILE.search(p.name):
             continue
@@ -366,6 +371,49 @@ def model_gate_problems(manifest: dict) -> list[str]:
         if f.get("switch") not in ids:
             out.append(f"{name}: name its cloud switch (switch: <id in switches.cloud>) or owner_asks: true")
     return out
+
+
+# Direct calls to a cloud AI host (DECISIONS #118, wizard-os#1617): an app that talks to a model provider's API itself,
+# not through a `requires.models` feature, declares each host it calls in `cloud_hosts` with what it sends and its gate.
+CLOUD_AI_HOSTS = ("api.anthropic.com", "api.openai.com", "inference.tinfoil.sh", "generativelanguage.googleapis.com",
+                  "aiplatform.googleapis.com", "openrouter.ai", "api.mistral.ai", "api.groq.com", "api.together.xyz",
+                  "api.deepseek.com", "api.x.ai", "api.cohere.com", "api.cohere.ai", "api.perplexity.ai",
+                  "api.fireworks.ai", "api.replicate.com", "api.elevenlabs.io", "api.deepgram.com", "api.assemblyai.com")
+CLOUD_HOST_RE = re.compile(r"(?<![\w.-])(" + "|".join(re.escape(h) for h in CLOUD_AI_HOSTS) + r")(?![\w-]|\.[\w-])")
+CLOUD_GATES = ("switch", "owner_asks", "owner_route")
+
+
+def cloud_host_shape_problems(manifest: dict) -> list[str]:
+    hosts = manifest.get("cloud_hosts")
+    if not isinstance(hosts, dict) or not hosts:
+        return ["cloud_hosts must map each host to {sends, and one of switch, owner_asks, owner_route}"]
+    cloud = cloud_switches(manifest)
+    ids = set(cloud) if isinstance(cloud, dict) else set()
+    out = []
+    for host, v in hosts.items():
+        if not isinstance(v, dict) or not set(v) <= {"sends", *CLOUD_GATES} \
+                or not isinstance(v.get("sends"), str) or not v["sends"].strip() or "\n" in v["sends"]:
+            out.append(f"{host}: needs sends (one line) and one gate")
+            continue
+        gates = [g for g in CLOUD_GATES if g in v]
+        if len(gates) != 1:
+            out.append(f"{host}: name exactly one gate (switch, owner_asks or owner_route)")
+        elif gates[0] == "switch" and v["switch"] not in ids:
+            out.append(f"{host}: switch {v['switch']} is not in switches.cloud")
+        elif gates[0] != "switch" and v[gates[0]] is not True:
+            out.append(f"{host}: {gates[0]} must be true")
+    return out
+
+
+def cloud_host_problems(repo: Path, manifest: dict) -> list[str]:
+    """Each cloud AI host named in source outside tests that cloud_hosts does not declare, with its file:line."""
+    declared = manifest.get("cloud_hosts") if isinstance(manifest.get("cloud_hosts"), dict) else {}
+    out = []
+    for rel, text in _cloud_sources(repo):
+        for m in CLOUD_HOST_RE.finditer(text):
+            if m.group(1) not in declared:
+                out.append(f"{rel}:{text.count(chr(10), 0, m.start()) + 1} calls {m.group(1)}")
+    return sorted(set(out))
 
 
 def check(repo: Path, github: str | None = None) -> list[tuple[str, bool, str]]:
@@ -493,6 +541,10 @@ def check(repo: Path, github: str | None = None) -> list[tuple[str, bool, str]]:
     probs = model_gate_problems(d)
     if probs or (isinstance(d.get("requires"), dict) and d["requires"].get("models")):
         rule("model features are gated by a cloud switch or the owner's tap (DECISIONS #118)", not probs, "; ".join(probs))
+    probs = cloud_host_shape_problems(d) if "cloud_hosts" in d else []
+    probs += cloud_host_problems(repo, d) if not probs else []
+    if probs or "cloud_hosts" in d:
+        rule("calls to cloud AI hosts are declared and gated (DECISIONS #118)", not probs, "; ".join(probs)[:300])
     if d.get("publisher") is not None:
         rule("publisher is an npub", bool(NPUB.fullmatch(str(d.get("publisher")))), str(d.get("publisher")))
     if github:
