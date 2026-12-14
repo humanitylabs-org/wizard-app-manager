@@ -368,6 +368,27 @@ def model_gate_problems(manifest: dict) -> list[str]:
     return out
 
 
+# Tinfoil only through an attesting client (wizard-os#1623; DECISIONS #118: Tinfoil is private only through a client
+# that verifies its enclave). That is the Tinfoil app, Tinfoil's SDK, or the pinned tinfoil-proxy, none of which needs
+# a Tinfoil URL in app source. A plain HTTPS call to a Tinfoil host checks nothing, so source outside tests must not name
+# one. An app that itself provides `private-inference` (the Tinfoil app) is the attesting client and is not scanned.
+TINFOIL_URL = re.compile(r"https?://((?:[a-z0-9-]+\.)*tinfoil\.sh)(?![a-z0-9.-])", re.I)
+TINFOIL_NOT_A_CALL = {"tinfoil.sh", "www.tinfoil.sh", "docs.tinfoil.sh", "dash.tinfoil.sh"}  # web pages, help links
+
+
+def tinfoil_direct_problems(repo: Path, manifest: dict) -> list[str]:
+    provides = manifest.get("provides")
+    if isinstance(provides, list) and "private-inference" in provides:
+        return []
+    out = []
+    for rel, text in _cloud_sources(repo):
+        for m in TINFOIL_URL.finditer(text):
+            host = m.group(1).lower()
+            if host not in TINFOIL_NOT_A_CALL:
+                out.append(f"{rel}:{text.count(chr(10), 0, m.start()) + 1} calls {host} directly")
+    return sorted(set(out))
+
+
 def check(repo: Path, github: str | None = None) -> list[tuple[str, bool, str]]:
     out: list[tuple[str, bool, str]] = []
 
@@ -490,6 +511,9 @@ def check(repo: Path, github: str | None = None) -> list[tuple[str, bool, str]]:
         if not probs:
             probs = cloud_write_problems(repo, [str(k) for k in cloud] if isinstance(cloud, dict) else [])
             rule("cloud switches are off until the owner turns them on (DECISIONS #118)", not probs, "; ".join(probs)[:300])
+    probs = tinfoil_direct_problems(repo, d)
+    rule("Tinfoil only through the Tinfoil app or another attesting client (wizard-os#1623)", not probs,
+         ("; ".join(probs)[:300] + ": use the Tinfoil app, Tinfoil's SDK or the pinned tinfoil-proxy") if probs else "")
     probs = model_gate_problems(d)
     if probs or (isinstance(d.get("requires"), dict) and d["requires"].get("models")):
         rule("model features are gated by a cloud switch or the owner's tap (DECISIONS #118)", not probs, "; ".join(probs))

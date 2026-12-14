@@ -64,11 +64,22 @@ def test_checker_shape_and_model_gate():
     assert rules({}, cloud=None, models={"ask": dict(f, owner_asks=True)})[MODELS][0]
 
 
+TINFOIL = "Tinfoil only through the Tinfoil app or another attesting client (wizard-os#1623)"
+
+
+def test_checker_fails_a_direct_tinfoil_call_but_not_attesting_clients():
+    # wizard-os#1623: plain HTTPS to a Tinfoil host checks no enclave; the Tinfoil app, its SDK or tinfoil-proxy do.
+    r = rules({"app/translation.py": "import json\nURL = 'https://inference.tinfoil.sh/v1/chat/completions'\n"}, cloud=None)
+    assert not r[TINFOIL][0] and "app/translation.py:2 calls inference.tinfoil.sh directly" in r[TINFOIL][1]
+    assert rules({"app/m.py": "from tinfoil import TinfoilAI\n", "app/h.py": "HELP = 'https://docs.tinfoil.sh/sdk'\n",
+                  "tests/test_t.py": "U = 'https://inference.tinfoil.sh/v1'\n"}, cloud=None)[TINFOIL][0]
+
+
 def test_checker_copy_matches_wizard_os_rule_names():
     names = {n for n, _, _ in wizardmd.check(Path("/nonexistent"))}
     assert names == {"wizard.md present"}
     src = Path(wizardmd.__file__).read_text()
-    for name in (GATE, SHAPE, MODELS):
+    for name in (GATE, SHAPE, MODELS, TINFOIL):
         assert name in src
 
 
