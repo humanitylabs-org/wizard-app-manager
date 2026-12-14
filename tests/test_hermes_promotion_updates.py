@@ -10,6 +10,9 @@ from wam import cli, feature_switches, hermes_lock, hermes_promotion, quick_upda
 
 LOCK = hermes_lock.load()
 OLD = LOCK['previous'][0]
+# The first replaced row whose engine differs from the lock's: a row that only moved the recipe (wizard-app-store#107)
+# has no mix, its engine with the new recipe is the lock itself.
+MIXABLE = next(row for row in LOCK['previous'] if any(row['hermes'].get(k) != LOCK['hermes'].get(k) for k in ('tag', 'commit', 'image')))
 
 
 def release(hermes=None, recipe=None):
@@ -104,7 +107,7 @@ def test_no_promotion_leaves_hermes(box, monkeypatch):
 @pytest.mark.parametrize('which', ['previous', 'mix'])
 def test_a_release_not_on_the_approved_pin_leaves_hermes(box, which):
     box['release'] = (release(OLD['hermes'], OLD['agent_recipe']) if which == 'previous'
-                      else release(OLD['hermes'], LOCK['agent_recipe']))
+                      else release(MIXABLE['hermes'], LOCK['agent_recipe']))
     assert cli.release_updates(box['c'], box['rt'], {}) == ['files']
     assert installed(box) == OLD['agent_recipe']['commit']
 

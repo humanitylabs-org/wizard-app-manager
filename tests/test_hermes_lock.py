@@ -45,7 +45,7 @@ def test_app_update_is_paused_before_runtime_access(monkeypatch):
 def test_unpinned_fresh_install_resolves_exact_recipe(monkeypatch):
     monkeypatch.delenv('WIZARD_RELEASE_PINS', raising=False)
     pin = release_pins.resolve('hermes-agent')
-    assert pin['commit'] == 'e66a6afc5cda82770ba41ec44e1b695d2fc1bb84'
+    assert pin['commit'] == 'd347a81b706fb6855e93edbfae92ab8abefe09e3'
     assert pin['repo'] == 'oscarhenrycollins/hermes-agent'
     assert release_pins.resolve('unrelated') is None
 
@@ -220,7 +220,10 @@ def test_installer_takes_a_release_on_the_new_recipe(box):
 @pytest.mark.parametrize('which', [0, 1])
 def test_installer_refuses_a_mix(box, which):
     lock = json.loads((box['rel'] / 'hermes-lock.json').read_text())
-    _pin_release(box, _prevs(lock)[which]['hermes'], lock['agent_recipe'])
+    prev = _prevs(lock)[which]
+    if all(prev['hermes'].get(k) == lock['hermes'].get(k) for k in ('tag', 'commit', 'image')):
+        pytest.skip('this replaced row only moved the recipe (wizard-app-store#107): its engine with the new recipe is the lock itself')
+    _pin_release(box, prev['hermes'], lock['agent_recipe'])
     result, _ = box['run']()
     assert result.returncode != 0 and 'shared exact' in result.stderr
     assert not (box['home'] / 'install-env').exists()
