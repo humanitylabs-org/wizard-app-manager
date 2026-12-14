@@ -306,7 +306,18 @@ def provider_endpoint(app: dict) -> str | None:
         port = int(svc["x-runtipi"].get("internal_port"))
     except (TypeError, ValueError):
         return None
-    if port < 1 or port > 65535 or svc.get("network_mode"):
+    if port < 1 or port > 65535:
+        return None
+    # The owner's user-config override is merged over the recipe by Runtipi: it decides where the service really runs.
+    over = ((app.get("override") or {}).get("services") or {}).get(name)
+    over = over if isinstance(over, dict) else {}
+    mode = str(over.get("network_mode") or svc.get("network_mode") or "")
+    if mode == "host":
+        # No name on the app network: apps reach a host-network service on the Docker bridge gateway (what
+        # host.docker.internal:host-gateway points to; the Connection Router listens there when bound to loopback).
+        gw = bridge_gateway()
+        return f"http://{gw}:{port}" if gw else None
+    if mode:
         return None
     nets = svc.get("networks") or {}
     vals = list(nets.values()) if isinstance(nets, dict) else []
@@ -317,6 +328,26 @@ def provider_endpoint(app: dict) -> str | None:
         and k in nets for k, n in ((app["compose"] or {}).get("networks") or {}).items())
     container = svc.get("container_name") or f"{app['urn'].replace(':', '_')}-{name}-1"
     return f"http://{container if duplicate_main else (alias or name)}:{port}"
+
+
+def bridge_gateway() -> str | None:
+    """The Docker bridge gateway (docker0), the address `host-gateway` stands for; None when Docker can't say."""
+    import ipaddress
+    import subprocess
+    from .network import docker_cmd
+    try:
+        out = subprocess.run(docker_cmd() + ["network", "inspect", "bridge", "--format",
+                                             "{{range .IPAM.Config}}{{.Gateway}} {{end}}"],
+                             capture_output=True, text=True, timeout=30)
+    except Exception:  # noqa: BLE001 - no Docker answer: no endpoint rather than a wrong one
+        return None
+    for word in (out.stdout or "").split() if out.returncode == 0 else []:
+        try:
+            if ipaddress.ip_address(word).version == 4:
+                return word
+        except ValueError:
+            continue
+    return None
 
 
 # ---------------------------------------------------------------- files on the box
@@ -769,7 +800,9 @@ def read_apps(root: Path, installed: list[tuple[str, str]], files: Files, warn=N
         cfg = json.loads(files.read(d / "config.json") or "{}")
         if not isinstance(cfg, dict) or ("private_data" in cfg and not isinstance(cfg["private_data"], bool)):
             raise ValueError(f"Invalid data permission policy for {app_id}")
-        out.append({"urn": f"{app_id}:{store}", "manifest": manifest, "compose": compose, "data": data,
+        override = _compose(files.read(root / "user-config" / store / app_id / "docker-compose.yml"))
+        out.append({"urn": f"{app_id}:{store}", "manifest": manifest, "compose": compose, "override": override,
+                    "data": data,
                     "hostData": m.group(1) if m else str(data), "privateData": cfg.get("private_data") is True})
     provs = {_id(a) for a in out if a["manifest"].get("shares")}
     for a in out:

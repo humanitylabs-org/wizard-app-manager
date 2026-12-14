@@ -394,3 +394,87 @@ def test_a_stopped_app_with_no_running_containers_is_not_started(tmp_path, monke
     sg.Grants(root, rt, home).reconcile()
     assert "runtipi.managed" in (root / "user-config" / "wizardapps" / "messenger" / "docker-compose.yml").read_text()
     assert rt.restarted == []
+
+
+def _router_box(root: Path):
+    """wizard-thai uses the Connection Router (wizard-app-manager#1611)."""
+    app(root, "wizard-connection-router", provides=["connection-router"], port=8802, name="Connection Router")
+    app(root, "wizard-thai", uses=["connection-router"], port=8810, name="Thai")
+    return FakeRt(["wizard-connection-router", "wizard-thai"])
+
+
+def _override(root: Path, app_id: str, text: str):
+    d = root / "user-config" / "wizardapps" / app_id
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "docker-compose.yml").write_text(text)
+
+
+HOST_NET = """services:
+  wizard-connection-router:
+    network_mode: host
+    networks: !reset []
+    ports: !reset []
+    environment:
+      WIZARD_ROUTER_BIND: 127.0.0.1
+"""
+
+
+def test_host_network_override_gives_the_bridge_gateway_endpoint(tmp_path, monkeypatch):
+    # wizard-app-manager#1611: the router runs on the host network through its user-config override; the endpoint
+    # written for its consumers was its container name, which doesn't resolve on the app network.
+    monkeypatch.setenv("WIZARD_OS_HOME", str(tmp_path / "home"))
+    root = tmp_path / "runtipi"
+    rt = _router_box(root)
+    monkeypatch.setattr(sg, "bridge_gateway", lambda: "172.17.0.1")
+    sg.Grants(root, rt, tmp_path / "home").reconcile()
+    assert files_of(root, "wizard-thai")["provider_endpoints"] == {
+        "slot:connection-router": "http://wizard-connection-router:8802"}
+    _override(root, "wizard-connection-router", HOST_NET)       # added after the first reconcile, like on a box
+    sg.Grants(root, rt, tmp_path / "home").reconcile()
+    doc = files_of(root, "wizard-thai")
+    assert doc["provider_endpoints"] == {"slot:connection-router": "http://172.17.0.1:8802"}
+    assert doc["provider_endpoints_all"] == {
+        "slot:connection-router": {"wizard-connection-router": "http://172.17.0.1:8802"}}
+    # Override removed again: back to the name on the app network.
+    (root / "user-config" / "wizardapps" / "wizard-connection-router" / "docker-compose.yml").unlink()
+    sg.Grants(root, rt, tmp_path / "home").reconcile()
+    assert files_of(root, "wizard-thai")["provider_endpoints"] == {
+        "slot:connection-router": "http://wizard-connection-router:8802"}
+
+
+def test_host_network_without_a_docker_answer_writes_no_wrong_endpoint(tmp_path, monkeypatch):
+    monkeypatch.setenv("WIZARD_OS_HOME", str(tmp_path / "home"))
+    root = tmp_path / "runtipi"
+    rt = _router_box(root)
+    _override(root, "wizard-connection-router", HOST_NET)
+    monkeypatch.setattr(sg, "bridge_gateway", lambda: None)
+    sg.Grants(root, rt, tmp_path / "home").reconcile()
+    assert files_of(root, "wizard-thai")["provider_endpoints"] == {}
+
+
+def test_overrides_that_keep_the_app_network_change_nothing(tmp_path, monkeypatch):
+    monkeypatch.setenv("WIZARD_OS_HOME", str(tmp_path / "home"))
+    root = tmp_path / "runtipi"
+    rt = _router_box(root)
+    monkeypatch.setattr(sg, "bridge_gateway", lambda: pytest.fail("no host network here"))
+    _override(root, "wizard-connection-router", "services:\n  wizard-connection-router:\n    environment:\n      A: b\n")
+    _override(root, "wizard-thai", HOST_NET.replace("wizard-connection-router", "wizard-thai"))
+    sg.Grants(root, rt, tmp_path / "home").reconcile()
+    assert files_of(root, "wizard-thai")["provider_endpoints"] == {
+        "slot:connection-router": "http://wizard-connection-router:8802"}
+
+
+def test_bridge_gateway_reads_docker(monkeypatch):
+    import subprocess
+    from wam import network
+    monkeypatch.setattr(network, "docker_cmd", lambda: ["docker"])
+    seen = []
+
+    def run(argv, **kw):
+        seen.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "fd00::1 172.18.0.1 \n", "")
+    monkeypatch.setattr(subprocess, "run", run)
+    assert sg.bridge_gateway() == "172.18.0.1"
+    assert seen[0][:4] == ["docker", "network", "inspect", "bridge"]
+    monkeypatch.setattr(subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(argv, 1, "", "no"))
+    assert sg.bridge_gateway() is None
