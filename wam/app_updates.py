@@ -64,10 +64,9 @@ REPEAT_SECONDS = 3600
 # #1218: Runtipi answered "this app already has an active job" (409) and the job was still going after the update's
 # wait: not a failure (no failed mark, rollback, bug report or notice); the app is simply due again next run.
 BUSY_REASON = "busy with another job in the App Manager; tried again on the next run"
-# #1618 (James, 14 Dec 2026: "Things only come to me if you can't handle them on your own"): with the feature switch
-# on, a run whose only news is apps that updated or moved sends no Notifications item; anything rolled back, failed or
-# waiting for the owner still does. Every successful update is kept in `history` (newest first) so it can be looked up.
-QUIET_SWITCH = "wizard/quiet-app-updates"
+# #1618 (James, 14 Dec 2026: "Things only come to me if you can't handle them on your own"): a run whose only news
+# is apps that updated or moved sends no Notifications item; anything rolled back, failed or waiting for the owner
+# still does. Every successful update is kept in `history` (newest first) so it can be looked up.
 HISTORY_KEEP = 50
 HISTORY_SECONDS = 30 * 86400
 # Moved only by a WizardOS release (updates.py / release_updates), never by this module.
@@ -1076,12 +1075,6 @@ def _note_history(home: Path | None, done: list, renamed: list | tuple = (), now
         pass
 
 
-def _quiet_on() -> bool:
-    """Whether the owner turned on `wizard/quiet-app-updates` (#1618; tests monkeypatch this)."""
-    from . import feature_switches
-    return feature_switches.is_on(QUIET_SWITCH)
-
-
 def wait_reason(home: Path | None, app_id: str, now: float | None = None) -> str | None:
     """Why the hourly timer leaves a due app for a later run (#1215): "recent" (updated within the hour); None when
     it may update now."""
@@ -1543,9 +1536,9 @@ def _apply_locked(c, h: Path, only: list[str] | None, *, dry_run: bool, notify: 
             linked[k] = {**fails[k], "bug": url}
         fails = _write_failed(c.home, fails, linked)
     msg = _summary(done, rolled, failed, needs, renamed, told, retrying)
-    quiet = bool(msg and notify and not (rolled or failed or needs) and _quiet_on())   # #1618: nothing for the owner
+    quiet = bool(msg and notify and not (rolled or failed or needs))   # #1618: nothing for the owner
     if quiet:
-        print("app updates: nothing needs the owner; no Notifications item (wizard/quiet-app-updates)", file=sys.stderr)
+        print("app updates: nothing needs the owner; no Notifications item", file=sys.stderr)
     if notify and msg and not repeat and not quiet and _notify(c, *msg) and needs:
         _write(c.home, needs_told={"ids": sorted(last["needs_owner"]), "at": time.time()})
     return {"started": True, **({"repo_moved": repo_moved} if repo_moved else {}), "renamed": renamed, "updated": done, "rolled_back": rolled, "failed": failed, "needs_owner": needs,
