@@ -68,8 +68,8 @@ checks, paths, `wam`, Docker or screenshots; never ask him for box-side steps.
 ## Every app serves Try it switches (Miguel, 11 Nov 2026)
 Every app ships the switch contract from its first PR (wizard-os `docs/APP_SWITCHES.md`): `switches:` in `wizard.md`
 and owner-only `GET/POST /api/switches`. `wam new` templates already carry it (`SWITCHES = []` in `app/server.py`).
-Every new feature appends a switch (off by default, `issues: ["owner/repo#N"]`) and gates on `switch_on(id)`; keep
-the block when you edit the server. `wam check` warns when it is missing.
+No switch unless needed (DECISIONS 119); a switch has `reason` (`experimental`, `preference`, `personal-data`),
+`issues`, is off by default and gates on `switch_on(id)`. Keep the block. `wam check` warns when it is missing.
 
 ## Chat is the Chats thread (James, 22 Oct 2026)
 Any feature where the owner talks to a model ("Ask AI", "discuss", "assistant") opens the real Chats thread over the

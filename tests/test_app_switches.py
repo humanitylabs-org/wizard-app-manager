@@ -112,7 +112,7 @@ def test_listing_calls_the_app_server_side_with_the_owner_proof(box):
     assert rows == [{"id": "messenger:drafts-first", "kind": "app", "app": "messenger", "app_name": "Messenger",
                      "switch": "drafts-first", "name": "Drafts at top", "description": "d", "author": "messenger",
                      "on": False, "default": False, "issues": ["humanitylabs-org/wizard-messenger#133"],
-                     "locked": False}]
+                     "locked": False, "reason": None}]
     method, path, headers = FakeApp.seen[-1]
     assert (method, path) == ("GET", "/api/view/switches") and "Cookie" not in headers
 
@@ -219,3 +219,15 @@ def test_an_app_with_no_known_port_is_still_skipped(box):
             a["health"] = "https://box.example/health"
     (box / "apps.json").write_text(json.dumps(reg))
     assert aps.declared(box) == []
+
+
+def test_app_rows_carry_their_decisions_119_reason():
+    app = {"id": "messenger", "name": "Messenger"}
+    j = {"switches": [{"id": "a", "reason": "experimental"}, {"id": "b", "reason": "preference"},
+                      {"id": "c", "reason": "personal-data"}, {"id": "d", "reason": "because"}, {"id": "e"},
+                      {"id": "f", "reason": ["preference"]}]}
+    rows = aps._rows(app, j)
+    assert {r["switch"]: r["reason"] for r in rows} == {"a": "experimental", "b": "preference", "c": "personal-data",
+                                                         "d": None, "e": None, "f": None}
+    assert [r["switch"] for r in aps.no_reason(rows)] == ["d", "e", "f"]
+    assert aps.REASONS == ("experimental", "preference", "personal-data")

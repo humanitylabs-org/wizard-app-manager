@@ -707,6 +707,14 @@ def main(argv=None):
             out = {'ok': True, 'installed': 'switches', 'warnings': [
                 {'rule': f"switches: {g['id']} serves the Try it contract", 'ok': False, 'severity': 'warning',
                  'detail': f"{g['name']} {g['version']}: {g['why']}; update it to a release with wizard.app-switches/1"} for g in gaps]}
+            try:   # DECISIONS #119: every switch states why it exists (a warning: older apps are grandfathered)
+                rows, _ = app_switches.listing()
+            except Exception:  # noqa: BLE001 - a warning row, never a crash
+                rows = []
+            out['warnings'] += [
+                {'rule': f"switches: {r['id']} states a reason (DECISIONS #119)", 'ok': False, 'severity': 'warning',
+                 'detail': f"{r['app_name']}: switch {r['switch']} has no reason; give it reason experimental, preference "
+                           "or personal-data, or ship the change on with no switch"} for r in app_switches.no_reason(rows)]
             print(json.dumps(out, indent=2)); return 0
         elif a.cmd == 'check':
             out = check_app(a.source, a.proposal)

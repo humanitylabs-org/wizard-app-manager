@@ -5,11 +5,14 @@
 """
 import importlib.util
 import json
+import shutil
 import threading
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+
+import pytest
 
 from wam import app_switches, builder
 
@@ -56,7 +59,7 @@ def test_templates_declare_and_serve_the_contract(tmp_path, monkeypatch):
             assert _call(port, '/api/switches', 'POST', {**post, 'Origin': 'https://evil.example'}, b'{"id":"a","on":true}')[0] == 403
             assert _call(port, '/api/switches', 'POST', post, b'{"id":1}')[0] == 400
             assert _call(port, '/api/switches', 'POST', post, b'{"id":"a","on":true}')[0] == 404
-            mod.SWITCHES.append({'id': 'a', 'name': 'A', 'description': '', 'default': False, 'issues': []})
+            mod.SWITCHES.append({'id': 'a', 'name': 'A', 'description': '', 'default': False, 'reason': 'experimental', 'issues': []})
             code, doc = _call(port, '/api/switches', 'POST', post, b'{"id":"a","on":true}')
             assert code == 200 and doc['switches'][0]['on'] is True and mod.switch_on('a')
         finally:
@@ -75,7 +78,7 @@ def test_an_app_with_an_owner_proof_key_needs_the_signed_proof(tmp_path, monkeyp
         monkeypatch.setenv('WIZARD_OWNER_PROOF_KEY_FILE', str(kf))
         monkeypatch.setenv('WIZARD_OWNER_PROOF_APP', template)
         mod = _load(template, tmp_path / template, monkeypatch)
-        mod.SWITCHES.append({'id': 'a', 'name': 'A', 'description': '', 'default': False, 'issues': []})
+        mod.SWITCHES.append({'id': 'a', 'name': 'A', 'description': '', 'default': False, 'reason': 'experimental', 'issues': []})
         srv = ThreadingHTTPServer(('127.0.0.1', 0), mod.Handler)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         port = srv.server_address[1]
@@ -141,3 +144,38 @@ def test_missing_lists_installed_apps_without_a_declaration(tmp_path, monkeypatc
     monkeypatch.delenv('RUNTIPI_ROOT', raising=False)
     gaps = app_switches.missing(home)
     assert [g['id'] for g in gaps] == ['lacks'] and 'switches' in gaps[0]['why']
+
+
+def test_templates_refuse_a_switch_without_a_reason(tmp_path, monkeypatch):
+    # DECISIONS #119: a switch exists only for a stated reason; an app made from the template fails its own tests/CI
+    # when someone adds one without it.
+    for template in ('hello-wizard', 'list'):
+        text = (REPO / 'templates' / template / 'app/server.py').read_text()
+        assert text.count('SWITCHES = []\n') == 1
+        for i, (entry, ok) in enumerate((("{'id': 'x', 'name': 'X', 'reason': 'preference'}", True),
+                                         ("{'id': 'x', 'name': 'X'}", False),
+                                         ("{'id': 'x', 'name': 'X', 'reason': 'nice'}", False))):
+            app = tmp_path / f'{template}-{i}'
+            shutil.copytree(REPO / 'templates' / template, app)
+            f = app / 'app/server.py'
+            f.write_text(text.replace('SWITCHES = []\n', f'SWITCHES = [{entry}]\n'))
+            monkeypatch.setenv('DATA_DIR', str(app / 'data'))
+            spec = importlib.util.spec_from_file_location(f'tpl_reason_{template.replace("-", "_")}_{i}', f)
+            mod = importlib.util.module_from_spec(spec)
+            if ok:
+                spec.loader.exec_module(mod)
+                assert mod.switches_doc()['switches'][0]['reason'] == 'preference'
+            else:
+                with pytest.raises(ValueError, match=r"'x' states no reason.*DECISIONS 119"):
+                    spec.loader.exec_module(mod)
+
+
+def test_check_installed_warns_about_switches_without_a_reason(monkeypatch, capsys):
+    rows = [{'id': 'a:old', 'kind': 'app', 'app': 'a', 'app_name': 'A', 'switch': 'old', 'reason': None},
+            {'id': 'a:new', 'kind': 'app', 'app': 'a', 'app_name': 'A', 'switch': 'new', 'reason': 'experimental'}]
+    monkeypatch.setattr(app_switches, 'missing', lambda home=None: [])
+    monkeypatch.setattr(app_switches, 'listing', lambda home=None: (rows, []))
+    assert builder.main(['check', '--installed']) == 0         # a warning, never a failure (older apps grandfathered)
+    out = json.loads(capsys.readouterr().out)
+    assert [w['rule'] for w in out['warnings']] == ['switches: a:old states a reason (DECISIONS #119)']
+    assert out['warnings'][0]['severity'] == 'warning'

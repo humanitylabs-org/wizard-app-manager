@@ -214,8 +214,13 @@ def test_generated_view_defaults_to_containing_skin(tmp_path):
     compose=yaml.safe_load((root/'runtipi/docker-compose.yml').read_text())
     assert compose['services']['skin-app']['command'][0]=='python'
     import base64,re
-    blob=re.search(r"b64decode\('([^']+)'\)",compose['services']['skin-app']['command'][2]).group(1)
-    shipped=set(json.loads(base64.b64decode(blob)))
+    cmd=compose['services']['skin-app']['command'][2]
+    blob=re.search(r"b64decode\('([^']+)'\)",cmd).group(1)
+    raw=base64.b64decode(blob)
+    if 'zlib.decompress(' in cmd:   # package_inline zlib-packs a bundle above 100 KB (#858)
+        import zlib
+        raw=zlib.decompress(raw)
+    shipped=set(json.loads(raw))
     assert {'web/'+p.name for p in (root/'web').iterdir()} <= shipped
     env=compose['services']['skin-app']['environment']
     assert env['WIZARD_TRUSTED_HOSTS']=='${WIZARD_TRUSTED_HOSTS:-}'

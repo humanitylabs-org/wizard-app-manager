@@ -240,6 +240,19 @@ def test_catalog_reads_the_running_shell_and_fails_plainly_without_one(box):
     assert e.value.code == 503
 
 
+def test_core_rows_carry_their_manifest_reason(box):
+    def fetch_reason(url):
+        if url.endswith("/tweaks/catalog.json"):
+            return CATALOG
+        tid = url.split("/tweaks/", 1)[1].removesuffix("/manifest.json")
+        reasons = {"miguel/send-and-go": "preference", "miguel/snooze-someday": "maybe"}
+        return {**MANIFESTS.get(tid, {}), **({"reason": reasons[tid]} if tid in reasons else {})}
+    assert {t["id"]: t["reason"] for t in fs.catalog(box, fetch_reason)} == {"miguel/send-and-go": "preference",
+                                                                             "miguel/snooze-someday": None}
+    assert {t["id"]: t["reason"] for t in fs.catalog(box, fetch)} == {"miguel/send-and-go": None,
+                                                                      "miguel/snooze-someday": None}
+
+
 def test_an_unreadable_or_newer_look_json_is_never_overwritten(box):
     updates.set_channel("latest", box)
     for bad in ({"version": 2, "skin": {"id": "nebula", "at": 9}}, fs.UNREADABLE):

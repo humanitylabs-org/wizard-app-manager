@@ -390,16 +390,20 @@ class Handler(BaseHTTPRequestHandler):
 
 # ---- wizard.app-switches/1 ------------------------------------------------------------------------------------------
 # Owner feature switches for the Tracker's Try it (wizard-os docs/APP_SWITCHES.md). Shared block: the same text ships in
-# every Wizard app; `wam new` starts every app with it (wizard-os AGENTS.md: a new app repo ships it in its first PR). Every new feature ships behind a switch, off by
-# default: append it to SWITCHES with the issue it delivers, e.g.
+# every Wizard app; `wam new` starts every app with it (wizard-os AGENTS.md: a new app repo ships it in its first PR).
+# A change ships on for everyone with no switch (wizard-os DECISIONS 119) unless it needs one for a stated reason:
+# 'experimental' (could break things for other owners), 'preference' (some owners would reasonably not want it, incl.
+# anything that changes where chats or asks show up) or 'personal-data' (sends personal data off the box, DECISIONS 118).
+# Only then append it to SWITCHES, off by default, with its reason and the issue it delivers, e.g.
 #   {'id': 'compact-header', 'name': 'Compact top bar', 'description': '...', 'default': False,
-#    'issues': ['humanitylabs-org/<repo>#20']}
+#    'reason': 'preference', 'issues': ['humanitylabs-org/<repo>#20']}
 # and gate the feature on switch_on('compact-header'). State lives on the box (DATA_DIR/switches.json), so the app's
 # page, the Tracker (through the App Manager) and the agent see one state. Each switch also lists `tried` (true once it
 # was turned on, never reset) and `vote` ('up', 'down' or None) for the Try new features section (POST {id, vote}). GET/POST /api/switches, owner only, with
 # X-Wizard-Switch: 1 and never a bearer or agent grant. An app with a platform owner-proof key (owner_proof in wizard.md,
 # wizard-os spec/OWNER_PROOF.md) accepts only a valid signed proof: any process on the box can set the other headers.
-# An app without one accepts the box's Tailscale Serve owner login, never a box-local host.
+# An app without one accepts the box's Tailscale Serve owner login, never a box-local host. A switch in SWITCHES without
+# a valid reason stops the app at import (ValueError), so the app's own tests and CI fail.
 import hashlib as _sw_hashlib
 import hmac as _sw_hmac
 import json as _sw_json
@@ -411,6 +415,18 @@ from pathlib import Path as _SwPath
 from urllib.parse import urlsplit as _sw_urlsplit
 
 SWITCHES = []
+_SW_REASONS = ('experimental', 'preference', 'personal-data')
+
+
+def _sw_check_reasons(switches):
+    for s in switches:
+        if s.get('reason') not in _SW_REASONS:
+            raise ValueError(f"switch {s.get('id')!r} states no reason: give it 'reason': 'experimental', 'preference' or "
+                             "'personal-data' (wizard-os DECISIONS 119), or ship the change on with no switch")
+    return switches
+
+
+_sw_check_reasons(SWITCHES)
 _SW_CONTRACT = 'wizard.app-switches/1'
 _SW_ROUTE = _sw_re.compile(r'(?:/[a-z0-9][a-z0-9-]{0,62})?/api/switches/?')
 _SW_LOCAL = {'localhost', '127.0.0.1', '::1', '[::1]', '0.0.0.0'}
