@@ -286,6 +286,11 @@ def _epoch(stamp) -> float | None:
         return None
 
 
+def _started_at(installer: dict) -> int | None:
+    began = _epoch(installer.get("started_at"))
+    return int(began) if began is not None else None
+
+
 def _runner_gone(st: dict, boot: str | None, booted_at: float | None) -> str | None:
     """Why the runner that wrote this active status can no longer be running (None: it may still be)."""
     if st.get("boot_id") and boot and st["boot_id"] != boot:
@@ -572,6 +577,9 @@ def status(home: Path | None = None, base: str | None = None, fresh: bool = Fals
             # An unpinned box that something keeps on main reported in recently (FOLLOW_MAIN), else None.
             "follows_main": follows_main(home) if unpinned else None,
             "installing": run == "running",
+            # When the running install began (epoch seconds, from install-status.json; None when not installing), so
+            # every device's "WizardOS is updating" clock counts from the same start (wizard-ux#2956).
+            "started_at": _started_at(installer) if run == "running" else None,
             # Health is independent of whether a release pointer is reachable/newer (wizard-os#90).
             "interrupted": run == "interrupted",
             "failed": failed, "failure_reason": reason if failed else None,
