@@ -125,3 +125,21 @@ def test_cli_dispatches(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(rn, "clear", lambda **kw: {"state": "cleared"})
     assert cli.main(["restart-notice", "clear"]) == 0
     assert json.loads(capsys.readouterr().out) == {"state": "cleared"}
+
+
+def test_agent_service_restart_and_update_announce_once_the_gate_lets_go(tmp_path, monkeypatch):
+    from wam import graceful_restart as gr
+    sent = []
+    monkeypatch.setattr(rn, "announce", lambda what, reason="", expect_s=120, **kw: sent.append((what, reason, kw.get("origin"))))
+    monkeypatch.setattr(gr, "gate", lambda *a, **kw: {"state": "ready", "origin": "http://127.0.0.1:1"})
+    monkeypatch.setattr(gr, "healthy", lambda *a, **kw: True)
+    order = []
+    gr.restart(None, "wizard-agent-service:wizardapps", lambda: order.append(list(sent)) or {}, home=tmp_path)
+    assert sent == [("agent-service", "", "http://127.0.0.1:1")] and order == [sent[:1]], "announced before the restart"
+
+    class Rt:
+        def app(self, urn):
+            return {"app": {"status": "running"}}
+    sent.clear()
+    gr.update(None, "wizard-agent-service:wizardapps", lambda: {"status": "running"}, home=tmp_path, rt=Rt(), backup=False)
+    assert sent[0] == ("agent-service", "Update", "http://127.0.0.1:1")
