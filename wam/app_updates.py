@@ -313,6 +313,91 @@ def _installed_unpinned(c, rt) -> list[dict]:
     return installed
 
 
+# ---------------------------------------------------------------- apps installed from a private repo (#1647)
+#
+# Runtipi's index store refreshes an app's store recipe only from the App Index, which never lists a private repo, so
+# an app installed with `wam install owner/private-repo` kept the recipe it was installed with and never showed an
+# update. Its recipe is refreshed here instead, the way `wam install <repo>` wrote it: the repo's newest commit, with
+# this box's GitHub login, through private.prepare (same checks, images pulled with the box's logins).
+
+def _private_source(folder: Path) -> str | None:
+    """The repo a store recipe folder was prepared from when it came straight from a private repo and nothing pins
+    it (no `.wizard-selection`; not a link, Alpha/channel selection or an app built on this box), else None."""
+    try:
+        src = json.loads((folder / ".wizard-source").read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(src, dict) or src.get("private") is not True or src.get("source") not in (None, "owner-private"):
+        return None
+    repo = src.get("repo")
+    if (folder / ".wizard-selection").exists() or not isinstance(repo, str) \
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*", repo):
+        return None
+    return repo
+
+
+def refresh_private(c, installed: list[dict], *, managed: set[str] | None = None) -> list[dict]:
+    """Bring the store recipe of every installed app that came from a private repo up to that repo's newest commit,
+    so a new release shows as due and the normal update (backup, check, rollback, holds) takes it. Only apps at rest;
+    one app's failure (no login, GitHub unreachable, an image this box can't read) never stops the others or the run.
+    Returns [{id, repo, from, to}] per moved recipe, or {id, repo, error}."""
+    from . import cli, private
+    managed = _release_managed() if managed is None else managed
+    out: list[dict] = []
+    tok = None
+    for row in installed or []:
+        app = row.get("app") or {}
+        app_id = app.get("appName")
+        if app.get("appStoreSlug") != cli.STORE or not isinstance(app_id, str) or not _APP_ID.fullmatch(app_id) \
+                or app_id in SYSTEM_APPS or app_id in managed or app.get("status") not in ("running", "stopped") \
+                or _built_here(c.runtipi_root, cli.STORE, app_id):
+            continue
+        folder = Path(c.runtipi_root) / "repos" / cli.STORE / "apps" / app_id
+        repo = _private_source(folder)
+        if not repo:
+            continue
+        try:
+            have = (folder / ".wizard-commit").read_text().strip()
+        except OSError:
+            have = ""
+        try:
+            tok = private.token() if tok is None else tok
+            if not tok:
+                raise private.PrivateError("no GitHub login on this box")
+            head = private.head_commit(repo, tok)
+            if head == have:
+                continue
+            private.prepare(c.runtipi_root, cli.STORE, repo, tok, expected_id=app_id)
+            out.append({"id": app_id, "repo": repo, "from": have[:12], "to": head[:12]})
+            print(f"{app_id}: {repo} has a newer commit ({head[:12]}); its recipe is ready to update", file=sys.stderr)
+        except Exception as e:  # noqa: BLE001 - one private app never stops the check or the other updates
+            out.append({"id": app_id, "repo": repo, "error": str(e)[:300]})
+            print(f"WARNING: {app_id}: {repo} not checked for updates: {str(e)[:300]}", file=sys.stderr)
+    return out
+
+
+def _prune_failed(home: Path | None, installed: list[dict], store: str) -> list[str]:
+    """#1647: drop a `failed` record for a version the box already runs (or an older one): a later update succeeded,
+    by this run, the Store or a manual `wam app update`, so that failure no longer holds anything back."""
+    try:
+        failed = _failed(home)
+        have = {}
+        for row in installed or []:
+            app = row.get("app") or {}
+            if app.get("appStoreSlug") == store and app.get("appName") in failed:
+                try:
+                    have[app["appName"]] = int(app.get("version") or 0)
+                except (TypeError, ValueError):
+                    continue
+        stale = sorted(k for k, v in have.items() if failed[k]["to"] <= v)
+        if stale:
+            _write_failed(home, {k: failed[k] for k in stale}, {})
+        return stale
+    except OSError as e:
+        print(f"WARNING: old failures not cleared: {e}", file=sys.stderr)
+        return []
+
+
 def display_name(runtipi_root: Path, store: str, app_id: str) -> str:
     """The name the owner knows the app by (its store recipe's `name`, e.g. Movies), never the internal id."""
     try:
@@ -401,11 +486,16 @@ def candidates(installed: list[dict], *, store: str, runtipi_root: Path, home: P
     return sorted(out, key=lambda r: r["id"])
 
 
-def status(c=None, installed: list[dict] | None = None) -> dict:
+def status(c=None, installed: list[dict] | None = None, refresh: bool = False) -> dict:
+    """What is due and skipped. `refresh` (`wam app-updates`): first look for new commits of apps installed from a
+    private repo (#1647), as the hourly run does; pages never wait on GitHub for that."""
     from . import cli
     c = c or cli.Config()
     if installed is None:
         installed = _installed_unpinned(c, c.runtipi())
+    if refresh and any("to" in p for p in refresh_private(c, installed)):
+        installed = c.runtipi().installed()
+    _prune_failed(c.home, installed, cli.STORE)
     rows = candidates(installed, store=cli.STORE, runtipi_root=c.runtipi_root, home=c.home)
     return {"app_mode": mode(c.home), "holds": holds(c.home), "due": [r for r in rows if not r["skip"]],
             "skipped": [r for r in rows if r["skip"]], "last": _state(c.home).get("last"), "history": history(c.home)}
@@ -467,12 +557,13 @@ def owner_status(c=None) -> dict:
     from . import cli
     c = c or cli.Config()
     installed = _installed_unpinned(c, c.runtipi())
+    base = status(c, installed)   # first: it drops failures a later update already fixed (#1647)
     linked = _reports_on()   # the bug link only while the owner lets the box report failures (#524)
     failed = {k: {"to": v["to"], "at": int(v.get("at") or 0), "reason": str(v.get("reason") or "")[:300],
                   **({"bug": bug_url(v.get("bug"))} if linked and bug_url(v.get("bug")) else {})}
               for k, v in _failed(c.home).items()}
     last = _state(c.home).get("last")
-    return {**status(c, installed), "failed": failed, "last": last if isinstance(last, dict) else None,
+    return {**base, "failed": failed, "last": last if isinstance(last, dict) else None,
             "notes": whats_new(installed, store=cli.STORE, runtipi_root=c.runtipi_root),
             "running": running_all(c.home), "queued": queued(c.home, c.runtipi_root, cli.STORE)}
 
@@ -1365,7 +1456,15 @@ def _apply_locked(c, h: Path, only: list[str] | None, *, dry_run: bool, notify: 
                 repo_moved = repo_moves.follow_all(c, _installed_unpinned(c, rt), only=only, unchecked=unchecked)
         except Exception as e:  # noqa: BLE001 - a move check never stops the updates
             print(f"WARNING: app repo moves not checked: {e}", file=sys.stderr)
-    rows = _unchecked_skip(candidates(rt.installed(), store=cli.STORE, runtipi_root=c.runtipi_root, home=c.home),
+    installed = rt.installed()
+    # #1647: apps installed from a private repo get their new commits too (only the apps asked for, when named)
+    private_checked = refresh_private(c, [r for r in installed if not only or (r.get("app") or {}).get("appName")
+                                          in only])
+    not_checked = [p for p in private_checked if "error" in p]
+    if any("to" in p for p in private_checked):
+        installed = rt.installed()
+    _prune_failed(c.home, installed, cli.STORE)
+    rows = _unchecked_skip(candidates(installed, store=cli.STORE, runtipi_root=c.runtipi_root, home=c.home),
                            unchecked)
     if only:
         unknown = sorted(set(only) - {r["id"] for r in rows})
@@ -1385,7 +1484,8 @@ def _apply_locked(c, h: Path, only: list[str] | None, *, dry_run: bool, notify: 
     rows = gate(rows)
     due = [r for r in rows if not r["skip"]]
     if dry_run:
-        out = {"dry_run": True, "due": due, "skipped": [r for r in rows if r["skip"]], "unknown": unknown}
+        out = {"dry_run": True, "due": due, "skipped": [r for r in rows if r["skip"]], "unknown": unknown,
+               **({"private_not_checked": not_checked} if not_checked else {})}
         if only and not renames:   # say what asking for it would do (a staging copy's move, wizard-os#628; a
             from . import app_rename   # renamed app's move, #832)
             try:
@@ -1543,6 +1643,7 @@ def _apply_locked(c, h: Path, only: list[str] | None, *, dry_run: bool, notify: 
         _write(c.home, needs_told={"ids": sorted(last["needs_owner"]), "at": time.time()})
     return {"started": True, **({"repo_moved": repo_moved} if repo_moved else {}), "renamed": renamed, "updated": done, "rolled_back": rolled, "failed": failed, "needs_owner": needs,
             **({"retrying": retrying} if retrying else {}), **({"busy": busy} if busy else {}),
+            **({"private_not_checked": not_checked} if not_checked else {}),
             "skipped": [r for r in rows if r["skip"]], "unknown": unknown, "message": msg[1] if msg else None,
             **({"reported": reports} if reports else {})}
 

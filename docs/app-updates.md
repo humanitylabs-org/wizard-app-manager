@@ -7,7 +7,12 @@ reached new installs only; existing boxes (including the publisher's own) kept t
 **What every box does now** (`wam/app_updates.py`):
 
 1. **Check.** Runtipi's own update check: the index store re-reads each installed app's listing, and a new commit is
-   always a newer `tipi_version`, so a publisher never has to remember to bump it.
+   always a newer `tipi_version`, so a publisher never has to remember to bump it. An app installed straight from a
+   private repo (`wam install owner/repo`; the index never lists it) is checked by wam itself (#1647): the hourly run
+   and `wam app-updates` ask GitHub, with this box's login, for the repo's newest commit and, when it moved, prepare
+   its recipe again exactly as `wam install` does (same checks, images pulled with the box's logins). Apps pinned
+   by a selection, link installs and apps built on this box are left alone. A `failed` record for a version the box
+   already runs (it was updated later, by any route) is dropped.
 2. **Update, one app at a time,** through the normal `app_update` path: Runtipi backup of the app's data, recipe and
    settings first, the same owner gate for new host access, networks reconciled. A folder in the app's data that holds
    a regular file named `.wizard-no-backup` is a cache the app can rebuild: Runtipi's backups leave it out (the copy

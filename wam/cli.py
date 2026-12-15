@@ -4451,7 +4451,7 @@ def main(argv: list[str] | None = None) -> int:
                else au_.hold(args.hold) if args.hold else au_.hold(args.unhold, False) if args.unhold
                else au_.ensure_timer() if args.ensure_timer else au_.apply_if_auto() if args.apply_if_auto
                else au_.apply(only=args.apply or None, dry_run=args.dry_run) if args.apply is not None
-               else au_.status())
+               else au_.status(refresh=True))
         print(json.dumps(res, indent=2))
         return 1 if res.get("error") or res.get("failed") else 0
     if args.cmd == "updates":
