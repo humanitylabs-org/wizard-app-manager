@@ -221,3 +221,108 @@ def test_alongside_cmd_schedules_the_claude_app_update(alongside_box, monkeypatc
     assert "wizard-claude" not in out.get("next", "")
     off = cli.alongside_cmd(c, False, True, None, None)
     assert "wizard-claude" in off["overrides_removed"] and "wam app update wizard-claude" in off["next"]
+
+
+# ---------------------------------------------------------------- #1645: every app on the shared login follows it
+
+# What wizard-agent-service's compose_doc writes for a standard Claude agent (an `agent-<id>` app).
+AGENT_RECIPE = json.dumps({
+    "services": {"agent-philosopher": {
+        "image": "nousresearch/hermes-agent:x", "command": ["gateway", "run"],
+        "volumes": ["${ROOT_FOLDER_HOST}/app-data/wizard-os/agents/philosopher/home:/opt/data", "claude-login:/claude"],
+        "environment": {"HERMES_UID": "1000", "HERMES_GID": "1000",
+                        "CLAUDE_SUBSCRIPTION_DIRECTSDK_CONFIG_DIR": "/claude"},
+    }},
+    "volumes": {"claude-login": {"name": "wizard-ai-accounts-claude", "external": True}},
+})
+
+
+def _recipe(rt, app, text, where="apps"):
+    d = (rt / "apps" / "wizardapps" / app) if where == "apps" else (rt / "repos" / "wizardapps" / "apps" / app)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "docker-compose.yml").write_text(text)
+
+
+def test_login_services_finds_only_the_shared_login_at_claude():
+    assert claude_login.login_services(yaml.safe_load(AGENT_RECIPE)) == ["agent-philosopher"]
+    assert claude_login.login_services(yaml.safe_load(CLAUDE_RECIPE)) == ["wizard-claude-engine"]
+    renamed = {"services": {"a": {"volumes": [{"type": "volume", "source": "login", "target": "/claude"}]},
+                            "b": {"volumes": ["login:/elsewhere"]}},
+               "volumes": {"login": {"name": "wizard-ai-accounts-claude"}}}
+    assert claude_login.login_services(renamed) == ["a"]                       # by the real volume's name
+    assert claude_login.login_services({"services": {"x": {"volumes": ["./claude:/claude"]}}}) == []   # own folder
+    assert claude_login.login_services({"services": {"x": {"volumes": ["other:/claude"]}},
+                                        "volumes": {"other": {}}}) == []
+
+
+def test_alongside_binds_agent_apps_to_the_same_login_and_off_undoes_it(alongside_box):
+    """James's box: the Claude engine followed ~/.claude, the Philosopher agent kept the old volume's copy and the two
+    copies signed each other out. Now the agent gets the same folder (no user change: its image drops to HERMES_UID)."""
+    c, rt, login = alongside_box
+    _recipe(rt, "agent-philosopher", AGENT_RECIPE)
+    _recipe(rt, "ai-accounts", CLAUDE_RECIPE)                                  # retired app: left alone
+    out = cli.claude_login_cmd(c, {"wizard-claude": ["claude-subscription"], "agent-philosopher": [],
+                                   "files": ["files"], "ai-accounts": ["ai-connection"]})
+    assert out["changed_apps"] == ["agent-philosopher", "wizard-claude"]
+    assert out["apps"]["agent-philosopher"] == {"state": "ready", "folder": str(login)}
+    ov = yaml.safe_load((rt / "user-config" / "wizardapps" / "agent-philosopher" / "docker-compose.yml").read_text())
+    assert ov["services"] == {"agent-philosopher": {"volumes": [f"{login}:/claude"]}}
+    assert ov[claude_login.MARK] == {"folder": str(login), "services": ["agent-philosopher"]}
+    eng = yaml.safe_load((rt / "user-config" / "wizardapps" / "wizard-claude" / "docker-compose.yml").read_text())
+    assert eng["services"]["wizard-claude-engine"]["volumes"] == [f"{login}:/claude"]   # the very same folder
+    assert not (rt / "user-config" / "wizardapps" / "ai-accounts").exists()
+    assert cli.claude_login_cmd(c, {"agent-philosopher": []})["changed_apps"] == []      # idempotent
+    assert cli.claude_login_off(c) == ["agent-philosopher", "wizard-claude"]
+    assert not (rt / "user-config" / "wizardapps" / "agent-philosopher" / "docker-compose.yml").exists()
+
+
+def test_takes_over_a_hand_bind_and_keeps_the_agent_services_own_lines(alongside_box):
+    c, rt, login = alongside_box
+    _recipe(rt, "agent-philosopher", AGENT_RECIPE)
+    ovp = rt / "user-config" / "wizardapps" / "agent-philosopher" / "docker-compose.yml"
+    ovp.parent.mkdir(parents=True)
+    ovp.write_text("services:\n  agent-philosopher:\n    volumes:\n    - /srv/agents/philosopher/home:/opt/data\n"
+                   "    - /srv/owner/.claude:/claude\n    environment:\n      HERMES_UID: '1001'\n")
+    cli.claude_login_cmd(c, {"agent-philosopher": []})
+    svc = yaml.safe_load(ovp.read_text())["services"]["agent-philosopher"]
+    assert svc["volumes"] == ["/srv/agents/philosopher/home:/opt/data", f"{login}:/claude"]   # one /claude bind
+    assert svc["environment"] == {"HERMES_UID": "1001"} and "user" not in svc
+    assert claude_login.remove(ovp)
+    back = yaml.safe_load(ovp.read_text())["services"]["agent-philosopher"]
+    assert back == {"volumes": ["/srv/agents/philosopher/home:/opt/data"], "environment": {"HERMES_UID": "1001"}}
+
+
+def test_no_claude_subscription_leaves_agent_apps_on_the_volume(alongside_box):
+    c, rt, login = alongside_box
+    _recipe(rt, "agent-philosopher", AGENT_RECIPE)
+    (Path(json.loads(alongside.state_path(c.home).read_text())["agent"]["hermes_home"]) / "config.yaml").write_text(
+        "model:\n  provider: openai-codex\n")
+    assert cli.claude_login_cmd(c, {"agent-philosopher": []})["changed_apps"] == []
+    assert not (rt / "user-config" / "wizardapps" / "agent-philosopher").exists()
+
+
+def test_update_to_a_version_that_mounts_the_login_links_it_first(alongside_box, monkeypatch):
+    """`wam app update`: the store's new recipe starts mounting the login; its override is written before the update
+    is queued (Runtipi reads the override when it recreates the container)."""
+    c, rt, login = alongside_box
+    _recipe(rt, "agent-philosopher", "services:\n  agent-philosopher:\n    image: x\n")    # installed: no login yet
+    _recipe(rt, "agent-philosopher", AGENT_RECIPE, where="repos")                     # the update brings it
+    ovp = rt / "user-config" / "wizardapps" / "agent-philosopher" / "docker-compose.yml"
+    seen = []
+
+    class RT:
+        def app(self, urn):
+            return {"app": {"status": "running", "version": "1"}}
+
+        def update(self, urn, perform_backup=True):
+            seen.append(ovp.read_text() if ovp.is_file() else "")
+
+        def wait_status(self, *a):
+            return "running"
+
+    monkeypatch.setattr(cli.Config, "runtipi", lambda self: RT())
+    monkeypatch.setattr(cli, "host_access_risks", lambda *a, **k: [])
+    monkeypatch.setattr(cli, "network_step", lambda *a, **k: {"ok": True, "errors": []})
+    monkeypatch.setattr(cli.time, "sleep", lambda *a: None)
+    cli.app_update(c, "agent-philosopher", backup=False)
+    assert seen and f"{login}:/claude" in seen[0]
