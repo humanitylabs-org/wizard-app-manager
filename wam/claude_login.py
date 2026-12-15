@@ -14,6 +14,12 @@ This module points the app's engine at the agent's login folder through a stock 
   owner's folder, and the recipe's uid 1000 can't read the owner's 0600 credentials unless the owner happens to be 1000).
 Everything else in an existing override (owner image pins, environment) is kept. `wam alongside --off` removes only
 what this wrote, and the app goes back to its own volume.
+
+Every other installed app whose recipe mounts that same shared login volume (`claude-login`, the
+`wizard-ai-accounts-claude` volume) at /claude, e.g. an agent app, gets the same bind (#1645): left on the volume it
+held a second copy of the single-use refresh token, and the two copies signed each other out. Those apps keep their own
+user: a stock Hermes agent image starts as root (s6 /init) and drops to HERMES_UID, which the Agent Service sets to the
+owner of the agent's home on an alongside box.
 """
 from __future__ import annotations
 
@@ -30,6 +36,9 @@ PROVIDES = "claude-subscription"
 TARGET = "/claude"
 MARK = "x-wizard-claude-login"   # top-level compose extension: the folder wam bound (and the user it set)
 _SAFE_PATH = re.compile(r"^/[A-Za-z0-9._/@+-]+$")
+LOGIN_VOLUME_KEY = "claude-login"                 # the recipe key every consumer of the shared login uses
+LOGIN_VOLUME_NAME = "wizard-ai-accounts-claude"   # the real (external) volume behind it
+RETIRED = {"ai-accounts", "wizard-ai-accounts"}   # the retired AI Accounts app owned that volume: left alone
 
 
 # ---------------------------------------------------------------- does the host Hermes use a Claude subscription?
@@ -121,9 +130,11 @@ def _target(entry) -> str | None:
     return None
 
 
-def recipe_compose(runtipi_root: Path, store: str, app_id: str) -> dict:
-    for p in (runtipi_root / "apps" / store / app_id / "docker-compose.yml",
-              runtipi_root / "repos" / store / "apps" / app_id / "docker-compose.yml"):
+def recipe_compose(runtipi_root: Path, store: str, app_id: str, store_first: bool = False) -> dict:
+    """The installed recipe, else the store's. `store_first`: the store's (the version an update is about to apply)."""
+    paths = [runtipi_root / "apps" / store / app_id / "docker-compose.yml",
+             runtipi_root / "repos" / store / "apps" / app_id / "docker-compose.yml"]
+    for p in (paths[::-1] if store_first else paths):
         try:
             return yaml.load(p.read_text(), Loader=_Loader) or {}
         except (OSError, yaml.YAMLError):
@@ -138,13 +149,40 @@ def engine_services(compose: dict, app_id: str) -> list[str]:
     return found or [f"{app_id}-engine"]
 
 
+def _login_volume_keys(compose: dict) -> set[str]:
+    vols = (compose or {}).get("volumes")
+    vols = vols if isinstance(vols, dict) else {}
+    return {k for k, v in vols.items()
+            if k == LOGIN_VOLUME_KEY or (isinstance(v, dict) and v.get("name") == LOGIN_VOLUME_NAME)}
+
+
+def login_services(compose: dict) -> list[str]:
+    """Services in a recipe that mount the box's shared Claude login volume at /claude (an agent app's Hermes)."""
+    keys = _login_volume_keys(compose)
+    services = (compose or {}).get("services")
+    out = []
+    for name, svc in (services.items() if isinstance(services, dict) and keys else ()):
+        vols = svc.get("volumes") if isinstance(svc, dict) else None
+        for v in (vols if isinstance(vols, list) else []):
+            src = v.split(":")[0] if isinstance(v, str) else v.get("source") if isinstance(v, dict) else None
+            if src in keys and _target(v) == TARGET:
+                out.append(name)
+                break
+    return out
+
+
 DEFAULT_APP = "wizard-claude"
 
 
 def is_consumer(app_id: str, provides: list | None) -> bool:
     """A Claude connection app: it provides `claude-subscription` (the default app counts before its record says
-    so). Other apps that happen to mount /claude (the retired AI Accounts) are left alone."""
+    so). Its engine renews the login, so it also runs as the owner. Other apps on the same login: `shares_login`."""
     return PROVIDES in (provides or []) or app_id == DEFAULT_APP
+
+
+def shares_login(runtipi_root: Path, store: str, app_id: str, store_first: bool = False) -> bool:
+    """Not a Claude connection app, but its recipe mounts the shared Claude login at /claude (e.g. an agent app)."""
+    return app_id not in RETIRED and bool(login_services(recipe_compose(runtipi_root, store, app_id, store_first)))
 
 
 def _load(path: Path) -> dict:
@@ -159,13 +197,13 @@ def _load(path: Path) -> dict:
     return doc
 
 
-def apply(override: Path, services: list[str], folder: Path, user: str) -> bool:
-    """Bind `folder` at /claude and run as `user` in every engine service; keep the rest of the override.
-    Returns True when the file changed (the app then needs `wam app update`)."""
+def apply(override: Path, services: list[str], folder: Path, user: str | None) -> bool:
+    """Bind `folder` at /claude and run as `user` (None: the service keeps its own) in every listed service; keep the
+    rest of the override. Returns True when the file changed (the app then needs `wam app update`)."""
     folder = Path(folder)
     if not _SAFE_PATH.match(str(folder)) or ":" in str(folder):
         raise ValueError(f"Claude login folder {str(folder)!r} has characters a compose mount can't carry safely")
-    if not re.fullmatch(r"\d+:\d+", user):
+    if user is not None and not re.fullmatch(r"\d+:\d+", user):
         raise ValueError(f"bad engine user {user!r}")
     before = override.read_text() if override.is_file() else None
     doc = _load(override)
@@ -178,8 +216,9 @@ def apply(override: Path, services: list[str], folder: Path, user: str) -> bool:
             raise ValueError(f"{override}: service {name} must be a mapping")
         vols = [v for v in (svc.get("volumes") or []) if _target(v) != TARGET]
         svc["volumes"] = vols + [f"{folder}:{TARGET}"]
-        svc["user"] = user
-    doc[MARK] = {"folder": str(folder), "user": user, "services": list(services)}
+        if user is not None:
+            svc["user"] = user
+    doc[MARK] = {"folder": str(folder), **({"user": user} if user is not None else {}), "services": list(services)}
     text = ("# Claude login: written by wam (alongside). The Claude app holds the host Hermes' own Claude Code sign-in.\n"
             "# Remove with `wam alongside --off`, then `wam app update <app>`.\n"
             + yaml.dump(doc, Dumper=_Dumper, sort_keys=False))
@@ -208,7 +247,7 @@ def remove(override: Path) -> bool:
         svc["volumes"] = [v for v in (svc.get("volumes") or []) if v != f"{mark.get('folder')}:{TARGET}"]
         if not svc["volumes"]:
             svc.pop("volumes")
-        if svc.get("user") == mark.get("user"):
+        if mark.get("user") and svc.get("user") == mark.get("user"):
             svc.pop("user")
         if not svc:
             svcs.pop(name)
@@ -222,10 +261,12 @@ def remove(override: Path) -> bool:
 
 
 def ensure(runtipi_root: Path, store: str, app_id: str, provides: list | None, hermes_home: Path,
-           uid: int, gid: int, rootless: bool, cfg: dict) -> dict:
-    """Point one Claude connection app at the host Hermes' Claude login. {state, folder?, changed}."""
-    if not is_consumer(app_id, provides):
-        return {"state": "skipped", "changed": False, "note": "not a Claude connection app"}
+           uid: int, gid: int, rootless: bool, cfg: dict, store_first: bool = False) -> dict:
+    """Point one Claude connection app, or another app on the shared Claude login, at the host Hermes' Claude login.
+    {state, folder?, changed}. `store_first`: read the store's recipe (an update about to apply it)."""
+    engine = is_consumer(app_id, provides)
+    if not engine and not shares_login(runtipi_root, store, app_id, store_first):
+        return {"state": "skipped", "changed": False, "note": "does not use the Claude login"}
     if not uses_claude_subscription(cfg):
         return {"state": "skipped", "changed": False,
                 "note": "the host Hermes does not use a Claude subscription; the app keeps its own sign-in"}
@@ -248,5 +289,9 @@ def ensure(runtipi_root: Path, store: str, app_id: str, provides: list | None, h
     folder = login_dir(hermes_home, uid)
     # The owner's folder must exist before the mount, or the Docker daemon creates it (root-owned on rootful Docker).
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    changed = apply(override, engine_services(recipe_compose(runtipi_root, store, app_id), app_id), folder, engine_user(uid, gid, rootless))
+    recipe = recipe_compose(runtipi_root, store, app_id, store_first)
+    if engine:
+        changed = apply(override, engine_services(recipe, app_id), folder, engine_user(uid, gid, rootless))
+    else:
+        changed = apply(override, login_services(recipe), folder, None)
     return {"state": "ready", "folder": str(folder), "changed": changed}

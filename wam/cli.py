@@ -547,14 +547,8 @@ def install(c: Config, app_id: str, given: dict[str, str] | None = None, wait: b
         write_user_env(c.runtipi_root, app_id, trust_env)
     from . import inbox_tokens   # #804: the app starts with its agent inbox token (user-config app.env)
     inbox_tokens.before_start(c, app_id, prefer="store")
-    if al:   # e.g. Claude: the app must hold the host Hermes' own Claude Code sign-in, not a second one
-        try:
-            for name, r in claude_login_cmd(c, {app_id: rec.get("provides") or []}).get("apps", {}).items():
-                if r.get("state") == "error":
-                    print(f"note: {name} keeps its own Claude sign-in ({r.get('error')}); run `wam alongside`",
-                          file=sys.stderr)
-        except Exception as e:  # noqa: BLE001 - never fail the install for it; `wam alongside` repairs it
-            print(f"note: Claude login not linked ({str(e)[:120]}); run `wam alongside`", file=sys.stderr)
+    if al:   # e.g. Claude or an agent app: it must hold the host Hermes' own Claude Code sign-in, not a second one
+        link_claude_login(c, app_id, rec.get("provides") or [])
     if missing:
         raise SystemExit(f"{app_id} needs: " + "; ".join(missing) + f"\n  e.g. wam install {app_id} --set KEY=VALUE")
     # The app's networks exist and its override is written before its first start, so it never joins the shared
@@ -1650,9 +1644,22 @@ def approve_default_shares(c: Config, rt) -> list[dict]:
     return done
 
 
-def claude_login_cmd(c: Config, apps: dict[str, list]) -> dict:
-    """Alongside: point each installed Claude connection app at the host Hermes' own Claude Code login folder
-    (wam/claude_login.py), so its auto-renew and Connect/Test keep the agent signed in. Never copies a token.
+def link_claude_login(c: Config, app_id: str, provides: list, store_first: bool = False) -> None:
+    """Install/update on an alongside box: the app (Claude, or one that mounts the shared Claude login) gets the
+    host Hermes' own sign-in before it starts. Never fails the install or update; `wam alongside` repairs it."""
+    try:
+        for name, r in claude_login_cmd(c, {app_id: provides}, store_first).get("apps", {}).items():
+            if r.get("state") == "error":
+                print(f"note: {name} keeps its own Claude sign-in ({r.get('error')}); run `wam alongside`",
+                      file=sys.stderr)
+    except Exception as e:  # noqa: BLE001
+        print(f"note: Claude login not linked ({str(e)[:120]}); run `wam alongside`", file=sys.stderr)
+
+
+def claude_login_cmd(c: Config, apps: dict[str, list], store_first: bool = False) -> dict:
+    """Alongside: point each installed Claude connection app, and every other app whose recipe mounts the shared
+    Claude login (an agent app, #1645), at the host Hermes' own Claude Code login folder (wam/claude_login.py), so
+    they all use the one sign-in the app's auto-renew and Connect/Test keep alive. Never copies a token.
     `apps` = app id -> provides. Returns {apps: {id: result}, changed_apps: [...]} (changed apps need an update)."""
     from . import claude_login
     al = alongside.load(c.home)
@@ -1666,13 +1673,14 @@ def claude_login_cmd(c: Config, apps: dict[str, list]) -> dict:
     out: dict = {"apps": {}, "changed_apps": []}
     rootless = None
     for app_id, provides in sorted(apps.items()):
-        if not claude_login.is_consumer(app_id, provides):
+        if not claude_login.is_consumer(app_id, provides) and \
+                not claude_login.shares_login(c.runtipi_root, STORE, app_id, store_first):
             continue
         if rootless is None:
             rootless = alongside.docker_rootless()
         try:
             r = claude_login.ensure(c.runtipi_root, STORE, app_id, provides, hh, int(a["uid"]), int(a["gid"]),
-                                    rootless, cfg)
+                                    rootless, cfg, store_first)
         except (ValueError, OSError) as e:
             r = {"state": "error", "error": str(e)[:200], "changed": False}
         out["apps"][app_id] = {k: v for k, v in r.items() if k != "changed"}
@@ -3907,6 +3915,8 @@ def _app_update(c: "Config", app_id: str, backup: bool = True, timeout: int | No
             print(f"note: trusted hosts not kept for {app} ({str(e)[:120]})", file=sys.stderr)
         from . import inbox_tokens   # #804: a recipe that starts asking for its inbox token gets it now
         inbox_tokens.before_start(c, app, prefer="store")
+        if alongside.load(c.home):   # #1645: a version that starts mounting the Claude login gets the live one
+            link_claude_login(c, app, (registry_apps(c).get(app) or {}).get("provides") or [], store_first=True)
     started_ms = int(time.time() * 1000)
     if timeout is None:
         timeout = update_wait_s(c)
@@ -4034,6 +4044,8 @@ def _backfill_owner_logins(runtipi_root: Path, targets: list[str]) -> None:
             print(f"note: trusted hosts not kept for {app} ({str(e)[:120]})", file=sys.stderr)
         from . import inbox_tokens   # #804
         inbox_tokens.before_start(c, app, prefer="store")
+        if alongside.load(c.home):   # #1645, as app_update
+            link_claude_login(c, app, (registry_apps(c).get(app) or {}).get("provides") or [], store_first=True)
     if any(app in (alongside.LEGACY_BUNDLE, "wizard-agent-service") for app in ids):
         _session_timer_on_update(c)   # wizard-messenger#352: the flag-first/bulk forms skip app_update()
 

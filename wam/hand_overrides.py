@@ -499,7 +499,7 @@ def _strip_wam(doc: dict) -> dict:
         drop = set(WAM_TARGETS) | set((shares or {}).get(name) or [] if isinstance(shares, dict) else [])
         if name in (claude.get("services") or []):
             drop.add("/claude")
-            if s.get("user") == claude.get("user"):
+            if claude.get("user") and s.get("user") == claude.get("user"):
                 s.pop("user")
         vols = _untag(s.get("volumes"))
         if isinstance(vols, list):
