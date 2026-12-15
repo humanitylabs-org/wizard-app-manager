@@ -340,6 +340,20 @@ def test_live_runner_still_reports_installing(tmp_path, monkeypatch):
     assert updates.installing(h) is True and updates.status(h, _base(tmp_path, "0.3.19"))["installing"] is True
     assert json.loads((h / "install-status.json").read_text())["state"] == "running"
     assert (h / "install.lock").exists()
+
+
+def test_status_says_when_the_running_install_started(tmp_path, monkeypatch):
+    # wizard-ux#2956: the shell's update clock counts from the install's own start on every device and reload.
+    import os
+    h = tmp_path / "wos"
+    monkeypatch.setattr(updates, "BOOT_ID", _boot(tmp_path, "same-boot"))
+    _running(h, pid=os.getpid(), boot_id="same-boot", started_at="2026-12-15T06:05:48Z")
+    st = updates.status(h, _base(tmp_path, "0.3.19"))
+    assert st["installing"] is True and st["started_at"] == 1797314748
+    (h / "install-status.json").write_text(json.dumps({"state": "succeeded", "started_at": "2026-12-15T06:05:48Z"}))
+    assert updates.status(h, _base(tmp_path, "0.3.19"))["started_at"] is None
+    _running(h, pid=os.getpid(), boot_id="same-boot", started_at="not a time")
+    assert updates.status(h, _base(tmp_path, "0.3.19"))["started_at"] is None
     _running(h, boot_id="same-boot")                       # no pid recorded: no evidence the runner is gone
     assert updates.installing(h) is True
 
