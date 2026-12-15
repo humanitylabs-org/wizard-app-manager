@@ -314,6 +314,7 @@ def restart(c, urn: str, do_restart, *, reason: str = "restart", home: Path | No
     except CalledOff as e:
         return {"id": urn.split(":", 1)[0], "urn": urn, "action": "restart", "status": "running",
                 "error": f"not restarted: {e}", "graceful": "called_off"}
+    _announce(g.get("origin"), "")
     try:
         res = do_restart()
     except BaseException:
@@ -324,6 +325,17 @@ def restart(c, urn: str, do_restart, *, reason: str = "restart", home: Path | No
                                                                                  if k in ("req", "sleep", "clock")}):
         res["error"] = "the Agent Service did not pass its health check after the restart"
     return res
+
+
+def _announce(origin: str | None, reason: str) -> None:
+    """Tell open apps the Agent Service is about to restart (wizard-os#1650), once the gate let it go. Best effort."""
+    if not origin:
+        return
+    try:
+        from . import restart_notice
+        restart_notice.announce("agent-service", reason, 60, origin=origin)
+    except Exception:  # noqa: BLE001 - a notice never blocks the restart
+        pass
 
 
 def _int(v) -> int | None:
@@ -347,6 +359,8 @@ def update(c, urn: str, do_update, *, backup: bool = True, home: Path | None = N
     except CalledOff as e:
         raise NotUpdated(f"{urn.split(':', 1)[0]} not updated: {e}") from None
     started_ms = int(time.time() * 1000)
+    if was_running:
+        _announce(g.get("origin"), "Update")
     try:
         res = do_update()
     except BaseException:

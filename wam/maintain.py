@@ -580,6 +580,11 @@ def run(home: Path | None = None, runner=subprocess.run, wait: float = 1800, is_
         phone_sync.timer_tick()
     except Exception:  # noqa: BLE001 - never sinks the nightly run
         pass
+    try:   # wizard-os#1650: the shutdown hook that tells open apps the computer is restarting
+        from . import restart_notice
+        restart_notice.ensure_hook(h)
+    except Exception:  # noqa: BLE001 - never sinks the nightly run
+        pass
     try:
         with _lease(h):
             from . import quiet_restart as qr

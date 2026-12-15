@@ -4155,6 +4155,9 @@ def main(argv: list[str] | None = None) -> int:
     if argv and argv[0] == "hermes":
         from .hermes_update import main as hermes_main
         return hermes_main(argv[1:])
+    if argv and argv[0] == "restart-notice":   # wizard-os#1650: tell open apps a restart is coming
+        from .restart_notice import main as restart_notice_main
+        return restart_notice_main(argv[1:])
     if argv and argv[0] == "maintain":
         from .maintain import main as maintain_main
         return maintain_main(argv[1:])

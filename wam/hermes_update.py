@@ -258,7 +258,13 @@ def supervisor(hh: Path, repo: Path) -> dict | None:
     return found[0] if found else None
 
 
-def restart(route: dict) -> None:
+def restart(route: dict, home: Path | None = None) -> None:
+    # Open apps say "Oscar is restarting · Hermes update" instead of failing sends (wizard-os#1650); best effort.
+    try:
+        from . import restart_notice
+        restart_notice.announce("hermes", "Hermes update", 60, home=home)
+    except Exception:  # noqa: BLE001 - a notice never blocks the restart
+        pass
     prefix = ['systemctl'] + (['--user'] if route['scope'] == 'user' else [])
     # The PID recorded before the quiet wait may already have exited. Never signal it blindly.
     pid = _run(*prefix, 'show', route['unit'], '--property=MainPID', '--value')
@@ -266,6 +272,15 @@ def restart(route: dict) -> None:
         os.kill(int(pid), signal.SIGUSR1)
     else:
         _run(*prefix, 'restart', route['unit'])
+
+
+def _notice_over(home: Path | None) -> None:
+    """The Hermes restart is over (or failed for good): take the restart notice down (wizard-os#1650)."""
+    try:
+        from . import restart_notice
+        restart_notice.clear(home=home)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _wait_health(origin: str, version: str, timeout: float) -> None:
@@ -517,8 +532,9 @@ def _update(h: Path, base: str | None, dry_run: bool, wait_quiet: float, health_
         _run(repo / 'venv/bin/python', '-c', 'import hermes_cli.main, gateway.run, run_agent, hermes_state',
              cwd=repo, env={**os.environ, 'HERMES_HOME': str(hh)})
         save('running', 'Restarting Hermes and checking the target version.')
-        restart(route)
+        restart(route, h)
         _wait_health(st['origin'], st['target_tag'], health_timeout)
+        _notice_over(h)
         if _git(repo, 'rev-parse', 'HEAD') != st['target_commit']:
             raise RuntimeError('Hermes checkout moved during the update.')
         _clear_drain(hh, out['run_id'])
@@ -547,11 +563,13 @@ def _update(h: Path, base: str | None, dry_run: bool, wait_quiet: float, health_
             _installer(repo, 'install', '--no-deps', '-r', requirements)
             _installer(repo, 'install', '--no-deps', '-e', '.')
             # Reuse the pinned service identity even if it is now inactive after a failed boot.
-            restart(route)
+            restart(route, h)
             _wait_health(st['origin'], st['running_version'], health_timeout)
+            _notice_over(h)
             _clear_drain(hh, out['run_id'])
             return save('rolled_back', f'The update failed ({error}); the old /health version is verified.')
         except Exception as rollback_error:
+            _notice_over(h)
             return save('rollback_failed', f'The update failed ({error}); rollback failed ({rollback_error}). Keep the backup at {out["backup"]}.')
 
 
