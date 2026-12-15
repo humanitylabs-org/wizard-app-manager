@@ -19,6 +19,11 @@ def safe_step(fn, *args, **kwargs):
         return {"state": "error", "reason": str(exc)[-600:]}
 
 
+def _announce_reboot(home: Path) -> dict:
+    from . import restart_notice
+    return restart_notice.announce("system", "System update", 120, home=home)
+
+
 def reconcile(home: Path, snapshot: dict | None = None) -> dict:
     from . import maintain as m
     path = home / "maintenance/reboot.json"
@@ -118,6 +123,9 @@ def run(home: Path, os_result: dict, runner, wait: float, is_busy, sleep) -> dic
                     return {"state": "error", "reason": "Cannot persist reboot intent without a boot ID."}
                 m._save(home / "maintenance/reboot.json", rec)
                 reasons = probe()
+                if not reasons:
+                    # Open apps say "Oscar is restarting · System update" while the box is gone (wizard-os#1650).
+                    safe_step(_announce_reboot, home)
                 res = {"state": "deferred", "reason": " ".join(reasons)} if reasons else m.call_helper(["reboot"], runner)
                 rec.update(res)
                 m._save(home / "maintenance/reboot.json", rec)
