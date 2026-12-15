@@ -139,7 +139,9 @@ def test_apply_an_owner_stopped_app_stays_stopped_and_the_notice_says_so(tmp_pat
     assert [d["id"] for d in out["updated"]] == ["wizard-calendar"] and not rolled
     assert out["updated"][0]["left_stopped"] and out["updated"][0]["status"] == "stopped"
     assert "Calendar (0.3.30), left stopped as you had it" in out["message"]
-    assert "left stopped as you had it" in sent[0][1]
+    # #1618: a clean update (nothing rolled back, failed or waiting for the owner) sends no Notifications item any
+    # more; the success message is still built and kept in history, just not sent.
+    assert sent == []
 
 
 def test_rollback_of_a_half_running_app_may_end_as_runtipi_recorded_it(monkeypatch):
