@@ -1,7 +1,7 @@
 """App feature switches in the box's one switch catalog (wizard.app-switches/1; Miguel, 10 Nov 2026).
 
-Every new feature, in WizardOS core or in any installed app, ships behind a switch that is off by default and is
-flipped with one click from the WizardOS Tracker's Try it toggle. Core switches are the shell's tweaks
+A change ships on for everyone with no switch unless it needs one (DECISIONS 119); a switch that exists states its
+`reason` (REASONS), is off by default and is flipped with one click from the WizardOS Tracker's Try it toggle. Core switches are the shell's tweaks
 (feature_switches.py). This module adds the switches of every installed app that implements the app-switch contract
 (wizard-os docs/APP_SWITCHES.md), so `feature_switches.listing()` serves ONE catalog and the Tracker reads one place.
 

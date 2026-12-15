@@ -377,7 +377,6 @@ def _channel(home: Path | None) -> str:
 def _app_rows(home, app_rows):
     if app_rows is not None:
         return app_rows
-    from . import app_switches
     try:
         return app_switches.listing(home)
     except Exception as e:                      # noqa: BLE001 - an app never takes the core catalog down
@@ -437,7 +436,6 @@ def set_switch(tid: str, on: bool, home: Path | None = None, fetch=_get, pages: 
     """Turn one feature switch on or off for this box (every device of the owner follows within ~30 s).
     `<app id>:<switch id>` flips that app's own switch in the app, as the owner."""
     if isinstance(tid, str) and ":" in tid:
-        from . import app_switches
         try:
             row = app_switches.set_switch(tid, on, home, origin=origin)
         except app_switches.AppSwitchError as e:
