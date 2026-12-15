@@ -49,6 +49,15 @@ FULL_ID = re.compile(r"([a-z0-9][a-z0-9-]{0,62}):([a-z0-9][a-z0-9-]{0,63})")
 ISSUE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}#\d{1,7}")
 PATH = re.compile(r"/[A-Za-z0-9._~/-]{0,120}")
 TIMEOUT = 4.0
+# Why a switch exists (DECISIONS #119): a change ships on for everyone with no switch unless it could break things for
+# other owners (experimental), some owners would reasonably not want it (preference), or it sends personal data off the
+# box (personal-data, #118). Every switch states one; a row without a valid one says `reason: None`.
+REASONS = ("experimental", "preference", "personal-data")
+
+
+def reason(raw) -> str | None:
+    """The switch's DECISIONS #119 reason, None when missing or not one of REASONS."""
+    return raw if isinstance(raw, str) and raw in REASONS else None
 
 
 class AppSwitchError(RuntimeError):
@@ -192,6 +201,11 @@ def missing(home=None) -> list[dict]:
     return out
 
 
+def no_reason(rows: list[dict]) -> list[dict]:
+    """App switch rows that state no DECISIONS #119 reason (`wam check --installed` warns; old apps are grandfathered)."""
+    return [r for r in rows if r.get("kind") == "app" and r.get("reason") is None]
+
+
 def proof_key(home: Path, app_id: str) -> bytes | None:
     """The app's owner-proof key: the platform edge key, else a box's adopted hand-built one."""
     from . import owner_proof
@@ -276,6 +290,7 @@ def _rows(app: dict, j: dict) -> list[dict]:
                     "switch": s["id"], "name": str(s.get("name") or s["id"])[:120],
                     "description": str(s.get("description") or "")[:600], "author": app["id"],
                     "on": s.get("on") is True, "default": s.get("default") is True, "issues": issues, "locked": False,
+                    "reason": reason(s.get("reason")),
                     # optional feedback fields (Try new features): only from apps that keep them
                     **({"tried": s["tried"] is True} if "tried" in s else {}),
                     **({"vote": s["vote"] if s["vote"] in ("up", "down") else None} if "vote" in s else {})})

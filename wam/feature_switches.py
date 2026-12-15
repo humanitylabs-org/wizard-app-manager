@@ -31,7 +31,8 @@ Both HTTP routes: GET -> listing(); POST {"id": "<author>/<id>", "on": true|fals
 One catalog for core AND apps (Miguel, 10 Nov 2026): listing() also carries the switches of every installed app that
 implements wizard.app-switches/1 (app_switches.py; ids `<app id>:<switch id>`, `kind: "app"`, each with the `issues`
 it delivers), and set_switch() flips those in the app, server-side with the owner's proof. Core rows say `kind: "core"`
-and carry `issues` from their manifest when it names them. `apps` lists each switch-declaring app and whether it
+and carry `issues` from their manifest when it names them. Every row carries `reason` (DECISIONS #119:
+experimental | preference | personal-data, app_switches.REASONS), None when its manifest or app states none. `apps` lists each switch-declaring app and whether it
 answered.
 """
 from __future__ import annotations
@@ -45,7 +46,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import browser_boundary
+from . import app_switches, browser_boundary
 
 STORE_PATH = "_feature-switches"     # under /wizard-os-home/store-install/ (StoreHandler)
 ID = re.compile(r"[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9-]*")
@@ -271,7 +272,7 @@ def catalog(home: Path | None = None, fetch=_get) -> list[dict]:
         filed_by = m.get("filed_by").strip()[:60] if isinstance(m.get("filed_by"), str) else ""
         out.append({"id": tid, "name": str(m.get("name") or tid)[:120], "description": str(m.get("description") or "")[:600],
                     "author": tid.split("/")[0], "filed_by": filed_by, "kind": "core", "issues": issues,
-                    "setting": _setting(m)})
+                    "setting": _setting(m), "reason": app_switches.reason(m.get("reason"))})
     return sorted(out, key=lambda t: (t["name"].lower(), t["id"]))
 
 
