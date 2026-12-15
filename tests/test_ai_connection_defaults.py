@@ -282,7 +282,7 @@ def test_takes_over_a_hand_bind_and_keeps_the_agent_services_own_lines(alongside
     ovp = rt / "user-config" / "wizardapps" / "agent-philosopher" / "docker-compose.yml"
     ovp.parent.mkdir(parents=True)
     ovp.write_text("services:\n  agent-philosopher:\n    volumes:\n    - /srv/agents/philosopher/home:/opt/data\n"
-                   "    - /home/telos/.claude:/claude\n    environment:\n      HERMES_UID: '1001'\n")
+                   "    - /srv/owner/.claude:/claude\n    environment:\n      HERMES_UID: '1001'\n")
     cli.claude_login_cmd(c, {"agent-philosopher": []})
     svc = yaml.safe_load(ovp.read_text())["services"]["agent-philosopher"]
     assert svc["volumes"] == ["/srv/agents/philosopher/home:/opt/data", f"{login}:/claude"]   # one /claude bind
