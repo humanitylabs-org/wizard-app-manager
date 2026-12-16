@@ -169,6 +169,36 @@ def _permissions(w: dict) -> list[str]:
     return [p for p in BROWSER_PERMISSIONS if p in {v for v in value if isinstance(v, str)}]
 
 
+# Other sites' links an app opens itself (wizard-os spec/WIZARD_MD.md "Links the app opens", wizard-ux#3037). The
+# shell's switch wizard/app-links decides whether a declaration is used; apps.json only carries the cleaned list.
+_LINK_MATCH = re.compile(r"^https?://(?:[a-z0-9-]+\.)*[a-z0-9-]+(?::[0-9]{1,5})?/[A-Za-z0-9\-._~%!$&'()*+,;=:@/]*$")
+_LINK_OPEN = re.compile(r"^/(?!/)[^\s\\]*$")
+
+
+def _opens_links(w: dict) -> list[dict]:
+    """wizard.md `opens_links` reduced to well-formed `{match, open}` entries (at most 16). A malformed entry is
+    dropped here, never the app: `match` is an http(s) link pattern with one exact host and `*` only in the path,
+    `open` an address inside the app's own view (starts with one `/`, no `..` segment), each at most 200 characters."""
+    value = w.get("opens_links") if isinstance(w, dict) else None
+    if not isinstance(value, list):
+        return []
+    out = []
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        match, target = item.get("match"), item.get("open")
+        if not (isinstance(match, str) and isinstance(target, str) and len(match) <= 200 and len(target) <= 200):
+            continue
+        if not _LINK_MATCH.match(match) or not _LINK_OPEN.match(target):
+            continue
+        if ".." in target.split("?", 1)[0].split("#", 1)[0].split("/"):
+            continue
+        out.append({"match": match, "open": target})
+        if len(out) == 16:
+            break
+    return out
+
+
 def _owner_proof(w: dict) -> dict | None:
     from . import owner_proof
     try:
@@ -223,6 +253,8 @@ def build(installed: list[dict], store: str, host: str, runtipi_root: Path, *, o
             **({"home_screen": pins} if pins else {}),
             # Declared browser permissions (today only geolocation): the shell lets this app's frame ask for them.
             **({"permissions": perms} if (perms := _permissions(w)) else {}),
+            # Other sites' links the app opens itself (wizard-ux#3037): the shell opens a matching tapped link here.
+            **({"opens_links": links} if (links := _opens_links(w)) else {}),
             # Earlier ids the app declares (wizard.md renamed_from): the shell keeps a home-screen pin or link made under
             # an old id opening this app after `wam app-rename` (wizard-ux issue 1471).
             **({"renamed_from": old_ids} if (old_ids := [x for x in renamed_from(w) if x != name]) else {}),
