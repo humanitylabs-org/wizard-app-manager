@@ -40,12 +40,33 @@ const downloadBundle = async (url: string, dest: string) => {
 
 // Full git object verification, not an archive filename/header claiming a SHA.
 // A fetch outage permits fallback; an integrity mismatch never does.
-export const fetchPinnedCommit = async (url: string, commit: string, dest: string, mirror = SOURCE_MIRROR) => {
-  if (!/^https:\/\//.test(url)) throw new Error('refusing non-https source');
+// wizard-tinfoil#53: a box that can't reach GitHub for a moment used to fail the update at once with the mirror's
+// "curator bundle unavailable" (the mirror holds only default apps), hiding GitHub's own error. GitHub gets a second
+// try first, and when both fail the error names the download, so `wam` retries it next hour (cli.download_dropped).
+export const ORIGIN_RETRY_MS = 5000;
+export const SOURCE_DOWNLOAD_FAILED = "the new version's source could not be downloaded";
+const lastLine = (e: unknown) => {
+  const err = e as { stderr?: unknown; message?: unknown };
+  const text = `${typeof err?.stderr === 'string' && err.stderr.trim() ? err.stderr : String(err?.message ?? e)}`;
+  const lines = text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  return (lines[lines.length - 1] ?? 'no reason given').slice(0, 200);
+};
+
+export const fetchPinnedCommit = async (url: string, commit: string, dest: string, mirror = SOURCE_MIRROR, retryMs = ORIGIN_RETRY_MS) => {
+  if (!url.startsWith('https://')) throw new Error('refusing non-https source');
   if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error('expected exact 40-hex commit');
   const repo = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(url)?.[1];
-  const git = async (...args: string[]) => (await exec('git', ['-c', 'advice.detachedHead=false', '-c', `safe.directory=${dest}`, ...args],
-    { cwd: dest, timeout: 180000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })).stdout.trim();
+  const git = async (...args: string[]) =>
+    (
+      await exec('git', ['-c', 'advice.detachedHead=false', '-c', `safe.directory=${dest}`, ...args], {
+        cwd: dest,
+        timeout: 180000,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+      })
+    ).stdout.trim();
   const init = async () => {
     await fs.rm(dest, { recursive: true, force: true });
     await fs.mkdir(dest, { recursive: true });
@@ -53,8 +74,18 @@ export const fetchPinnedCommit = async (url: string, commit: string, dest: strin
   };
   await init();
   let used = url;
-  try { await git('fetch', '-q', '--depth', '1', url, commit); }
-  catch (originError) {
+  const fromOrigin = async () => {
+    try {
+      await git('fetch', '-q', '--depth', '1', url, commit);
+    } catch {
+      await new Promise((r) => setTimeout(r, retryMs));
+      await init();
+      await git('fetch', '-q', '--depth', '1', url, commit);
+    }
+  };
+  try {
+    await fromOrigin();
+  } catch (originError) {
     if (!repo) throw originError;
     await init();
     const bundle = path.join(dest, '.git', 'curator.bundle');
@@ -62,7 +93,14 @@ export const fetchPinnedCommit = async (url: string, commit: string, dest: strin
     try {
       await downloadBundle(mirrorUrl, bundle);
       await git('fetch', '-q', bundle, sourceRef(repo, commit));
-    } finally { await fs.rm(bundle, { force: true }); }
+    } catch (mirrorError) {
+      throw new Error(
+        `${SOURCE_DOWNLOAD_FAILED} from GitHub (${repo} ${commit.slice(0, 12)}: ${lastLine(originError)}); ` +
+          `no copy on the WizardOS mirror either (${lastLine(mirrorError)})`,
+      );
+    } finally {
+      await fs.rm(bundle, { force: true });
+    }
     used = mirrorUrl;
   }
   await git('checkout', '-q', 'FETCH_HEAD');
@@ -79,14 +117,27 @@ export const imageRef = (image: string) => {
   const digest = /^[^\s@$]+@sha256:([0-9a-f]{64})$/.exec(image)?.[1];
   return digest ? `${IMAGE_MIRROR}:curator-sha256-${digest}@sha256:${digest}` : undefined;
 };
-export const resolveImages = async (compose: { services?: Record<string, Record<string, unknown>> }, probe = async (image: string) => {
-  try { await exec('docker', ['image', 'inspect', image], { timeout: 15000 }); return true; } catch { /* registry-only below */ }
-  try { await exec('docker', ['manifest', 'inspect', image], { timeout: 45000 }); return true; } catch { return false; }
-}) => {
+export const resolveImages = async (
+  compose: { services?: Record<string, Record<string, unknown>> },
+  probe = async (image: string) => {
+    try {
+      await exec('docker', ['image', 'inspect', image], { timeout: 15000 });
+      return true;
+    } catch {
+      /* registry-only below */
+    }
+    try {
+      await exec('docker', ['manifest', 'inspect', image], { timeout: 45000 });
+      return true;
+    } catch {
+      return false;
+    }
+  },
+) => {
   for (const service of Object.values(compose.services ?? {})) {
     const image = typeof service.image === 'string' ? service.image.replace(/\$\{[A-Z_][A-Z_0-9]*:-([^}]+)\}/g, '$1') : service.image;
     const mirror = typeof image === 'string' && !service.build ? imageRef(image) : undefined;
-    if (mirror && !(await probe(image as string)) && await probe(mirror))
+    if (mirror && !(await probe(image as string)) && (await probe(mirror)))
       service.image = (service.image as string).replace(image as string, mirror);
   }
 };

@@ -38,6 +38,20 @@ def test_download_dropped_knows_network_drops_mid_pull_only():
         assert not cli.download_dropped(msg), msg
 
 
+# wizard-tinfoil#53: the box could not download Tinfoil's new source from GitHub for a moment and the mirror (default
+# apps only) had no copy; the fork's error (curator-mirrors.ts SOURCE_DOWNLOAD_FAILED) is a dropped download too.
+SOURCE_MSG = ("the new version's source could not be downloaded from GitHub (humanitylabs-org/wizard-tinfoil "
+              "231158ec2f85: fatal: unable to access 'https://github.com/humanitylabs-org/wizard-tinfoil/': Failed to "
+              "connect to github.com port 443 after 3 ms: Couldn't connect to server); no copy on the WizardOS mirror "
+              "either (curator bundle unavailable)")
+
+
+def test_a_source_download_that_failed_is_a_dropped_download():
+    assert cli.download_dropped(SOURCE_MSG)
+    assert not cli.download_dropped("curator bundle unavailable")   # older fork images keep the old, vague message
+    assert not cli.download_dropped(SOURCE_MSG + ". Recovery failed; the previous app files are retained")
+
+
 class Clock:
     def __init__(self):
         self.slept = []
@@ -110,6 +124,13 @@ def test_a_download_that_drops_twice_is_reported_as_a_dropped_download(tmp_path,
     assert out["error"].startswith("Runtipi did not update messenger: downloading the new version dropped twice (")
     assert out["error"].endswith("; the installed version was kept")
 
+
+def test_a_source_download_that_failed_twice_is_a_dropped_download(tmp_path, monkeypatch):
+    # wizard-tinfoil#53: retried once now and, as `download_dropped`, next hour by apply (no week-long hold, no report)
+    rt, calls = _rt(5, message=SOURCE_MSG)
+    out, _ = _update(tmp_path, monkeypatch, rt)
+    assert calls["update"] == 2 and out["download_dropped"] is True and out["version"] == 406
+    assert "source could not be downloaded from GitHub" in out["error"]
 
 def test_a_drop_that_left_the_app_stopped_is_not_asked_again(tmp_path, monkeypatch):
     # Runtipi's recovery failed and it recorded the app `stopped` (Codex P2): no retry, not a harmless drop
