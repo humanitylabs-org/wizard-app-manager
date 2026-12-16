@@ -459,8 +459,8 @@ def test_heads_up_and_not_tonight_on_a_host_run_box(tmp_path, monkeypatch):
     assert not (h / updates.HOST_HEADSUP).exists()
 
 
-def test_not_now_on_for_testers_says_when_the_mac_tries_again(tmp_path, monkeypatch):
-    """For testers updates at any hour on a Mac, so the answer to the heads-up is Not now (a few hours), not tonight."""
+def test_not_tonight_on_every_channel_says_when_the_mac_tries_again(tmp_path, monkeypatch):
+    """For testers waits for the night on a Mac too (wizard-os#1672), so its answer is Not tonight like everyone's."""
     import time as _t
     h = tmp_path / "wos"
     monkeypatch.setattr(updates, "HOST_UPDATES", tmp_path / "updates-by-host")
@@ -469,7 +469,7 @@ def test_not_now_on_for_testers_says_when_the_mac_tries_again(tmp_path, monkeypa
     assert updates.postpone_host(h)["note"].startswith("Not tonight.")
     (h / "updates.json").write_text(json.dumps({"mode": "auto", "channel": "latest"}))
     res = updates.postpone_host(h)
-    assert res["note"].startswith(f"Not now. WizardOS tries again in {updates.TESTER_POSTPONE_HOURS} hours")
+    assert res["note"].startswith("Not tonight. WizardOS tries again tomorrow night")
     assert json.loads((h / updates.HOST_POSTPONE).read_text())["at"]
 
 
