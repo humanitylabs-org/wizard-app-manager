@@ -141,7 +141,7 @@ def _store_path(box, monkeypatch, states):
                                                                     "install": {"commit": PIN}})
     monkeypatch.setattr(cli, "installed_ids", lambda rt: {"photos"})
     monkeypatch.setattr(private, "prepare", lambda *a, **k: {"id": "photos"})
-    monkeypatch.setattr(cli, "app_update", lambda c, a: _crashing_update(box)())
+    monkeypatch.setattr(cli, "app_update", lambda c, a, **kw: _crashing_update(box)())
     monkeypatch.setattr(cli, "write_registry", lambda c: None)
     monkeypatch.setattr(si, "_links", lambda c: None)
     from wam import store_remove
@@ -168,7 +168,7 @@ def test_store_update_post_of_a_crashing_version_ends_failed_and_rolled_back(box
     # the next Store tap of that same version is refused before anything changes, unless forced
     si._jobs.clear()
     calls = []
-    monkeypatch.setattr(cli, "app_update", lambda c, a: calls.append(a) or _crashing_update(box)())
+    monkeypatch.setattr(cli, "app_update", lambda c, a, **kw: calls.append(a) or _crashing_update(box)())
     code, job = si.start(box.c, "photos", lambda c_, a: sel.execute(c_, a, selection), lambda: {"photos"},
                          selection=selection)
     job = _wait(job, "installing")

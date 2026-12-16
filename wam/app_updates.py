@@ -1058,6 +1058,13 @@ def reconcile_settings(c, rt, app_id: str) -> list[str]:
     return []
 
 
+def settings_step(c, app_id: str):
+    """`settings=` for cli.app_update on paths that start one app's update (Store Update, agent builds,
+    `wam app update <id>`): the same reconcile_settings the hourly run uses, so a version that newly requires a
+    setting gets it filled instead of Runtipi's "Variable ... is required" (#1655)."""
+    return lambda rt, urn: reconcile_settings(c, rt, app_id.split(":", 1)[0])
+
+
 def _notify(c, title: str, message: str, priority: str = "default", required: bool = False, link: str = "") -> bool:
     """Best effort: one line in the owner's Notifications inbox when that app is installed. True when it was taken
     (`required`: a JSON-RPC error counts as not delivered, so the caller can try again later)."""

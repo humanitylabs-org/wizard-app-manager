@@ -82,7 +82,7 @@ def test_owner_private_moves_to_standard_in_same_owner(box, monkeypatch, operati
     monkeypatch.setattr(cli, 'write_registry', lambda c: None)
     sel = ss.resolve(c, APP, body(commit, operation=operation))
     assert ss.execute(c, APP, sel)['status'] == 'running'
-    assert calls == [(APP, {})]   # native backup-first update, no uninstall
+    assert [(a, sorted(k)) for a, k in calls] == [(APP, ['settings'])]   # native backup-first update, no uninstall
     for tree in (c.runtipi_root / 'apps' / cli.STORE / APP, c.runtipi_root / 'repos' / cli.STORE / 'apps' / APP):
         ident = json.loads((tree / '.wizard-source').read_text())
         assert (ident['repo'], ident['source']) == (PUBLIC, 'standard')
