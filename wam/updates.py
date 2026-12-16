@@ -1,4 +1,4 @@
-"""Owner-chosen updates: Ask me (default) or Automatic, on the stable (default) or latest channel.
+"""Owner-chosen updates: Ask me (default), Automatic or Off, on the stable (default) or latest channel.
 
 A box updates the way it always has: re-running the installer moves it to the release its channel names, in the
 mode the box already has (get.sh). Two channels (James, 21 Oct 2026):
@@ -17,11 +17,12 @@ installer:
 - a channel, saved in ~/.wizard-os/updates.json as "channel" (default "stable");
 - a choice, saved in ~/.wizard-os/updates.json: "ask" (the default for every box whose owner never chose:
   nothing runs by itself, the shell shows "Update available") or "auto" (the nightly run applies the channel's
-  new release). An explicit choice is always kept; the installer never writes updates.json.
-- Overnight in the owner's time on every channel (wizard-os#1672): a 10-minute timer (NIGHT_UNIT, `wam updates
-  --night-tick`) installs only between about 1 and 5 a.m. in the owner's timezone, after Wizard has been quiet for a
-  while; Ask me installs only the night the owner answered Tonight. The For testers half-hourly timer (#1247) is
-  gone; a host-run box (Wizard for Mac) gets neither, its host decides.
+  new release) or "off" (never checks or asks; Check for updates and Install now still work by hand, wizard-os#1672).
+  An explicit choice is always kept; the installer never writes updates.json.
+- Overnight in the owner's time on every channel (wizard-os#1672): a 30-minute timer (NIGHT_UNIT, `wam updates
+  --night-tick`) installs only between 1 and 5 a.m. in the owner's timezone, once nothing is running and Wizard has
+  been quiet for 30 minutes; Ask me installs only the night the owner answered Tonight. The For testers half-hourly
+  timer (#1247) is gone; a host-run box (Wizard for Mac) gets neither, its host decides.
 
 Applying = the documented agent-safe detached rerun (`os.sh | bash -s start`). The one exception is a release that
 moves ONLY the Wizard UX shell's pins on an alongside box that read back cleanly: wam/quick_update.py swaps that one
@@ -49,7 +50,7 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
-MODES = ("ask", "auto")
+MODES = ("ask", "auto", "off")   # off: never checks or asks; Check for updates / Install now by hand (#1672)
 DEFAULT_MODE = "ask"          # nothing installs unless the owner chose Automatic (James, alpha); an explicit "auto" is kept
 CHANNELS = ("stable", "latest")
 DEFAULT_CHANNEL = "stable"    # tested releases only; "latest" is the testers' opt-in
@@ -80,10 +81,10 @@ def installer_script(env: str = "", url: str | None = None) -> str:
             f'{env}bash -s start < "$t"')
 UNIT = "wizard-os-update"
 TESTER_UNIT = "wizard-os-update-testers"   # retired (wizard-os#1672): removed wherever it is still installed
-NIGHT_UNIT = "wizard-os-update-night"      # every 10 min; installs only overnight in the owner's time (#1672)
-NIGHT_FROM, NIGHT_TO = 1, 5   # the overnight window, owner's local hours [1, 5): about 1-5 a.m. (wizard-os#1672)
-QUIET_MINUTES = 20            # Wizard idle this long inside the window before an overnight install starts
-KEPT = ("timezone", "tonight", "later")   # updates.json keys kept beside mode/channel (#1672)
+NIGHT_UNIT = "wizard-os-update-night"      # every 30 min; installs only overnight in the owner's time (#1672)
+NIGHT_FROM, NIGHT_TO = 1, 5   # the overnight window, owner's local hours [1, 5): 1-5 a.m. (wizard-os#1672)
+QUIET_MINUTES = 30            # no message, use or run this long before an overnight install starts (#1672)
+KEPT = ("timezone", "tonight", "skip", "asked")   # updates.json keys kept beside mode/channel (#1672)
 VERSION = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+-]{0,40}")
 CACHE_SECONDS = 600           # a shell polling for "Update available" stays cheap (one fetch per ~10 minutes)
 MISS_SECONDS = 60             # an unreachable stable pointer is retried sooner
@@ -147,8 +148,10 @@ def installed(home: Path | None = None) -> str | None:
     return rel if isinstance(rel, str) and VERSION.fullmatch(rel) else None
 
 
-def _pointer(base: str, name: str, timeout: float, fresh: bool, now) -> str | None:
+def _pointer(base: str, name: str, timeout: float, fresh: bool, now, cached: bool = False) -> str | None:
     hit = _latest.get((base, name))
+    if cached and not fresh:   # Off (#1672): never fetch by itself; what the owner's last Check for updates read
+        return hit[1] if hit else None
     if hit and not fresh and now() - hit[0] < (CACHE_SECONDS if hit[1] else MISS_SECONDS):
         return hit[1]
     try:
@@ -162,14 +165,14 @@ def _pointer(base: str, name: str, timeout: float, fresh: bool, now) -> str | No
 
 
 def latest(base: str | None = None, timeout: float = 10, fresh: bool = False, now=time.monotonic,
-           chan: str = "stable") -> str | None:
+           chan: str = "stable", cached: bool = False) -> str | None:
     """The release a channel pointer (`releases/stable` or `releases/latest`) names, cached ~10 minutes (`fresh`
     skips the cache: apply / the timer). A mirror without a `latest` pointer yet serves latest-channel boxes stable."""
     base = (base or os.environ.get("WIZARD_RELEASE_BASE") or RELEASE_BASE).rstrip("/")
-    stable = _pointer(base, "stable", timeout, fresh, now)
+    stable = _pointer(base, "stable", timeout, fresh, now, cached)
     if chan != "latest":
         return stable
-    newest = _pointer(base, "latest", timeout, fresh, now)
+    newest = _pointer(base, "latest", timeout, fresh, now, cached)
     if not newest:
         return stable
     return newest if not stable or _key(newest) >= _key(stable) else stable   # latest never trails stable
@@ -553,8 +556,9 @@ def status(home: Path | None = None, base: str | None = None, fresh: bool = Fals
     from . import hermes_behind, hermes_promotion
     run = install_state(home)
     chan = channel(home)
-    have, want = installed(home), latest(base, fresh=fresh, chan=chan)
-    stable = want if chan == "stable" else latest(base, chan="stable")
+    off = mode(home) == "off"   # Off never checks by itself: only Check for updates (fresh) reads the pointers
+    have, want = installed(home), latest(base, fresh=fresh, chan=chan, cached=off)
+    stable = want if chan == "stable" else latest(base, chan="stable", cached=off)
     retry = _retry_target(home, run, have)
     # A failed/interrupted target is retried only while the channel has nothing newer: a fixed newer
     # release supersedes it (otherwise a bad release could never be replaced on this box).
@@ -588,8 +592,11 @@ def status(home: Path | None = None, base: str | None = None, fresh: bool = Fals
             # or "host" (the Mac starts it). Settings words its line from this.
             "auto_installs": "host" if by_host() else "tonight",
             # The overnight window in the owner's time, and the Ask me answers that still stand (wizard-os#1672):
-            # {from, to, zone, zone_source, tonight, later}.
+            # {from, to, zone, zone_source, quiet_minutes, check_minutes, tonight, skip, asked_today}.
             "night": night_status(home),
+            # Ask me's prompt (wizard-os#1672): show it, for the newest release, at most once a day; never on
+            # Automatic or Off, never after Tonight or Skip of this release, never twice in one day.
+            "prompt": prompt_status(home, want, newer and not failed and run != "running"),
             # The host starts Automatic updates (Wizard for Mac, after its disk copy), not this box's own timer.
             "by_host": by_host(), "host_pending": host_pending(home), "host_headsup": host_headsup(home),
             # How the last install read back: "pinned" (exactly the release) or "drift" (installed, but something
@@ -938,12 +945,15 @@ def tester_tick(home: Path | None = None, base: str | None = None, runner=subpro
 
 
 # ---- Overnight, in the owner's time (wizard-os#1672) ----
-# Automatic means the same on every channel, For testers included: an update installs only overnight (NIGHT_FROM to
-# NIGHT_TO, about 1-5 a.m.) in the owner's own timezone, after Wizard has been quiet for QUIET_MINUTES and while no
-# chat, job or helper the update would stop is running; with no quiet moment it waits for the next night. Ask me
-# installs nothing by itself, except the night the owner tapped Tonight: that one approval covers every release that
-# comes out before it, and the night installs the newest one. Later keeps the prompt away until the next morning.
-# The owner's timezone: settings.json clock.timezone (set at setup), else the one a device sent, else the box clock.
+# Automatic means the same on every channel, For testers included: the box checks every 30 minutes between NIGHT_FROM
+# and NIGHT_TO (1-5 a.m.) in the owner's own timezone, and installs the newest release only when Wizard is quiet:
+# no chat reply, helper, scheduled job or background command running, AND no message or use of Wizard for
+# QUIET_MINUTES (a reply that just finished while the owner still reads it is not quiet). Not quiet: it tries again
+# 30 minutes later; no quiet check all night: it waits for the next night. Ask me installs nothing by itself, except
+# the night the owner tapped Tonight (the same rules, that one night). Its prompt offers Install now, Tonight and
+# Skip, at most once a day and always for the newest release; Skip skips that release, the next one asks again.
+# Off never checks or asks. The owner's timezone: settings.json clock.timezone (set at setup), else the one a device
+# sent, else the box clock.
 
 
 def _zone(name):
@@ -986,24 +996,57 @@ def in_night(home: Path | None = None, now: float | None = None) -> bool:
 
 
 def _answer(home: Path | None, key: str, now: float | None) -> bool:
-    """Tonight / Later still stands: it was given for the night that is coming (or running) now."""
+    """Tonight still stands: it was given for the night that is coming (or running) now."""
     a = _settings(home).get(key)
     return isinstance(a, dict) and a.get("night") == _night_of(_local(home, now))
 
 
+def _skipped(home: Path | None) -> str | None:
+    v = _settings(home).get("skip")
+    v = v.get("version") if isinstance(v, dict) else None
+    return v if isinstance(v, str) and VERSION.fullmatch(v) else None
+
+
+def _asked_today(home: Path | None, now: float | None) -> bool:
+    """The owner answered the prompt (Install now, Tonight or Skip) earlier on his own local day: no second prompt."""
+    a = _settings(home).get("asked")
+    return isinstance(a, dict) and a.get("day") == _local(home, now).date().isoformat()
+
+
 def night_status(home: Path | None = None, now: float | None = None) -> dict:
     zone, source = owner_zone(home)
-    return {"from": NIGHT_FROM, "to": NIGHT_TO, "zone": zone, "zone_source": source,
-            "tonight": _answer(home, "tonight", now), "later": _answer(home, "later", now)}
+    asked = _asked_today(home, now)
+    return {"from": NIGHT_FROM, "to": NIGHT_TO, "zone": zone, "zone_source": source, "quiet_minutes": QUIET_MINUTES,
+            "check_minutes": 30, "tonight": mode(home) == "ask" and _answer(home, "tonight", now),
+            "skip": _skipped(home), "asked_today": asked,
+            "later": asked}   # shells from before Skip read `later` as "no prompt today"
 
 
-def answer(what: str, home: Path | None = None, now: float | None = None) -> dict:
-    """The Ask me prompt's Tonight (install overnight, the newest release then) or Later (ask again tomorrow)."""
-    if what not in ("tonight", "later"):
-        raise ValueError("answer is tonight or later")
+def prompt_status(home: Path | None, version: str | None, available: bool, now: float | None = None) -> dict:
+    """Whether Ask me shows its Install now / Tonight / Skip prompt now, and for which (the newest) release."""
+    show = bool(available and version and mode(home) == "ask" and not _answer(home, "tonight", now)
+                and _skipped(home) != version and not _asked_today(home, now))
+    return {"show": show, "version": version if available else None}
+
+
+def answer(what: str, home: Path | None = None, now: float | None = None, version: str | None = None) -> dict:
+    """The Ask me prompt's answer: Tonight (install overnight, the newest release then), Skip (this release; the
+    next one asks again) or Install now (`apply`, recorded only so the day's prompt is used up). Each one uses up
+    today's prompt. `later` (older shells) is Skip."""
+    what = "skip" if what == "later" else what
+    if what not in ("tonight", "skip", "apply"):
+        raise ValueError("answer is tonight, skip or apply")
     t = time.time() if now is None else now
-    _save(home, **{what: {"night": _night_of(_local(home, t)),
-                          "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))}})
+    at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+    changes: dict = {"asked": {"day": _local(home, t).date().isoformat(), "at": at}}
+    if what == "tonight":
+        changes["tonight"] = {"night": _night_of(_local(home, t)), "at": at}
+    elif what == "skip":
+        v = version if isinstance(version, str) and VERSION.fullmatch(version) else None
+        v = v or (status(home).get("latest"))
+        if v:
+            changes["skip"] = {"version": v, "at": at}
+    _save(home, **changes)
     return {"answer": what, "night": night_status(home, t)}
 
 
@@ -1016,51 +1059,64 @@ def set_timezone(zone: str, home: Path | None = None) -> dict:
     return {"night": night_status(home)}
 
 
-def _quiet(home: Path, since: float | None = None, clear: bool = False) -> float | None:
-    p = home / "night.json"
-    if clear or since is not None:
+def last_activity(home: Path) -> float | None:
+    """When Wizard was last used or worked (epoch seconds): the newest of a chat write (Hermes state.db and its
+    write-ahead log: every message, reply and scheduled job), an app the owner opened (owner-activity, WAM owner
+    edge) and the last overnight check that found something running (night.json busy_at). None: no sign at all."""
+    from . import work
+    stamps = []
+    hh = work.hermes_home(home)
+    files = [hh / n for n in ("state.db", "state.db-wal")] if hh else []
+    try:
+        files += [p for p in (home / "owner-activity").iterdir() if p.is_file()]
+    except OSError:
+        pass
+    for f in files:
         try:
-            p.write_text(json.dumps({"quiet_since": since}) + "\n") if since is not None else p.unlink(missing_ok=True)
+            stamps.append(f.stat().st_mtime)
         except OSError:
             pass
-        return since
-    v = (_read_status(p) or {}).get("quiet_since")
-    return float(v) if isinstance(v, (int, float)) else None
+    v = (_read_status(home / "night.json") or {}).get("busy_at")
+    if isinstance(v, (int, float)):
+        stamps.append(float(v))
+    return max(stamps) if stamps else None
+
+
+def _busy_at(home: Path, t: float) -> None:
+    try:
+        (home / "night.json").write_text(json.dumps({"busy_at": t}) + "\n")
+    except OSError:
+        pass
 
 
 def night_tick(home: Path | None = None, base: str | None = None, runner=subprocess.run, now: float | None = None,
                is_busy=None) -> dict:
-    """The NIGHT_UNIT timer (every 10 minutes): start the overnight install when it is due, else nothing."""
+    """The NIGHT_UNIT timer (every 30 minutes): start the overnight install when it is due, else nothing."""
     h = _home(home)
     t = time.time() if now is None else now
-    auto = mode(h) == "auto"
-    out = {"mode": mode(h), "channel": channel(h), "started": False}
+    m = mode(h)
+    out = {"mode": m, "channel": channel(h), "started": False}
     if by_host():
         return {**out, "skipped": "host"}     # the Mac starts its own updates after its disk copy
-    if not auto and not _answer(h, "tonight", t):
-        _quiet(h, clear=True)
+    if m == "off":
+        return {**out, "skipped": "off"}
+    if m != "auto" and not _answer(h, "tonight", t):
         return {**out, "skipped": "ask"}
     if not in_night(h, t):
-        _quiet(h, clear=True)
         return {**out, "skipped": "not-night"}
     hold = _night_hold(h)
     if hold:
-        return {**out, "skipped": "deferred", "note": f"{hold}; trying again in 10 minutes"}
-    working = (is_busy or (lambda: busy(service_origin(h))))()
-    if working:
-        _quiet(h, clear=True)
-        return {**out, "skipped": "busy", "note": "Wizard is working; waits for a quiet moment"}
-    since = _quiet(h)
-    if since is None or since > t:
-        _quiet(h, t)
-        return {**out, "skipped": "quiet-wait"}
-    if t - since < QUIET_MINUTES * 60:
-        return {**out, "skipped": "quiet-wait"}
-    res = apply_if_auto(h, base, runner, approved=not auto)   # still waits for work this release would stop
+        return {**out, "skipped": "deferred", "note": f"{hold}; trying again in 30 minutes"}
+    if (is_busy or (lambda: busy(service_origin(h))))():
+        _busy_at(h, t)
+        return {**out, "skipped": "busy", "note": "Wizard is working; trying again in 30 minutes"}
+    last = last_activity(h)
+    if last is not None and t - last < QUIET_MINUTES * 60:
+        return {**out, "skipped": "quiet-wait", "last_activity": int(last),
+                "note": f"Wizard was used or working in the last {QUIET_MINUTES} minutes; trying again in 30 minutes"}
+    res = apply_if_auto(h, base, runner, approved=m != "auto")   # still waits for work this release would stop
     if res.get("skipped") == "busy":
-        _quiet(h, clear=True)
-    if res.get("started"):
-        _quiet(h, clear=True)
+        _busy_at(h, t)
     return res
 
 
@@ -1072,9 +1128,9 @@ def _night_timer_files(unit_dir: Path, wam: str) -> dict[Path, str]:
             # the installer's detached runner must outlive this oneshot when systemd-run is unavailable
             f"KillMode=process\nExecStart={wam} updates --night-tick\n"),
         unit_dir / f"{NIGHT_UNIT}.timer": (
-            # Every 10 minutes; night_tick does nothing outside the owner's 1-5 a.m. (it reads only local files then).
-            "[Unit]\nDescription=WizardOS overnight update check (every 10 minutes)\n\n"
-            "[Timer]\nOnCalendar=*-*-* *:00/10\nRandomizedDelaySec=2m\nPersistent=false\n\n"
+            # Every 30 minutes; night_tick does nothing outside the owner's 1-5 a.m. (it reads only local files then).
+            "[Unit]\nDescription=WizardOS overnight update check (every 30 minutes)\n\n"
+            "[Timer]\nOnCalendar=*-*-* *:00/30\nRandomizedDelaySec=1m\nPersistent=false\n\n"
             "[Install]\nWantedBy=timers.target\n"),
     }
 
@@ -1328,7 +1384,7 @@ def apply_if_auto(home: Path | None = None, base: str | None = None, runner=subp
     new)."""
     # Ask me installs only the night the owner answered Tonight (wizard-os#1672; `approved`: night_tick already
     # checked that answer at its own clock). A host (Wizard for Mac) asks this too, so it honours Tonight the same way.
-    tonight = mode(home) != "auto" and (approved or _answer(home, "tonight", None))
+    tonight = mode(home) == "ask" and (approved or _answer(home, "tonight", None))   # Off: never by itself
     if mode(home) != "auto" and not tonight:
         return {"mode": mode(home), "started": False}
     report_failure(home)           # tell the team about a failed run before retrying it (switch-gated, #524)

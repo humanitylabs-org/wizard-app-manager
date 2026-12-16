@@ -531,8 +531,8 @@ def updates_step(home: Path, quiet: bool) -> dict:
     from . import updates
     updates.report_failure(home)   # a failed update tells the team in either mode, busy or not (switch-gated, #524)
     try:
-        if updates.mode(home) != "auto":
-            return {"state": "ask", "mode": "ask"}
+        if updates.mode(home) != "auto":   # Ask me or Off (wizard-os#1672)
+            return {"state": updates.mode(home), "mode": updates.mode(home)}
         if updates.by_host():
             return {"state": "host", "note": "This Wizard's Mac starts the update after saving a copy of its disk."}
         n = updates.night_status(home)
@@ -540,8 +540,8 @@ def updates_step(home: Path, quiet: bool) -> dict:
         return {"state": "error", "reason": f"update check failed: {exc}"[:400]}
     # The install itself waits for the owner's own 1-5 a.m. and a quiet Wizard (wizard-os#1672), not this run's
     # box-clock 02:00.
-    return {"state": "overnight", "note": f"Installs overnight ({n['from']}-{n['to']} a.m. {n['zone']}) "
-                                          "when Wizard is quiet"}
+    return {"state": "overnight", "note": f"Installs between {n['from']} and {n['to']} a.m. ({n['zone']}), once "
+                                          f"Wizard has been quiet for {n['quiet_minutes']} minutes"}
 
 
 def restore_paused(home: Path) -> bool:
