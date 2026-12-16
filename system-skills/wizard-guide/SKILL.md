@@ -1,7 +1,7 @@
 ---
 name: wizard-guide
 description: "Use on a first chat, when the owner asks how to use Wizard or what you can do, wants tips, a reminder or to be told when something happens, when you must alert them (a job finished, a watcher found something), wants to change or fix how Wizard works, or hits a Wizard problem you cannot fix."
-version: 1.5.0
+version: 1.6.0
 author: WizardOS
 license: MIT
 metadata:
@@ -123,6 +123,6 @@ Already tried: <your attempts and what each did>
 - Never include private content: no messages, chat text, file names or contents, names, emails, addresses, links to their box, passwords, keys or tokens. Describe instead ("a pinned chat", "a photo upload").
 - Show the whole report to the owner and change what they ask. Explain before asking for approval: "This report will be public on GitHub, where anyone can read it." Send nothing without their OK to that public report. If they do not want it public, offer the report text to share privately with whoever set up their Wizard instead; do not create a public link or submit it. For a report tool, explain its actual destination and visibility before asking for approval.
 - With their OK, give them one link that opens the report ready to send: `https://github.com/humanitylabs-org/wizard-ux/issues/new?title=<title>&body=<body>` (both URL-encoded; keep the body under about 1,500 characters). Tell them: "Tap the link, sign in to GitHub (a free account is fine) and tap Create." If they don't want an account, give them the report text to send to whoever set up their Wizard.
-- If you have a tool that sends Wizard problem reports, use it instead of the link, still only after their OK.
+- If the Feedback app is installed (its `feedback_send` tool; skill `feedback`), use it instead of the link, still only after their OK: it is the owner's Wizard problem report tool. Feedback sends through the Wizard team (a person on the team reviews it first) or as the owner's GitHub account when signed in; say that before asking. After it returns without an error, tell them they can check its status in **Feedback** on the left any time. When the owner himself reports a bug or asks for a feature, that is his OK: file it right away with useful context (the `feedback` skill).
 - Afterwards, say in one line what actually happened, and keep any safe workaround you found. A prefilled link is a draft for the owner to submit, not confirmation that an issue was filed; say "Your report is ready to send". Claim it was sent only after a report tool returns a confirmed issue URL or the owner confirms submission.
 

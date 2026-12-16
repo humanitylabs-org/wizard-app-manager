@@ -64,3 +64,11 @@ def test_idea_and_code_contributions_require_privacy_and_public_consent():
                      'use the private handoff if they decline public sharing'):
         assert required in text
     assert text.index('This report will be public') < text.index('pull request')
+
+
+def test_problem_report_prefers_the_feedback_app_and_points_at_its_status():
+    text = GUIDE.read_text().split("### When you can't fix a Wizard problem", 1)[1]
+    for required in ('Feedback app is installed', '`feedback_send`', 'still only after their OK',
+                     'check its status in **Feedback**', 'that is his OK'):
+        assert required in text
+    assert text.index('This report will be public') < text.index('Feedback app is installed')
