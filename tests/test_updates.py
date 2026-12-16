@@ -267,6 +267,12 @@ def test_store_listener_updates_route(tmp_path, monkeypatch):
     assert call("POST", {"action": "apply", "anyway": True})[0] == 200 and calls[-1]["anyway"] is True
     assert call("POST", {"action": "apply", "when_idle": True})[0] == 200 and calls[-1]["when_idle"] is True
     assert call("POST", {"action": "apply", "anyway": "yes"})[0] == 400
+    # Install now from Ask me's prompt uses up today's prompt; Skip names the release it skips (wizard-os#1672)
+    assert json.loads((h / "updates.json").read_text())["asked"]["day"]
+    assert call("POST", {"action": "skip", "version": "0.3.16"})[0] == 200
+    assert json.loads((h / "updates.json").read_text())["skip"]["version"] == "0.3.16"
+    assert call("POST", {"action": "skip", "version": 3})[0] == 400
+    assert call("POST", {"mode": "off"})[0] == 200 and calls[-1] == "off"
     monkeypatch.setattr(si, "peer_uid", lambda *a, **k: 1000)
     assert call("GET")[0] == 403
 

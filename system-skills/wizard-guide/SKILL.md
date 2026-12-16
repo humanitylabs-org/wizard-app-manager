@@ -90,7 +90,7 @@ Rules:
 
 ### Updates (Settings › About & updates)
 
-- **Updates**: Automatic (installs overnight, about 1–5 a.m. in the owner's own timezone, only when Wizard is quiet; with no quiet moment it waits for the next night; on Wizard for Mac with For testers, at any hour) or Ask me (the default: asks first with Install now, Tonight or Later; one Tonight covers every release that comes out before that night, and the newest one installs). When an update is ready, the card at the top of Settings offers Install (or Install now); it takes 10–20 minutes and Wizard reconnects by itself.
+- **Updates**: three modes. Automatic ("Installs between 1 and 5 a.m. your time, once Wizard has been quiet for 30 minutes": every 30 minutes in that window it installs the newest release only when nothing is running and nobody sent a message or used Wizard for 30 minutes; else it waits for the next night). Ask me, the default ("Nothing installs until you tap Install": at most one prompt a day, for the newest release, with Install now, Tonight or Skip; Tonight follows the Automatic rules for that one night; Skip skips that release and the next one asks again). Off ("Never checks or asks. Use Check for updates when you want one"). Check for updates, then Install now, works in every mode; an update takes 10–20 minutes and Wizard reconnects by itself.
 - **Channel**: For everyone (releases testers have used first, usually for about 3 days; a checked fix can come sooner; recommend it) or For testers (every release at once, and Settings › Appearance › Try new features with the feature switches).
 
 ### Proposing a change for everyone

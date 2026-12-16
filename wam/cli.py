@@ -3580,6 +3580,8 @@ class StoreHandler(BaseHTTPRequestHandler):
             # the owner then sends anyway (Update anyway) or when_idle (Update when they finish).
             kw = {"anyway": body.get("anyway", False), "when_idle": body.get("when_idle", False)}
             res = updates.request_host_apply(**kw) if updates.by_host() else updates.apply(**kw)
+            if (res.get("started") or res.get("requested")) and updates.mode() == "ask":
+                updates.answer("apply")   # Install now uses up today's Ask me prompt too (wizard-os#1672)
             return self._json(200 if res.get("started") or not res.get("error") else 409, res)
         if body.get("action") in ("when_idle_cancel", "when_idle_quiet") and set(body) == {"action"}:
             # Asked again after 6 hours of waiting: Cancel (the update stays ready in Settings) or Stop reminding me.
@@ -3590,9 +3592,11 @@ class StoreHandler(BaseHTTPRequestHandler):
             return self._json(200 if res.get("started") or not res.get("error") else 409, res)
         if set(body) == {"mode"} and body["mode"] in updates.MODES:
             return self._json(200, {**updates.set_mode(body["mode"]), **updates.status()})
-        if body.get("action") in ("tonight", "later") and set(body) == {"action"}:
-            # Ask me's prompt (wizard-os#1672): Tonight installs the newest release overnight; Later asks tomorrow.
-            return self._json(200, {**updates.answer(body["action"]), **updates.status()})
+        if body.get("action") in ("tonight", "skip", "later") and set(body) <= {"action", "version"} and \
+                isinstance(body.get("version", ""), str):
+            # Ask me's prompt (wizard-os#1672): Tonight installs the newest release overnight; Skip skips `version`
+            # (the next release asks again); `later` is Skip from older shells.
+            return self._json(200, {**updates.answer(body["action"], version=body.get("version")), **updates.status()})
         if set(body) == {"timezone"} and isinstance(body["timezone"], str):
             # A device's own timezone, for the overnight window while the owner has none in settings.json.
             try:
@@ -3601,9 +3605,9 @@ class StoreHandler(BaseHTTPRequestHandler):
                 return self._json(400, {"error": str(e)})
         if set(body) == {"channel"} and body["channel"] in updates.CHANNELS:
             return self._json(200, {**updates.set_channel(body["channel"]), **updates.status()})
-        return self._json(400, {"error": 'send {"mode": "auto"|"ask"}, {"channel": "stable"|"latest"}, '
+        return self._json(400, {"error": 'send {"mode": "auto"|"ask"|"off"}, {"channel": "stable"|"latest"}, '
                                          '{"action": "apply"[, "anyway": true | "when_idle": true]}, {"action": "check"}, '
-                                         '{"action": "hermes_update"}, {"action": "tonight"|"later"}, '
+                                         '{"action": "hermes_update"}, {"action": "tonight"|"skip"[, "version": v]}, '
                                          '{"timezone": "<zone>"} or {"action": "when_idle_cancel"|"when_idle_quiet"}'})
 
     def do_GET(self):  # noqa: N802
@@ -4342,6 +4346,7 @@ def main(argv: list[str] | None = None) -> int:
                                         "(--channel stable default, or latest)")
     upg = up.add_mutually_exclusive_group()
     upg.add_argument("--auto", action="store_true"); upg.add_argument("--ask", action="store_true")
+    upg.add_argument("--off", action="store_true", help="never check or ask; Check for updates by hand (#1672)")
     upg.add_argument("--apply", action="store_true"); upg.add_argument("--apply-if-auto", action="store_true")
     upg.add_argument("--ensure-timer", action="store_true", help="installer: make the nightly timer match the mode")
     upg.add_argument("--channel", choices=("stable", "latest"),
@@ -4483,6 +4488,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         res = (updates.set_channel(args.channel) if args.channel
                else updates.set_mode("auto") if args.auto else updates.set_mode("ask") if args.ask
+               else updates.set_mode("off") if args.off
                else updates.apply(force=args.force, anyway=args.anyway, when_idle=args.when_idle) if args.apply
                else updates.apply_if_auto(check=args.check, anyway=args.anyway) if args.apply_if_auto
                else updates.when_idle_tick() if args.when_idle_tick

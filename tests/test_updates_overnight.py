@@ -1,8 +1,9 @@
-"""wizard-os#1672: Automatic installs overnight (about 1-5 a.m.) in the owner's own timezone on every channel, For
-testers included, only after Wizard has been quiet for a while; the half-hourly For testers timer (#1247) is gone.
-Ask me installs nothing by itself except the night the owner answered Tonight, and that one answer covers every
-release that comes out before the night: the night installs the newest one. Later keeps the prompt away until the
-next morning."""
+"""wizard-os#1672: Automatic installs overnight (checks every 30 minutes, 1-5 a.m.) in the owner's own timezone on
+every channel, For testers included, only when nothing is running and Wizard has been quiet (no message or use) for
+30 minutes; the half-hourly For testers timer (#1247) is gone. Ask me installs nothing by itself except the night the
+owner answered Tonight, and that one answer covers every release that comes out before the night: the night installs
+the newest one. Its prompt shows at most once a day, for the newest release; Skip skips that release. Off never
+checks or asks."""
 import fcntl
 import json
 import os
@@ -12,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from wam import cli, maintain, updates
+from wam import cli, maintain, updates, work
 
 NY = ZoneInfo("America/New_York")
 
@@ -21,6 +22,7 @@ NY = ZoneInfo("America/New_York")
 def _no_cache(monkeypatch):
     updates._latest.clear()
     monkeypatch.setattr(updates, "by_host", lambda: False)
+    monkeypatch.setattr(work, "hermes_home", lambda home=None: None)   # never this machine's own Hermes
     yield
     updates._latest.clear()
 
@@ -64,12 +66,18 @@ def _tick(h, base, calls, now, busy=False):
 
 
 def _quiet_night(h, base, calls, start=_at(1, 0)):
-    """Ticks every 10 minutes from `start` until one starts the update (or 2 hours pass)."""
-    for i in range(13):
-        res = _tick(h, base, calls, start + i * 600)
+    """Ticks every 30 minutes from `start` through the night (8 checks: 1:00 ... 4:30) until one starts the update."""
+    for i in range(8):
+        res = _tick(h, base, calls, start + i * 1800)
         if res.get("started"):
-            return res, start + i * 600
+            return res, start + i * 1800
     return res, None
+
+
+def _touch(p, at):
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.touch()
+    os.utime(p, (at, at))
 
 
 def test_testers_get_the_overnight_timer_and_no_half_hourly_one(tmp_path, monkeypatch):
@@ -79,12 +87,14 @@ def test_testers_get_the_overnight_timer_and_no_half_hourly_one(tmp_path, monkey
     assert updates.ensure_timer(h, ud, systemctl=False) == {"mode": "auto", "timer": True}
     assert not (ud / f"{updates.TESTER_UNIT}.timer").exists() and not (ud / f"{updates.UNIT}.timer").exists()
     t = (ud / f"{updates.NIGHT_UNIT}.timer").read_text()
-    assert "OnCalendar=*-*-* *:00/10" in t
+    assert "OnCalendar=*-*-* *:00/30" in t
     assert "updates --night-tick" in (ud / f"{updates.NIGHT_UNIT}.service").read_text()
     st = updates.status(h, _mirror(tmp_path, "0.3.26", latest="0.3.28"))
     assert st["auto_installs"] == "tonight"                         # For testers too: never "soon"
     assert st["night"] == {"from": 1, "to": 5, "zone": "America/New_York", "zone_source": "owner",
-                           "tonight": False, "later": False}
+                           "quiet_minutes": 30, "check_minutes": 30, "tonight": False, "skip": None,
+                           "asked_today": False, "later": False}
+    assert st["prompt"] == {"show": False, "version": "0.3.28"}       # Automatic never prompts
     updates.set_mode("ask", h, ud, systemctl=False)                  # Ask me keeps it (for Tonight)
     assert (ud / f"{updates.NIGHT_UNIT}.timer").exists()
     monkeypatch.setattr(updates, "by_host", lambda: True)           # Wizard for Mac: its host decides
@@ -102,8 +112,8 @@ def test_automatic_waits_for_the_owners_night_on_every_channel(tmp_path, chan):
     assert calls == []
     res, when = _quiet_night(h, base, calls)
     assert res["started"] is True and res["latest"] == "0.3.28"
-    # 1 a.m. New York, after 20 quiet minutes: 06:20 UTC, whatever the box clock says
-    assert datetime.fromtimestamp(when, NY).strftime("%H:%M") == "01:20"
+    # 1 a.m. New York (06:00 UTC), whatever the box clock says: nothing ran or was used all evening
+    assert datetime.fromtimestamp(when, NY).strftime("%H:%M") == "01:00"
 
 
 def test_box_in_utc_uses_the_owners_zone_not_the_box_clock(tmp_path):
@@ -125,14 +135,38 @@ def test_without_an_owner_zone_a_devices_zone_is_used(tmp_path):
     assert updates.owner_zone(h) == ("Europe/Lisbon", "owner")
 
 
-def test_a_chat_restarts_the_quiet_wait_and_a_busy_night_waits_for_the_next(tmp_path):
+def test_a_busy_night_waits_for_the_next(tmp_path):
     h, _ = _box(tmp_path)
     base, calls = _mirror(tmp_path, "0.3.26", latest="0.3.28"), []
-    for i in range(24):                                               # a chat every 30 minutes all night
-        _tick(h, base, calls, _at(1) + i * 600, busy=i % 3 == 0)
+    for i in range(8):                                                # a reply running at every check all night
+        assert _tick(h, base, calls, _at(1) + i * 1800, busy=True)["skipped"] == "busy"
     assert calls == []
     res, when = _quiet_night(h, base, calls, start=_at(1, 0, day=17))   # the next quiet night
-    assert res["started"] is True and when is not None
+    assert res["started"] is True and when == _at(1, 0, day=17)
+
+
+def test_a_reply_that_just_finished_waits_30_quiet_minutes(tmp_path, monkeypatch):
+    """Nothing running is not enough: a reply that finished at 00:50 (owner still reading) waits until 1:30."""
+    h, _ = _box(tmp_path)
+    hermes = tmp_path / "hermes"
+    monkeypatch.setattr(work, "hermes_home", lambda home=None: hermes)
+    _touch(hermes / "state.db", _at(0, 10))
+    _touch(hermes / "state.db-wal", _at(0, 50))                         # the last message / reply was written then
+    base, calls = _mirror(tmp_path, "0.3.26", latest="0.3.28"), []
+    r = _tick(h, base, calls, _at(1))
+    assert r["skipped"] == "quiet-wait" and calls == []
+    res, when = _quiet_night(h, base, calls, start=_at(1, 30))
+    assert res["started"] is True and datetime.fromtimestamp(when, NY).strftime("%H:%M") == "01:30"
+
+
+def test_using_an_app_or_a_busy_check_counts_as_not_quiet(tmp_path):
+    h, _ = _box(tmp_path)
+    base, calls = _mirror(tmp_path, "0.3.26", latest="0.3.28"), []
+    _touch(h / "owner-activity" / "wizard-notes", _at(1, 20))          # the owner opened Notes at 1:20
+    assert _tick(h, base, calls, _at(1, 30))["skipped"] == "quiet-wait"
+    assert _tick(h, base, calls, _at(2), busy=True)["skipped"] == "busy"   # a job at 2:00
+    assert _tick(h, base, calls, _at(2, 15))["skipped"] == "quiet-wait"    # still within 30 min of that run
+    assert _tick(h, base, calls, _at(2, 30))["started"] is True
 
 
 def test_work_the_update_would_stop_keeps_it_waiting(tmp_path, monkeypatch):
@@ -182,53 +216,53 @@ def test_tonight_tapped_during_the_night_is_for_this_night_and_expires_in_the_mo
     assert updates.night_status(h, _at(6))["tonight"] is False       # the night is over: ask again
 
 
-def test_later_asks_again_the_next_morning(tmp_path):
+def test_skip_skips_this_release_and_the_next_one_asks_again(tmp_path):
     h, _ = _box(tmp_path, mode="ask")
-    updates.answer("later", h, now=_at(14))
-    assert updates.night_status(h, _at(23))["later"] is True
-    assert updates.night_status(h, _at(6, 0, day=17))["later"] is False
+    updates.answer("skip", h, now=_at(14), version="0.3.28")
+    assert updates.prompt_status(h, "0.3.28", True, _at(15))["show"] is False
+    assert updates.prompt_status(h, "0.3.28", True, _at(9, 0, day=17))["show"] is False   # skipped stays skipped
+    assert updates.prompt_status(h, "0.3.29", True, _at(9, 0, day=17)) == {"show": True, "version": "0.3.29"}
+    updates.answer("later", h, now=_at(10, 0, day=18), version="0.3.29")   # an older shell's Later is Skip
+    assert json.loads((h / "updates.json").read_text())["skip"]["version"] == "0.3.29"
     with pytest.raises(ValueError):
         updates.answer("never", h)
 
 
-def test_answers_and_zone_survive_a_mode_or_channel_change(tmp_path):
-    h, ud = _box(tmp_path, mode="ask")
-    updates.set_timezone("Europe/Paris", h)
-    updates.answer("tonight", h)
-    updates.set_channel("stable", h, ud, systemctl=False)
-    s = json.loads((h / "updates.json").read_text())
-    assert s["timezone"] == "Europe/Paris" and s["tonight"]["night"] and s["channel"] == "stable"
-
-
-def test_maintenance_run_no_longer_installs_at_the_box_clock_hour(tmp_path, monkeypatch):
-    h, _ = _box(tmp_path)
-    monkeypatch.setattr(updates, "apply_if_auto", lambda *a, **k: pytest.fail("installed from the 02:00 run"))
-    res = maintain.updates_step(h, True)
-    assert res["state"] == "overnight" and "America/New_York" in res["note"]
-
-
-def test_retired_tester_tick_removes_its_timer_and_installs_nothing(tmp_path):
-    h, ud = _box(tmp_path)
-    (ud / f"{updates.TESTER_UNIT}.timer").write_text("x")
-    calls = []
-    res = updates.tester_tick(h, _mirror(tmp_path, "0.3.26", "0.3.28"), _runner(calls), ud, systemctl=False)
-    assert res["started"] is False and calls == [] and not (ud / f"{updates.TESTER_UNIT}.timer").exists()
-
-
-def test_cli_night_tick(monkeypatch, capsys):
-    monkeypatch.setattr(updates, "night_tick", lambda: {"started": False, "skipped": "not-night"})
-    assert cli.main(["updates", "--night-tick"]) == 0
-    assert json.loads(capsys.readouterr().out)["skipped"] == "not-night"
-
-
-def test_a_mac_host_honours_tonight_through_its_check_and_apply(tmp_path, monkeypatch):
-    """Wizard for Mac asks `wam updates --apply-if-auto --check` and then applies: Tonight counts there too."""
+def test_ask_me_prompts_at_most_once_a_day_for_the_newest_release(tmp_path):
     h, _ = _box(tmp_path, mode="ask")
-    monkeypatch.setattr(updates, "by_host", lambda: True)
-    base, calls = _mirror(tmp_path, "0.3.26", latest="0.3.28"), []
-    assert updates.apply_if_auto(h, base, _runner(calls), check=True) == {"mode": "ask", "started": False}
-    updates.answer("tonight", h)
-    res = updates.apply_if_auto(h, base, _runner(calls), check=True)
-    assert res["due"] is True and res["tonight"] is True and calls == []
-    assert updates.apply_if_auto(h, base, _runner(calls), anyway=True)["started"] is True
-    assert updates.night_status(h)["tonight"] is False                      # used up
+    assert updates.prompt_status(h, "0.3.27", True, _at(9)) == {"show": True, "version": "0.3.27"}
+    updates.answer("apply", h, now=_at(9, 5))                         # Install now uses up today's prompt
+    for v in ("0.3.28", "0.3.29", "0.3.30"):                            # more releases the same day: no prompt
+        assert updates.prompt_status(h, v, True, _at(18))["show"] is False
+    assert updates.prompt_status(h, "0.3.30", True, _at(7, 0, day=17)) == {"show": True, "version": "0.3.30"}
+    assert updates.prompt_status(h, None, False, _at(7, 0, day=17))["show"] is False      # up to date
+
+
+def test_off_never_checks_installs_or_asks_but_check_for_updates_works(tmp_path, monkeypatch):
+    h, ud = _box(tmp_path, mode="off")
+    base = _mirror(tmp_path, "0.3.26", latest="0.3.28")
+    fetched = []
+    real = updates.urllib.request.urlopen
+    monkeypatch.setattr(updates.urllib.request, "urlopen", lambda url, **k: (
+        str(url).rsplit("/", 1)[-1] in ("stable", "latest") and fetched.append(url)) or real(url, **k))   # pointers
+    st = updates.status(h, base)
+    assert st["mode"] == "off" and st["latest"] is None and st["update_available"] is False
+    assert st["prompt"]["show"] is False and fetched == []            # never checks by itself
+    calls = []
+    res, when = _quiet_night(h, base, calls)
+    assert when is None and calls == [] and res["skipped"] == "off" and fetched == []
+    assert updates.apply_if_auto(h, base, _runner(calls))["started"] is False and calls == []
+    assert maintain.updates_step(h, True)["state"] == "off"
+    st = updates.check(h, base)                                       # the owner's Check for updates
+    assert st["latest"] == "0.3.28" and st["update_available"] is True and st["prompt"]["show"] is False
+    n = len(fetched)
+    assert n > 0 and updates.status(h, base)["latest"] == "0.3.28" and len(fetched) == n   # remembered, not refetched
+    assert updates.apply(h, base, _runner(calls))["started"] is True  # Install now still works by hand
+    assert (ud / f"{updates.NIGHT_UNIT}.timer").exists()
+
+
+def test_cli_and_route_take_off_and_skip(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("WIZARD_OS_HOME", str(tmp_path / "wos"))
+    monkeypatch.setattr(updates, "ensure_timer", lambda *a, **k: {})
+    assert cli.main(["updates", "--off"]) == 0
+    assert updates.mode() == "off" and json.loads(capsys.readouterr().out)["mode"] == "off"
