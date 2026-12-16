@@ -3680,6 +3680,9 @@ DOWNLOAD_RETRY_DELAY = 30   # wizard-messenger#509: wait this long before asking
 # A job message that is about getting images (Runtipi 4.12 pulls the new version's images first, before any backup or
 # stop) and ends in a network error: the box's connection dropped, the app's release is fine. "connection refused" is
 # left out on purpose: it is also what a Runtipi queue that can't be reached says (#53), which a retry won't fix.
+# wizard-tinfoil#53: the Runtipi fork (curator-mirrors.ts SOURCE_DOWNLOAD_FAILED) could not download the new version's
+# source from GitHub nor from the WizardOS mirror; like a dropped image pull, nothing changed on the box.
+_SOURCE_DROP = re.compile(r"the new version's source could not be downloaded", re.I)
 _PULL_WORDS = re.compile(r"\b(pull(ing|ed)?|download(ing|ed)?|failed to copy|failed to resolve reference|manifests?|layers?|registry)\b", re.I)
 _NET_DROPS = re.compile(
     r"connection timed out|i/o timeout|tls handshake timeout|connection reset by peer|unexpected eof|no such host|"
@@ -3697,7 +3700,7 @@ def download_dropped(message) -> bool:
     text = str(message or "")
     if re.search(r"recovery failed", text, re.I):
         return False
-    return bool(_PULL_WORDS.search(text) and _NET_DROPS.search(text))
+    return bool(_SOURCE_DROP.search(text) or (_PULL_WORDS.search(text) and _NET_DROPS.search(text)))
 
 
 def job_reason(message, limit: int = 300) -> str:
