@@ -166,12 +166,12 @@ def test_maintenance_timer_retires_the_update_timer_and_updates_defers(tmp_path,
     from wam import updates
     ud = tmp_path / "u"
     monkeypatch.setattr(updates, "mode", lambda home=None: "auto")
-    updates.ensure_timer(tmp_path, ud, systemctl=False)
-    assert (ud / "wizard-os-update.timer").exists()
+    ud.mkdir()
+    (ud / "wizard-os-update.timer").write_text("[Timer]\nOnCalendar=*-*-* 03:30\n")   # left by an older App Manager
     assert maintain.ensure_timer(tmp_path, ud, systemctl=False)["retired_update_timer"]
     assert not (ud / "wizard-os-update.timer").exists() and (ud / "wizard-os-maintain.timer").exists()
-    assert updates.ensure_timer(tmp_path, ud, systemctl=False)["nightly"] == "wizard-os-maintain"
-    assert not (ud / "wizard-os-update.timer").exists()
+    updates.ensure_timer(tmp_path, ud, systemctl=False)     # the overnight check in the owner's time (wizard-os#1672)
+    assert not (ud / "wizard-os-update.timer").exists() and (ud / "wizard-os-update-night.timer").exists()
 
 
 def test_patch_needs_helper(tmp_path, monkeypatch):
@@ -407,7 +407,7 @@ def test_updates_failure_never_sinks_the_run(tmp_path, monkeypatch):
     from wam import updates
     monkeypatch.setattr(updates, "mode", lambda h=None: "auto")
     def boom(h=None): raise OSError("network")
-    monkeypatch.setattr(updates, "apply_if_auto", boom)
+    monkeypatch.setattr(updates, "night_status", boom)
     _bk(monkeypatch, "not_set_up")
     monkeypatch.setattr(maintain, "os_step", lambda *a, **k: {"state": "current", "security": [], "held": []})
     rec = maintain.run(tmp_path, wait=0, is_busy=lambda: [])
@@ -429,22 +429,19 @@ def test_failed_catch_up_backup_marks_the_run(tmp_path, monkeypatch):
     assert rec["backup"]["result"] == "failed" and rec["state"] == "error"
 
 
-def test_updates_step_leaves_the_decision_to_the_release(tmp_path, monkeypatch):
-    """Codex P2 / #696: Hermes work the release wouldn't stop doesn't defer Automatic; apply_if_auto decides from
-    what this release stops."""
+def test_updates_step_leaves_the_install_to_the_overnight_check(tmp_path, monkeypatch):
+    """wizard-os#1672: the 02:00 run (box clock) never installs; updates.night_tick does, in the owner's 1-5 a.m."""
     from wam import updates
     monkeypatch.setattr(updates, "mode", lambda h=None: "auto")
-    monkeypatch.setattr(updates, "apply_if_auto", lambda h=None: {"started": True, "latest": "0.4.0", "installed": "0.3.9"})
-    assert maintain.updates_step(tmp_path, False) == {"state": "started", "to": "0.4.0", "from": "0.3.9"}
+    monkeypatch.setattr(updates, "apply_if_auto", lambda *a, **k: pytest.fail("installed from the maintenance run"))
+    assert maintain.updates_step(tmp_path, False)["state"] == "overnight"
 
 
-def test_nightly_run_with_waiting_on_updates_past_unrelated_hermes_work(tmp_path, monkeypatch):
+def test_nightly_run_reports_the_overnight_install_past_unrelated_hermes_work(tmp_path, monkeypatch):
     from wam import updates
     _bk(monkeypatch, "not_set_up")
     monkeypatch.setattr(maintain, "os_step", lambda *a, **k: {"state": "current", "security": [], "held": []})
     monkeypatch.setattr(updates, "mode", lambda h=None: "auto")
-    applied = []
-    monkeypatch.setattr(updates, "apply_if_auto", lambda h=None: applied.append(h) or
-                        {"started": False, "skipped": "busy", "note": "Wizard is working (A chat reply)"})
+    monkeypatch.setattr(updates, "apply_if_auto", lambda *a, **k: pytest.fail("installed from the maintenance run"))
     rec = maintain.run(tmp_path, wait=0, is_busy=lambda: ["Hermes is running a background task."], sleep=lambda s: None)
-    assert applied == [tmp_path] and rec["updates"]["state"] == "busy" and "A chat reply" in rec["updates"]["note"]
+    assert rec["updates"]["state"] == "overnight" and "a.m." in rec["updates"]["note"]

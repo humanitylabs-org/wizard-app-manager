@@ -9,7 +9,8 @@
 One run, in order: (1) backups: `wam backup` keeps its own schedule and lock; this run catches up a missed backup
 and reports whether the last one succeeded and was read back; (2) OS security patches (wam/os_patch.py: any Linux,
 through its own package manager and security channel); (3) the owner's Automatic WizardOS update (this timer replaces
-the separate 03:30 one; For testers boxes also get a check every 30 minutes, wam/updates.py TESTER_UNIT, #1247).
+the separate 03:30 one), now its own overnight check in the owner's time (wam/updates.py NIGHT_UNIT, wizard-os#1672):
+this run only reports a failed update and says when the next one installs.
 Hermes updates stay explicit (`wam hermes update`). History goes to ~/.wizard-os/maintenance and
 Home > Resources > Health.
 
@@ -524,11 +525,9 @@ def backup_step(home: Path, runner=subprocess.run, now: float | None = None) -> 
 
 
 def updates_step(home: Path, quiet: bool) -> dict:
-    """The owner's Automatic WizardOS update (the box's channel release: promoted stable, or the newest Latest),
-    formerly its own 03:30 timer.
-    Ask me: nothing. Hermes updates stay explicit (`wam hermes update`, never automatic).
-    `quiet` (the run's own busy rule, any Hermes work) doesn't apply here: apply_if_auto waits only for work this
-    release would stop, the same decision as Update now (#696)."""
+    """The owner's Automatic WizardOS update: reported here, installed by the overnight check in the owner's own time
+    (updates.night_tick, wizard-os#1672), never at this run's box-clock hour.
+    Ask me: nothing. Hermes updates stay explicit (`wam hermes update`, never automatic). `quiet` is unused here."""
     from . import updates
     updates.report_failure(home)   # a failed update tells the team in either mode, busy or not (switch-gated, #524)
     try:
@@ -536,14 +535,13 @@ def updates_step(home: Path, quiet: bool) -> dict:
             return {"state": "ask", "mode": "ask"}
         if updates.by_host():
             return {"state": "host", "note": "This Wizard's Mac starts the update after saving a copy of its disk."}
-        res = updates.apply_if_auto(home)
+        n = updates.night_status(home)
     except Exception as exc:   # an update check must never sink the nightly run
         return {"state": "error", "reason": f"update check failed: {exc}"[:400]}
-    if res.get("error"):
-        return {"state": "error", "reason": str(res["error"])[:400], "installed": res.get("installed")}
-    if res.get("started"):
-        return {"state": "started", "to": res.get("latest"), "from": res.get("installed")}
-    return {"state": res.get("skipped") or "current", "installed": res.get("installed"), "note": res.get("note")}
+    # The install itself waits for the owner's own 1-5 a.m. and a quiet Wizard (wizard-os#1672), not this run's
+    # box-clock 02:00.
+    return {"state": "overnight", "note": f"Installs overnight ({n['from']}-{n['to']} a.m. {n['zone']}) "
+                                          "when Wizard is quiet"}
 
 
 def restore_paused(home: Path) -> bool:
