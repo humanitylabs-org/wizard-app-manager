@@ -552,7 +552,12 @@ def execute(c, app_id: str, selection: dict) -> dict:
                 shutil.rmtree(folder, ignore_errors=True)   # nothing installed: leave no recipe behind
             raise
     # an app update: the installed data stays; a failed check rolls back from the update's own backup
-    result = app_updates.store_update(c, app_id, lambda: cli.app_update(c, app_id))
+    try:   # #1655: new required settings filled like the hourly run; owner-only ones refuse it, nothing changed
+        result = app_updates.store_update(c, app_id, lambda: cli.app_update(
+            c, app_id, settings=app_updates.settings_step(c, app_id)))
+    except SystemExit:
+        _put_back(folder, before)
+        raise
     cli.write_registry(c)
     if result.get("error"):
         _put_back(folder, before)   # the store recipe follows the version that runs again

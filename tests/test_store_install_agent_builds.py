@@ -218,6 +218,27 @@ def test_a_failed_update_check_puts_the_old_recipe_back(box, monkeypatch):
     assert json.loads((recipe / ".wizard-source").read_text())["sha256"] == old
 
 
+def test_an_update_fills_new_settings_and_an_owner_only_one_puts_the_old_recipe_back(box, monkeypatch):
+    # #1655: the same settings step as the hourly run; a setting only the owner can give changes nothing
+    ss.execute(box.c, "galaxy-calc", ss.resolve(box.c, "galaxy-calc", _sel(box)))
+    recipe = box.root / "repos/wizardapps/apps/galaxy-calc"
+    old = json.loads((recipe / ".wizard-source").read_text())["sha256"]
+    asked = []
+    monkeypatch.setattr(au, "reconcile_settings", lambda c_, rt, app: asked.append(app) or ["API_KEY (API key: )"])
+
+    def update(c_, app, settings=None, **kw):
+        if missing := settings("rt", f"{app}:wizardapps"):
+            raise SystemExit("the new version needs " + "; ".join(missing))
+        return {"status": "running"}
+    monkeypatch.setattr(cli, "app_update", update)
+    styles = box.src / "web" / "styles.css"
+    styles.write_text(styles.read_text() + "\n/* v2 */\n")
+    with pytest.raises(SystemExit, match="needs API_KEY"):
+        ss.execute(box.c, "galaxy-calc", ss.resolve(box.c, "galaxy-calc", _sel(box, "update")))
+    assert asked == ["galaxy-calc"]
+    assert json.loads((recipe / ".wizard-source").read_text())["sha256"] == old
+
+
 def test_an_update_never_replaces_a_store_app(box):
     ss.execute(box.c, "galaxy-calc", ss.resolve(box.c, "galaxy-calc", _sel(box)))
     live = box.root / "apps/wizardapps/galaxy-calc/.wizard-source"

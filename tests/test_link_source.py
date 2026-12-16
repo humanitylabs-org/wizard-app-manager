@@ -143,7 +143,7 @@ def test_link_native_lifecycle_records_source_and_registry(linked, monkeypatch, 
     assert (installed / '.wizard-commit').read_text().strip() == body['commit']
     assert json.loads((installed / '.wizard-selection').read_text()) == {'repo': REPO, 'commit': body['commit']}
     if operation != 'install':
-        assert calls == [{}]  # native backup defaults; no uninstall
+        assert [sorted(k) for k in calls] == [['settings']]  # native backup defaults; no uninstall; #1655 settings
     rows = [{'app': {'status': 'running'}, 'info': {'urn': f'{APP}:{cli.STORE}'}}]
     reg = registry.build(rows, cli.STORE, '127.0.0.1', c.runtipi_root)
     saved = json.loads(registry.write(reg, c.home).read_text())['apps'][0]

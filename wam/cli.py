@@ -4087,7 +4087,9 @@ def _graceful_passthrough(argv: list[str]) -> int | None:
     if argv[1] == "restart":
         res = app_lifecycle(c, "restart", targets[0])
     else:
-        res = app_update(c, targets[0], backup="--no-backup" not in argv, allow_host_access="--allow-host-access" in argv)
+        from . import app_updates   # #1655: fill settings the new version newly requires, like the hourly run
+        res = app_update(c, targets[0], backup="--no-backup" not in argv, allow_host_access="--allow-host-access" in argv,
+                         settings=app_updates.settings_step(c, targets[0]))
     print(json.dumps(res, indent=2))
     return 1 if res.get("error") else 0
 
@@ -4242,7 +4244,10 @@ def main(argv: list[str] | None = None) -> int:
             if lows:
                 return 1
     if argv[:2] == ["app", "update"] and len(argv) >= 3 and not argv[2].startswith("-"):
-        res = app_update(Config(), argv[2], backup="--no-backup" not in argv, allow_host_access="--allow-host-access" in argv)
+        from . import app_updates   # #1655: fill settings the new version newly requires, like the hourly run
+        c = Config()
+        res = app_update(c, argv[2], backup="--no-backup" not in argv, allow_host_access="--allow-host-access" in argv,
+                         settings=app_updates.settings_step(c, argv[2]))
         print(json.dumps(res, indent=2))
         if res.get("job"):   # #971: Runtipi's update job failed or did not finish: the app kept its version
             return 1

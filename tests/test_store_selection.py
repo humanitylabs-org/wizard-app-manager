@@ -128,7 +128,8 @@ def test_selected_lifecycle_uses_prepared_record_and_native_backup_update(c,monk
     if source=='owner-private': assert calls[0][2]['release']==ENTRY
     else: assert calls[0][2]['source_pin']['commit']==PIN
     if operation=='install': assert calls[1][2]['_record']==ENTRY
-    else: assert calls[1][2]=={} # native default backup=True, no uninstall or volume deletion
+    else:   # native default backup=True, no uninstall or volume deletion; new required settings filled (#1655)
+        assert set(calls[1][2])=={'settings'} and callable(calls[1][2]['settings'])
     assert json.loads((c.runtipi_root/'apps/wizardapps/demo/.wizard-selection').read_text())=={'repo':'org/demo','commit':PIN}
     # wizard-os#614: a Standard Get/Update does not keep the app pinned; the next index commit reaches it.
     from wam import app_updates as au

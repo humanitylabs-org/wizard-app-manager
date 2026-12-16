@@ -315,7 +315,7 @@ def test_runtipi_passthrough_cannot_restart_the_service_behind_the_gate(tmp_path
     monkeypatch.setenv("WIZARD_OS_HOME", str(tmp_path))
     passed, routed = [], []
     monkeypatch.setattr(cli, "runtipi_cli", lambda root, argv: passed.append(argv) or 0)
-    monkeypatch.setattr(cli, "app_update", lambda c, app, backup=True, allow_host_access=False: routed.append(
+    monkeypatch.setattr(cli, "app_update", lambda c, app, backup=True, allow_host_access=False, **kw: routed.append(
         (app, backup)) or {"status": "running"})
     assert cli.main(["app", "update", "--no-backup", "wizard-agent-service"]) == 0
     assert routed == [("wizard-agent-service", False)]

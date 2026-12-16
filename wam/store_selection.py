@@ -172,7 +172,15 @@ def execute(c, app_id, selection):
     else:
         # #857: checked like the nightly update (no restarting container, endpoint answers); a failed check is
         # rolled back from the update's own backup and reported, never `installed`
-        result = app_updates.store_update(c, app_id, lambda: cli.app_update(c, app_id))
+        # #1655: settings the new version newly requires are filled like the hourly run; one only the owner can
+        # give refuses the update (SystemExit) with nothing changed, so this release's pin goes too
+        try:
+            result = app_updates.store_update(c, app_id, lambda: cli.app_update(
+                c, app_id, settings=app_updates.settings_step(c, app_id)))
+        except SystemExit:
+            if source == 'standard':
+                (folder / '.wizard-selection').unlink(missing_ok=True)
+            raise
         cli.write_registry(c)
         if result.get('error'):
             if source == 'standard':   # rolled back: a pin to the failed commit would hold back every later release
