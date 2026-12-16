@@ -402,7 +402,9 @@ def write_recipe(runtipi_root: Path, store: str, src: Path, d: dict, wtext: str,
     cfg["source"] = source_url
     cat = d.get("category")
     cfg["categories"] = [cat if cat in CATEGORIES else ("agent" if d.get("type") == "agent" else "app")]
-    cfg["tipi_version"] = max(int(cfg.get("tipi_version") or 1), old_tipi + 1 if have else old_tipi)   # new commit = update
+    # A new commit is an update; the same commit prepared again (a release-pinned default re-resolved after its
+    # install, a second bootstrap) is not, or a fresh box shows "Version 4 · latest 5 · Update ready" at once.
+    cfg["tipi_version"] = max(int(cfg.get("tipi_version") or 1), old_tipi + 1 if have and have != commit else old_tipi)
     cfg["short_desc"] = cfg.get("short_desc") or str(d.get("summary") or "")
     for svc in (compose.get("services") or {}).values():   # box-only by default, like the App Manager does
         xr = (svc or {}).get("x-runtipi") or {}
