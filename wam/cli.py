@@ -3590,11 +3590,21 @@ class StoreHandler(BaseHTTPRequestHandler):
             return self._json(200 if res.get("started") or not res.get("error") else 409, res)
         if set(body) == {"mode"} and body["mode"] in updates.MODES:
             return self._json(200, {**updates.set_mode(body["mode"]), **updates.status()})
+        if body.get("action") in ("tonight", "later") and set(body) == {"action"}:
+            # Ask me's prompt (wizard-os#1672): Tonight installs the newest release overnight; Later asks tomorrow.
+            return self._json(200, {**updates.answer(body["action"]), **updates.status()})
+        if set(body) == {"timezone"} and isinstance(body["timezone"], str):
+            # A device's own timezone, for the overnight window while the owner has none in settings.json.
+            try:
+                return self._json(200, updates.set_timezone(body["timezone"]))
+            except ValueError as e:
+                return self._json(400, {"error": str(e)})
         if set(body) == {"channel"} and body["channel"] in updates.CHANNELS:
             return self._json(200, {**updates.set_channel(body["channel"]), **updates.status()})
         return self._json(400, {"error": 'send {"mode": "auto"|"ask"}, {"channel": "stable"|"latest"}, '
                                          '{"action": "apply"[, "anyway": true | "when_idle": true]}, {"action": "check"}, '
-                                         '{"action": "hermes_update"} or {"action": "when_idle_cancel"|"when_idle_quiet"}'})
+                                         '{"action": "hermes_update"}, {"action": "tonight"|"later"}, '
+                                         '{"timezone": "<zone>"} or {"action": "when_idle_cancel"|"when_idle_quiet"}'})
 
     def do_GET(self):  # noqa: N802
         self._go("GET")
@@ -4335,7 +4345,8 @@ def main(argv: list[str] | None = None) -> int:
     up.add_argument("--when-idle", action="store_true",
                     help="with --apply: if Wizard is working, update as soon as it has finished")
     up.add_argument("--when-idle-tick", action="store_true", help=argparse.SUPPRESS)
-    upg.add_argument("--tester-tick", action="store_true", help=argparse.SUPPRESS)   # For testers timer, #1247
+    upg.add_argument("--tester-tick", action="store_true", help=argparse.SUPPRESS)   # retired timer, wizard-os#1672
+    upg.add_argument("--night-tick", action="store_true", help=argparse.SUPPRESS)    # overnight timer, wizard-os#1672
     upg.add_argument("--quick-apply", metavar="VERSION", help=argparse.SUPPRESS)   # the detached quick-update runner
     up.add_argument("--quick-auto", action="store_true", help=argparse.SUPPRESS)
     au = sub.add_parser("app-updates", help="updates for installed apps: check (default), --apply [ids], --auto "
@@ -4468,6 +4479,7 @@ def main(argv: list[str] | None = None) -> int:
                else updates.apply_if_auto(check=args.check, anyway=args.anyway) if args.apply_if_auto
                else updates.when_idle_tick() if args.when_idle_tick
                else updates.tester_tick() if args.tester_tick
+               else updates.night_tick() if args.night_tick
                else updates.ensure_timer() if args.ensure_timer else updates.status(fresh=True))
         print(json.dumps(res, indent=2))
         return 1 if res.get("error") else 0

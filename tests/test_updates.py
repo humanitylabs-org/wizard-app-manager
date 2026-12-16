@@ -116,21 +116,21 @@ def test_mode_defaults_to_ask_me_and_an_explicit_automatic_is_kept(tmp_path):
     h, ud = tmp_path / "wos", tmp_path / "units"
     st = updates.status(h, _base(tmp_path, "0.3.16"))
     assert updates.mode(h) == "ask" and st["mode"] == "ask" and st["chosen"] is False
-    # A box whose owner never chose gets no timer, and the installer records no choice for the owner.
-    assert updates.ensure_timer(h, ud, systemctl=False) == {"mode": "ask", "timer": False}
-    assert not (h / "updates.json").exists() and not (ud.exists() and list(ud.iterdir()))
+    # A box whose owner never chose gets only the overnight check (it acts on Automatic or Tonight, wizard-os#1672),
+    # and the installer records no choice for the owner.
+    assert updates.ensure_timer(h, ud, systemctl=False) == {"mode": "ask", "timer": True}
+    assert not (h / "updates.json").exists() and sorted(p.name for p in ud.iterdir()) == [
+        "wizard-os-update-night.service", "wizard-os-update-night.timer"]
     # A timer left by the old Automatic default does nothing for an owner who never chose.
     assert updates.apply_if_auto(h, _base(tmp_path, "0.3.17"), runner=lambda *a, **k: pytest.fail("ran"), is_busy=lambda: False).get("started") is not True
     updates.set_mode("auto", h, ud, systemctl=False)
-    assert updates.mode(h) == "auto" and (ud / "wizard-os-update.timer").is_file()
-    timer = (ud / "wizard-os-update.timer").read_text()
-    assert "OnCalendar=*-*-* 03:30" in timer and "RandomizedDelaySec=1h" in timer and "Persistent=true" in timer
-    assert "updates --apply-if-auto" in (ud / "wizard-os-update.service").read_text()
+    assert updates.mode(h) == "auto" and (ud / "wizard-os-update-night.timer").is_file()
+    assert not (ud / "wizard-os-update.timer").exists()     # the box-clock 03:30 timer is gone (wizard-os#1672)
     # An installer rerun after the owner chose Automatic keeps Automatic and its timer.
     assert updates.ensure_timer(h, ud, systemctl=False) == {"mode": "auto", "timer": True}
     assert updates.status(h, _base(tmp_path, "0.3.16"))["chosen"] is True
     updates.set_mode("ask", h, ud, systemctl=False)
-    assert updates.mode(h) == "ask" and not list(ud.iterdir())
+    assert updates.mode(h) == "ask" and (ud / "wizard-os-update-night.timer").is_file()
     with pytest.raises(SystemExit):
         updates.set_mode("sometimes", h, ud, systemctl=False)
     (h / "updates.json").write_text("{not json")
@@ -145,8 +145,8 @@ def test_a_box_that_always_automatic_moved_to_auto_stays_automatic_and_ask_me_is
     (h / "updates.json").write_text(json.dumps({"mode": "auto", "channel": "latest"}))   # as #465 left it
     st = updates.status(h, _base(tmp_path, "0.3.8"))
     assert st["mode"] == "auto" and st["chosen"] is True and "always_auto" not in st
-    # For testers + Automatic: the nightly timer plus the half-hourly tester timer (#1247)
-    assert updates.ensure_timer(h, ud, systemctl=False) == {"mode": "auto", "timer": True, "testers_timer": True}
+    # For testers + Automatic: overnight like every channel, no half-hourly timer (wizard-os#1672)
+    assert updates.ensure_timer(h, ud, systemctl=False) == {"mode": "auto", "timer": True}
     assert json.loads((h / "updates.json").read_text()) == {"mode": "auto", "channel": "latest"}
     res = updates.set_mode("ask", h, ud, systemctl=False)
     assert res == {"mode": "ask", "chosen": True} and "note" not in res
@@ -404,12 +404,12 @@ def test_a_host_run_box_keeps_no_timer_and_the_host_asks_before_its_disk_copy(tm
     monkeypatch.setattr(updates, "HOST_UPDATES", marker)
     _pin(h, "0.3.15")
     updates.set_mode("auto", h, ud, systemctl=False)
-    assert (ud / "wizard-os-update.timer").is_file()
+    assert (ud / "wizard-os-update-night.timer").is_file()
     marker.write_text("")
     assert updates.ensure_timer(h, ud, systemctl=False) == {"mode": "auto", "timer": False, "nightly": "host"}
-    assert not (ud / "wizard-os-update.timer").exists() and not (ud / "wizard-os-update.service").exists()
+    assert not list(ud.iterdir())
     updates.set_mode("auto", h, ud, systemctl=False)                                # choosing Automatic again
-    assert updates.mode(h) == "auto" and not (ud / "wizard-os-update.timer").exists()
+    assert updates.mode(h) == "auto" and not list(ud.iterdir())
     base, calls = _base(tmp_path, "0.3.16"), []
     assert updates.status(h, base)["by_host"] is True
     assert updates.apply_if_auto(h, base, _ok_runner(calls), is_busy=lambda: True, check=True)["skipped"] == "busy"
@@ -459,8 +459,8 @@ def test_heads_up_and_not_tonight_on_a_host_run_box(tmp_path, monkeypatch):
     assert not (h / updates.HOST_HEADSUP).exists()
 
 
-def test_not_now_on_for_testers_says_when_the_mac_tries_again(tmp_path, monkeypatch):
-    """For testers updates at any hour on a Mac, so the answer to the heads-up is Not now (a few hours), not tonight."""
+def test_not_tonight_on_every_channel_says_when_the_mac_tries_again(tmp_path, monkeypatch):
+    """For testers waits for the night on a Mac too (wizard-os#1672), so its answer is Not tonight like everyone's."""
     import time as _t
     h = tmp_path / "wos"
     monkeypatch.setattr(updates, "HOST_UPDATES", tmp_path / "updates-by-host")
@@ -469,7 +469,7 @@ def test_not_now_on_for_testers_says_when_the_mac_tries_again(tmp_path, monkeypa
     assert updates.postpone_host(h)["note"].startswith("Not tonight.")
     (h / "updates.json").write_text(json.dumps({"mode": "auto", "channel": "latest"}))
     res = updates.postpone_host(h)
-    assert res["note"].startswith(f"Not now. WizardOS tries again in {updates.TESTER_POSTPONE_HOURS} hours")
+    assert res["note"].startswith("Not tonight. WizardOS tries again tomorrow night")
     assert json.loads((h / updates.HOST_POSTPONE).read_text())["at"]
 
 
