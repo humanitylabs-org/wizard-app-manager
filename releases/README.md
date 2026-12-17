@@ -5389,3 +5389,8 @@ Fast-tracked as **fix** after 0h 36m on For testers (2026-12-17T21:49:10Z → 20
 Canonical: wizard-os releases/0.3.859.json (release train). SHA256: `9e3932908298c622ff0279c08f126d4f172277d713c13badd06d324cd545733c`.
 Latest 0.3.858 with Wizard UX c274ff1a -> aefc190a. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3124 Recommended fix: dead Wizards leave the switcher (box-wide forget list, app check, one row. Stable stays 0.3.858 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.859
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1710 (release train). `releases/stable` → 0.3.859; `promotions/0.3.859.json` sha256 `fd0d29a101b80887bc613b3bc47e20b07c693efa9f193b7e58f464190a9fb904`.
+Fast-tracked as **fix** after 0h 38m on For testers (2026-12-17T22:35:46Z → 2026-12-17T23:13:58Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.859.json`. Installed upgrade 0.3.858 → 0.3.859 passed: wizard-os docs/acceptance/promote-0.3.859.md.
