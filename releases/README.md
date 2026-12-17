@@ -5295,3 +5295,8 @@ Channel: on latest only.
 Canonical: wizard-os releases/0.3.850.json (release train). SHA256: `c689b54389efd08d63d77c84215e1b385dddd6b40d56603b507b429d866dce95`.
 Latest 0.3.849 with Wizard UX 0aba22e8 -> 0e16eae7. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3107 Recommended fix: send sheet sends once and labels a merged Wizard contact when Messenger g. Stable stays 0.3.848 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.850
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1692 (release train). `releases/stable` → 0.3.850; `promotions/0.3.850.json` sha256 `0e53409146375f9f394d43315c06787ab11a11cfef2f3c59e0664aed3e98ddcd`.
+Fast-tracked as **feature** after 0h 36m on For testers (2026-12-17T13:27:05Z → 2026-12-17T14:03:19Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.850.json`. Installed upgrade 0.3.848 → 0.3.850 passed: wizard-os docs/acceptance/promote-0.3.850.md.

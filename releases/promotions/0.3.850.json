@@ -1,0 +1,16 @@
+{
+  "version": "0.3.850",
+  "latest_since": "2026-12-17T13:27:05Z",
+  "promoted_at": "2026-12-17T14:03:19Z",
+  "upgrade_test": {
+    "from": "0.3.848",
+    "to": "0.3.850",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.850.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-ux#3107 Recommended fix: send sheet sends once and labels a merged Wizard contact when Messenger g). Installed upgrade 0.3.848 -> 0.3.850 passed on a disposable KVM guest (public os.sh): 336 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#3098 [feature] Strong suggestion: phone orb timer matches the Listening pill; Sending\u2026 waits fo; wizard-ux#3102 [feature] Strong suggestion: Look up names the note or earlier chat it leaned on (switch w; wizard-ux#3103 [feature] AI Chats: a Chat view beside Inbox and Sent (switch wizard/chat-tab, off by defa; wizard-ux#3105 [feature] Strong suggestion: desktop voice sends say Sending\u2026 then Sent on the real receip; wizard-ux#3107 [fix] Recommended fix: send sheet sends once and labels a merged Wizard contact when M; wizard-agent-service#998 [feature] Strong suggestion: Look up checks the agent's own notes and recent chats alongsi. Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
