@@ -5323,3 +5323,8 @@ Channel: on latest only.
 Canonical: wizard-os releases/0.3.853.json (release train). SHA256: `6839fd6c1d7af36ecb6ba388232f52884eb393e76a2de826dd94cf3c511a03a6`.
 Latest 0.3.852 with Agent Service 6cbb69e6 -> 7a37d6ac, Troubleshooter e558aded -> cdc4e9af. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3109 Recommended fix: Chats Filter drops its Focus section (the Inbox ▾ menu picks channels and; humanitylabs-org/wizard-ux#3110 Recommended fix: Open chat from the Sent bar switches to the Messages tab on the phone. Stable stays 0.3.851 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.853
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1698 (release train). `releases/stable` → 0.3.853; `promotions/0.3.853.json` sha256 `95d1a08bc6f6890d65d5358e6d234aa56367c23b0730ac5da9d4ec5561a35ca9`.
+Fast-tracked as **feature** after 0h 30m on For testers (2026-12-17T17:36:16Z → 2026-12-17T18:06:36Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.853.json`. Installed upgrade 0.3.851 → 0.3.853 passed: wizard-os docs/acceptance/promote-0.3.853.md.
