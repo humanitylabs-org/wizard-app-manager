@@ -25,9 +25,13 @@ MARK = "x-wizard-release-image"
 def _store_image(runtipi_root, store: str, app_id: str) -> str:
     """The image the store's recipe names for the app's main service ('' when unreadable)."""
     from .network import load_yaml
+    from .release_pins import IMAGE_VARS
+    name = next((k for k in IMAGE_VARS if k == app_id), None)   # only the shell/Agent Service ids name a path
+    if name is None or store != "wizardapps":
+        return ""
     try:
-        doc = load_yaml((Path(runtipi_root) / "repos" / store / "apps" / app_id / "docker-compose.yml").read_text())
-        return str((((doc or {}).get("services") or {}).get(app_id) or {}).get("image") or "")
+        doc = load_yaml((Path(runtipi_root) / "repos" / "wizardapps" / "apps" / name / "docker-compose.yml").read_text())
+        return str((((doc or {}).get("services") or {}).get(name) or {}).get("image") or "")
     except Exception:   # noqa: BLE001 - an unreadable store copy: pin the release image anyway
         return ""
 
