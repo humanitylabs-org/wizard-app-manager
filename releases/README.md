@@ -5272,3 +5272,9 @@ Channel: on latest only.
 
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1686 (release train). `releases/stable` → 0.3.847; `promotions/0.3.847.json` sha256 `cac172d6d24f237a2b52758645891756fece6489440b62877a0a046d735ca55a`.
 Fast-tracked as **feature** after 0h 39m on For testers (2026-12-17T11:20:03Z → 2026-12-17T11:59:32Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.847.json`. Installed upgrade 0.3.846 → 0.3.847 passed: wizard-os docs/acceptance/promote-0.3.847.md.
+
+## 0.3.848 provenance
+
+Canonical: wizard-os releases/0.3.848.json (release train). SHA256: `ae728fb9db6e03564df373ad4fa7024b14b83f973019de38299f19ea1fad02fe`.
+Latest 0.3.847 with Wizard UX a78bc265 -> f10c4d38. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#2963 Recommended fix: an open app's top bar shows the same icon as its Apps column row (Message. Stable stays 0.3.847 until the installed upgrade test passes.
+Channel: on latest only.
