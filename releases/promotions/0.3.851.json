@@ -1,0 +1,16 @@
+{
+  "version": "0.3.851",
+  "latest_since": "2026-12-17T14:09:18Z",
+  "promoted_at": "2026-12-17T14:49:10Z",
+  "upgrade_test": {
+    "from": "0.3.850",
+    "to": "0.3.851",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.851.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-ux#3108 Recommended fix: Needs you line and reply card fold open items after two, so the answer st). Installed upgrade 0.3.850 -> 0.3.851 passed on a disposable KVM guest (public os.sh): 383 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#3108 [fix] Recommended fix: Needs you line and reply card fold open items after two, so the; wizard-app-manager#1668 [maintenance] Maintenance: mirror WizardOS 0.3.847 onto latest (release train); wizard-app-manager#1669 [maintenance] Maintenance: mirror WizardOS stable 0.3.847 (release train, feature); wizard-app-manager#1670 [maintenance] Maintenance: mirror WizardOS 0.3.848 onto latest (release train); wizard-app-manager#1671 [maintenance] Maintenance: mirror WizardOS stable 0.3.848 (release train, feature); wizard-app-manager#1673 [maintenance] Maintenance: mirror WizardOS 0.3.849 onto latest (release train); wizard-app-manager#1674 [feature] Install: a new app's user-config folder is made even when user-config is root-ow; wizard-app-manager#1675 [maintenance] Maintenance: mirror WizardOS 0.3.850 onto latest (release train). Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
