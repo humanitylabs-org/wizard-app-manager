@@ -5350,3 +5350,9 @@ Channel: on latest only.
 
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1702 (release train). `releases/stable` → 0.3.855; `promotions/0.3.855.json` sha256 `0ad51951d7cfe7b608318e4c9a0a113e299c1ab1246f57e4f28124fd6dbdb6d1`.
 Fast-tracked as **feature** after 0h 41m on For testers (2026-12-17T19:28:02Z → 2026-12-17T20:09:48Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.855.json`. Installed upgrade 0.3.854 → 0.3.855 passed: wizard-os docs/acceptance/promote-0.3.855.md.
+
+## 0.3.856 provenance
+
+Canonical: wizard-os releases/0.3.856.json (release train). SHA256: `e7026458b01de653469616a6ee6de2ec6398e4eb335dd3c2df10283f4363b17c`.
+Latest 0.3.855 with Wizard UX 334d104d -> 8855013c, App Manager eb5dce21 -> 08c27b8d. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3120 Recommended fix: Welcome says why an AI's sign-in page can't open here instead of a browse; humanitylabs-org/wizard-app-manager#1684 Recommended fix: a reinstall takes back wam's own old Serve routes, so Claude opens at /wi. Stable stays 0.3.855 until the installed upgrade test passes.
+Channel: on latest only.
