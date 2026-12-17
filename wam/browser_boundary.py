@@ -346,6 +346,8 @@ def _strip(doc: dict, marker: str = MARK) -> dict:
             s["volumes"] = [v for v in vols if v not in (mark.get("volumes") or [])]
             if not s["volumes"]:
                 s.pop("volumes")
+        if mark.get("image") and s.get("image") == mark["image"]:   # release_image's block (#1665)
+            s.pop("image")
         if not s:
             svcs.pop(mark.get("service"))
     if isinstance(doc.get("services"), dict) and not doc["services"]:
@@ -353,13 +355,20 @@ def _strip(doc: dict, marker: str = MARK) -> dict:
     return doc
 
 
+def _record(block: dict) -> dict:
+    """What a block's marker records: the service, its variable names, its mounts and (release_image) its image."""
+    rec = {"service": block["service"], "environment": sorted(block["environment"]), "volumes": list(block["volumes"])}
+    return {**rec, "image": block["image"]} if block.get("image") else rec
+
+
 def _already(doc: dict, block: dict, marker: str) -> bool:
     """The block is in the override exactly as asked (its record, its values and its mounts), wherever it sits."""
-    want = {"service": block["service"], "environment": sorted(block["environment"]), "volumes": list(block["volumes"])}
-    if doc.get(marker) != want:
+    if doc.get(marker) != _record(block):
         return False
     svc = (doc.get("services") or {}).get(block["service"])
     if not isinstance(svc, dict):
+        return False
+    if block.get("image") and svc.get("image") != block["image"]:
         return False
     env = svc.get("environment") if isinstance(svc.get("environment"), dict) else {}
     vols = svc.get("volumes") if isinstance(svc.get("volumes"), list) else []
@@ -406,10 +415,15 @@ def render(path, block: dict | None, marker: str = MARK):
         vols = svc.setdefault("volumes", []) if block["volumes"] else svc.get("volumes", [])
         if not isinstance(vols, list):
             raise ValueError(f"{path}: {block['service']}.volumes must be a list")
+        if block.get("image"):
+            if svc.get("image") not in (None, block["image"]):
+                raise ValueError(f"{path}: hand-written {block['service']}.image present; remove it first")
+            svc["image"] = block["image"]
         env.update(block["environment"])
+        if block.get("image") and not env:
+            svc.pop("environment")   # an image-only block adds no environment key
         vols.extend(v for v in block["volumes"] if v not in vols)   # an env-only block adds no volumes key
-        doc[marker] = {"service": block["service"], "environment": sorted(block["environment"]),
-                     "volumes": list(block["volumes"])}
+        doc[marker] = _record(block)
     head = []   # keep the leading comment header exactly as other writers left it
     for line in (before or "").splitlines():
         if not line.startswith("#"):

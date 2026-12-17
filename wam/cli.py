@@ -514,6 +514,8 @@ def install(c: Config, app_id: str, given: dict[str, str] | None = None, wait: b
             alongside.adopt_media(c.runtipi_root, _app_image(c, alongside.load(c.home) or al, app_id), alongside.container_user(al["agent"]))
         # fixed loopback ports: the agent's `wizard` MCP entry names the shell's; the shell names the service's
         form["port"] = alongside.service_port(al) if role == "service" else int(al["shell"]["port"])
+    from . import release_image as _ri   # #1665: a stock box runs the release's shell/Agent Service image
+    _ri.sync_app(c.home, c.runtipi_root, STORE, app_id)
     if role and not al:   # wizard-os#133: the shell token block, only when the box switched the boundary on
         from . import browser_boundary as _bb
         _bb.sync_app(c.home, c.runtipi_root, STORE, app_id)
@@ -2416,6 +2418,13 @@ def stock_release_updates(c: Config, rt: Runtipi, failed: dict, only: set[str] |
             return int(json.loads((p / "config.json").read_text()).get("tipi_version") or 0)
         except (OSError, ValueError, TypeError, AttributeError):
             return 0
+
+    def _commit(p: Path) -> str:
+        try:
+            return (p / ".wizard-commit").read_text().strip()
+        except OSError:
+            return ""
+    from . import release_image
     out = []
     promotion = None
     for app_id in dict.fromkeys(defaults):
@@ -2423,7 +2432,11 @@ def stock_release_updates(c: Config, rt: Runtipi, failed: dict, only: set[str] |
             continue
         store_copy = c.runtipi_root / "repos" / STORE / "apps" / app_id
         live = c.runtipi_root / "apps" / STORE / app_id
-        if tipi(store_copy) <= tipi(live):
+        # #1665: the store may lag the release: the release's shell/Agent Service image still moves an app whose
+        # store copy is the one it runs (a store copy at another commit is never put in by this alone)
+        pin_only = (tipi(store_copy) <= tipi(live) and _commit(store_copy) == _commit(live)
+                    and release_image.pending(c.home, c.runtipi_root, STORE, app_id))
+        if tipi(store_copy) <= tipi(live) and not pin_only:
             continue
         if app_id == "hermes-agent":
             from . import hermes_promotion
@@ -2442,7 +2455,8 @@ def stock_release_updates(c: Config, rt: Runtipi, failed: dict, only: set[str] |
             hermes_promotion.wait_for_work(c, promotion)
         try:
             want = (store_copy / ".wizard-commit").read_text().strip()
-            print(f"updating {app_id} to the Wizard store's {want[:12]}", file=sys.stderr)
+            print(f"moving {app_id} to the release's image" if pin_only else
+                  f"updating {app_id} to the Wizard store's {want[:12]}", file=sys.stderr)
             rec = stock_record(c, app_id)
             urn = f"{app_id}:{STORE}"
             before = (rt.app(urn) or {}).get("app") or {}
@@ -3888,6 +3902,9 @@ def _app_update(c: "Config", app_id: str, backup: bool = True, timeout: int | No
         alongside.write_shell_override(c.runtipi_root, store, app, c.home, role)
         if role != "shell":
             _session_timer_on_update(c)
+    if store == STORE:   # #1665: the release's image on a stock box (an installer run moves it, others keep it)
+        from . import release_image
+        release_image.sync_app(c.home, c.runtipi_root, store, app)
     if store == STORE:
         # Same owner gate as install: an update must not bring in host access (or networks the app does not own)
         # that the installed recipe didn't have, unless the owner allowed this app.
