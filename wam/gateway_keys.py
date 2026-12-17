@@ -167,6 +167,30 @@ class RuntipiFiles:
                 '&& mv -f "$t" "$1" || { rm -f "$t"; exit 1; }',
                 self._inner(p), format(mode, "o"), str(uid), str(gid), stdin=data), f"write {p}")
 
+    def own_dir(self, p: Path, uid: int, gid: int) -> None:
+        """Make the folder `p` (and missing parents) as root, then give `p` itself to uid:gid, mode 700. Never
+        through a link."""
+        from .app_rename import _ok, _sh
+        _ok(_sh('[ ! -L "$1" ] || exit 3; mkdir -p "$1" && [ ! -L "$1" ] && chown "$2:$3" "$1" && chmod 700 "$1"',
+                self._inner(p), str(uid), str(gid)), f"mkdir {p}")
+
+
+def user_config_dir(runtipi_root: Path, app_id: str, store: str = STORE) -> Path:
+    """The app's Runtipi user-config folder, made when missing so wam (the owner's user) can write its app.env and
+    compose override there. Runtipi makes `user-config/<store>` root-owned 755 on owner boxes (#1672): the folder is
+    then made as root through the runtipi container and handed to wam's user, owner-only (Runtipi reads it as root).
+    An existing folder is left as it is."""
+    d = Path(runtipi_root) / "user-config" / store / app_id
+    if d.is_dir() and not d.is_symlink():
+        return d
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+    except PermissionError:
+        pass
+    RuntipiFiles(Path(runtipi_root)).own_dir(d, os.getuid(), os.getgid())
+    return d
+
 
 def host_gateway_home(home: Path | None) -> Path | None:
     """The WIZARD_OS_HOME of an Agent Service that runs on the host (no Runtipi Service app): the Wizard home when it

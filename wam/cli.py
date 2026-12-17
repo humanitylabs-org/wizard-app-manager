@@ -506,6 +506,11 @@ def install(c: Config, app_id: str, given: dict[str, str] | None = None, wait: b
         raise SystemExit(f"this box runs the {alongside.LEGACY_BUNDLE} bundle (the shell and the Agent Service in one). "
                          f"Split it with `wam shell-split` (stops the bundle, copies its state, installs both apps); "
                          f"installing {app_id} beside it would start a second Agent Service")
+    try:   # #1672: Runtipi's user-config/<store> is root-owned on owner boxes; make the app's own folder wam's first
+        from .gateway_keys import user_config_dir
+        user_config_dir(c.runtipi_root, app_id, STORE)
+    except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+        print(f"note: {app_id} has no user-config folder yet ({str(e)[:160]})", file=sys.stderr)
     if (al := alongside.load(c.home)) and role:
         alongside.write_shell_override(c.runtipi_root, STORE, app_id, c.home, role)
         # Alongside is configured before bootstrap creates this app. Prepare upload storage here too,
@@ -952,8 +957,8 @@ def backfill_owner_login(c: Config, app_id: str) -> bool:
 
 def write_user_env(runtipi_root: Path, app_id: str, values: dict[str, str]) -> Path:
     """Merge KEY=VALUE pairs into the app's Runtipi user-config app.env (kept across updates), owner-only."""
-    p = runtipi_root / "user-config" / STORE / app_id / "app.env"
-    p.parent.mkdir(parents=True, exist_ok=True)
+    from .gateway_keys import user_config_dir
+    p = user_config_dir(runtipi_root, app_id, STORE) / "app.env"
     keep = [l for l in (p.read_text().splitlines() if p.is_file() else [])
             if l.partition("=")[0].strip() not in values]
     p.write_text("\n".join(keep + [f"{k}={v}" for k, v in values.items()]) + "\n")
