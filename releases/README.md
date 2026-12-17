@@ -5300,3 +5300,9 @@ Channel: on latest only.
 
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1692 (release train). `releases/stable` → 0.3.850; `promotions/0.3.850.json` sha256 `0e53409146375f9f394d43315c06787ab11a11cfef2f3c59e0664aed3e98ddcd`.
 Fast-tracked as **feature** after 0h 36m on For testers (2026-12-17T13:27:05Z → 2026-12-17T14:03:19Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.850.json`. Installed upgrade 0.3.848 → 0.3.850 passed: wizard-os docs/acceptance/promote-0.3.850.md.
+
+## 0.3.851 provenance
+
+Canonical: wizard-os releases/0.3.851.json (release train). SHA256: `94b93397ecf7bfab10f6b1af20356735c7894fe33c94f7cb11a0094615e280f3`.
+Latest 0.3.850 with Wizard UX 0e16eae7 -> 4c1fb2ea, App Manager 8005ea3d -> eb5dce21. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3108 Recommended fix: Needs you line and reply card fold open items after two, so the answer st. Stable stays 0.3.850 until the installed upgrade test passes.
+Channel: on latest only.
