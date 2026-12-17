@@ -1,0 +1,16 @@
+{
+  "version": "0.3.855",
+  "latest_since": "2026-12-17T19:28:02Z",
+  "promoted_at": "2026-12-17T20:09:48Z",
+  "upgrade_test": {
+    "from": "0.3.854",
+    "to": "0.3.855",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.855.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-app-manager#1684 Recommended fix: a reinstall takes back wam's own old Serve routes, so Claude opens at /wi). Installed upgrade 0.3.854 -> 0.3.855 passed on a disposable KVM guest (public os.sh): 399 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#3114 [feature] Strong suggestion: Archived unfolds inside Sent (switch wizard/archived-in-sent,; wizard-agent-service#1001 [feature] Chat threads: short conversational replies with no status line, tracker or Inbox. Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
