@@ -1,0 +1,16 @@
+{
+  "version": "0.3.848",
+  "latest_since": "2026-12-17T12:06:26Z",
+  "promoted_at": "2026-12-17T12:43:02Z",
+  "upgrade_test": {
+    "from": "0.3.847",
+    "to": "0.3.848",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.848.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-ux#2963 Recommended fix: an open app's top bar shows the same icon as its Apps column row (Message). Installed upgrade 0.3.847 -> 0.3.848 passed on a disposable KVM guest (public os.sh): 368 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#2963 [fix] Recommended fix: an open app's top bar shows the same icon as its Apps column ro; wizard-ux#3100 [feature] Strong suggestion: Settings \u203a Privacy says whether your agent can change install. Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
