@@ -1,0 +1,16 @@
+{
+  "version": "0.3.857",
+  "latest_since": "2026-12-17T20:54:37Z",
+  "promoted_at": "2026-12-17T21:39:42Z",
+  "upgrade_test": {
+    "from": "0.3.856",
+    "to": "0.3.857",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.857.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-ux#3125 Recommended fix: one failed reply shows one error card; humanitylabs-org/wizard-ux#3126 Unread-at-latest on for everyone, switch removed; humanitylabs-org/wizard-agent-service#1002 Recommended fix: a removed Wizard stays removed on every device (ui-preferences forgottenW). Installed upgrade 0.3.856 -> 0.3.857 passed on a disposable KVM guest (public os.sh): 445 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#3116 [feature] Strong suggestion: Chat view is a real chat (own thread, bubbles, no thread chro; wizard-ux#3122 [feature] Strong suggestion: on the desktop an unread chat opens at its latest reply (swit; wizard-ux#3123 [feature] Archived row in Sent on for everyone, switch wizard/archived-in-sent removed; wizard-ux#3125 [fix] Recommended fix: one failed reply shows one error card; wizard-agent-service#1002 [fix] Recommended fix: a removed Wizard stays removed on every device (ui-preferences . Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
