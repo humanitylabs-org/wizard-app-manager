@@ -5317,3 +5317,9 @@ Fast-tracked as **feature** after 0h 39m on For testers (2026-12-17T14:09:18Z �
 Canonical: wizard-os releases/0.3.852.json (release train). SHA256: `8de43ff3dc0cac8986cee49d6af64404f36ba1936e2e92c85e7157f898017450`.
 Latest 0.3.851 with Wizard UX 4c1fb2ea -> 81d6b415. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3109 Recommended fix: Chats Filter drops its Focus section (the Inbox ▾ menu picks channels and; humanitylabs-org/wizard-ux#3110 Recommended fix: Open chat from the Sent bar switches to the Messages tab on the phone. Stable stays 0.3.851 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.853 provenance
+
+Canonical: wizard-os releases/0.3.853.json (release train). SHA256: `6839fd6c1d7af36ecb6ba388232f52884eb393e76a2de826dd94cf3c511a03a6`.
+Latest 0.3.852 with Agent Service 6cbb69e6 -> 7a37d6ac, Troubleshooter e558aded -> cdc4e9af. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3109 Recommended fix: Chats Filter drops its Focus section (the Inbox ▾ menu picks channels and; humanitylabs-org/wizard-ux#3110 Recommended fix: Open chat from the Sent bar switches to the Messages tab on the phone. Stable stays 0.3.851 until the installed upgrade test passes.
+Channel: on latest only.
