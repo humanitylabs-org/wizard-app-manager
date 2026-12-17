@@ -1,0 +1,16 @@
+{
+  "version": "0.3.858",
+  "latest_since": "2026-12-17T21:49:10Z",
+  "promoted_at": "2026-12-17T22:26:09Z",
+  "upgrade_test": {
+    "from": "0.3.857",
+    "to": "0.3.858",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.858.md"
+  },
+  "fast_track": {
+    "classification": "fix",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-ux#3126 Unread-at-latest on for everyone, switch removed; humanitylabs-org/wizard-agent-service#1003 Recommended fix: the phone's Wizard checks reach every device (ui-preferences wizardReach)). Installed upgrade 0.3.857 -> 0.3.858 passed on a disposable KVM guest (public os.sh): 337 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#3126 [fix] Unread-at-latest on for everyone, switch removed; wizard-agent-service#1003 [fix] Recommended fix: the phone's Wizard checks reach every device (ui-preferences wi. Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}

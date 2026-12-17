@@ -5378,3 +5378,8 @@ Fast-tracked as **feature** after 0h 45m on For testers (2026-12-17T20:54:37Z �
 Canonical: wizard-os releases/0.3.858.json (release train). SHA256: `edd1310d003f45e096b61fefb9f1db2215d9be7f2b89ed71595e30a1a2368644`.
 Latest 0.3.857 with Wizard UX dc8dd841 -> c274ff1a, Agent Service 486ca648 -> 997f10fa. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3126 Unread-at-latest on for everyone, switch removed; humanitylabs-org/wizard-agent-service#1003 Recommended fix: the phone's Wizard checks reach every device (ui-preferences wizardReach). Stable stays 0.3.857 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.858
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1708 (release train). `releases/stable` → 0.3.858; `promotions/0.3.858.json` sha256 `008e22589dbf32777ff978360acd7ee345aa701ced7d471619b1cac7c750ce31`.
+Fast-tracked as **fix** after 0h 36m on For testers (2026-12-17T21:49:10Z → 2026-12-17T22:26:09Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.858.json`. Installed upgrade 0.3.857 → 0.3.858 passed: wizard-os docs/acceptance/promote-0.3.858.md.
