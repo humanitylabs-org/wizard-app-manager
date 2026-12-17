@@ -5367,3 +5367,8 @@ Fast-tracked as **feature** after 0h 30m on For testers (2026-12-17T20:17:02Z �
 Canonical: wizard-os releases/0.3.857.json (release train). SHA256: `da464299398d33b6cacf6f5ddac296c836eaef5b6ed9db3c0809175a15a22743`.
 Latest 0.3.856 with Wizard UX 8855013c -> dc8dd841, Agent Service 5098d9fc -> 486ca648. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3125 Recommended fix: one failed reply shows one error card; humanitylabs-org/wizard-agent-service#1002 Recommended fix: a removed Wizard stays removed on every device (ui-preferences forgottenW. Stable stays 0.3.856 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.857
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1706 (release train). `releases/stable` → 0.3.857; `promotions/0.3.857.json` sha256 `60a6aed44603ebb81a56f4727194ad4e28440547fc75fb92f1cb9a3f5ed1220b`.
+Fast-tracked as **feature** after 0h 45m on For testers (2026-12-17T20:54:37Z → 2026-12-17T21:39:42Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.857.json`. Installed upgrade 0.3.856 → 0.3.857 passed: wizard-os docs/acceptance/promote-0.3.857.md.
