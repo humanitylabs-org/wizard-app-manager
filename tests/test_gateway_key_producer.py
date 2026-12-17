@@ -233,6 +233,65 @@ def test_the_pre_split_wizard_shell_gateway_gets_its_keys_too(tmp_path):
     assert gateway_keys.check(r, home, root)[1] is True
 
 
+def test_an_agent_service_on_the_host_gets_its_keys_in_the_wizard_home(tmp_path):
+    """wizard-agent-service#987: a Service that runs on the host (no Runtipi Service app) reads its keys from the Wizard
+    home. Its file held only a hand-written Messenger key, so Tinfoil refused every Look up call: the producer now keeps
+    that file too, adopting the hand-written key and adding one for every other app with tools."""
+    home, root = tmp_path / "wizard-os", tmp_path / "runtipi"
+    (home / "grants").mkdir(parents=True)
+    root.mkdir()
+    gw = home / "grants" / "agent-service.json"
+    gw.write_text(json.dumps({"outgoing": {"messenger": HAND}}))
+    os.chmod(gw, 0o600)
+    files = LocalFiles()
+    box = SimpleNamespace(home=home, runtipi_root=root, files=files)
+    app_file(box, "messenger", incoming=[{"from": HOST, "sha256": gateway_keys.digest(HAND)}])
+    tinfoil = app_file(box, "wizard-tinfoil")
+    r = {"apps": [app("wizard-ux", mcp=False), app("messenger"), app("wizard-tinfoil")]}
+    res = gateway_keys.sync(r, home, root, files=files)
+    assert res["keys"] == ["messenger", "wizard-tinfoil"] and res["minted"] == ["wizard-tinfoil"]
+    keys = json.loads(gw.read_text())["outgoing"]
+    assert keys["messenger"] == HAND
+    assert rows(tinfoil) == [{"from": HOST, "sha256": gateway_keys.digest(keys["wizard-tinfoil"])}]
+    assert stat.S_IMODE(gw.stat().st_mode) == 0o600
+    # Without any of the Service's files in the Wizard home there is no Service here: nothing is written.
+    bare, root2 = tmp_path / "bare", tmp_path / "runtipi2"
+    bare.mkdir()
+    root2.mkdir()
+    out = gateway_keys.sync(r, bare, root2, files=LocalFiles())
+    assert out["skipped"] == {"*": "no Agent Service from Wizard Apps installed"}
+    assert not (bare / "grants").exists()
+
+
+def test_the_host_service_file_is_written_on_the_host_and_app_rows_through_runtipi(tmp_path, monkeypatch):
+    """With no injected files, the host Service's key file is a plain host file and each app's row goes through
+    Runtipi (root-owned app-data)."""
+    home, root = tmp_path / "wizard-os", tmp_path / "runtipi"
+    (home / "app-tokens").mkdir(parents=True)
+    root.mkdir()
+    box = SimpleNamespace(home=home, runtipi_root=root)
+    app_file(box, "wizard-tinfoil")
+    seen = []
+    local = LocalFiles()
+
+    class Through(LocalFiles):
+        def read(self, p):
+            seen.append(("runtipi-read", Path(p).parent.parent.name))
+            return local.read(p)
+
+        def write(self, p, data, mode, uid, gid):
+            seen.append(("runtipi-write", Path(p).parent.parent.name))
+            return local.write(p, data, mode, uid, gid)
+
+    monkeypatch.setattr(gateway_keys, "RuntipiFiles", lambda _root: Through())
+    res = gateway_keys.sync({"apps": [app("wizard-tinfoil")]}, home, root)
+    assert res["keys"] == ["wizard-tinfoil"]
+    assert ("runtipi-write", "wizard-tinfoil") in seen
+    assert all(name == "wizard-tinfoil" for _, name in seen)
+    gw = home / "grants" / "agent-service.json"
+    assert "wizard-tinfoil" in json.loads(gw.read_text())["outgoing"] and stat.S_IMODE(gw.stat().st_mode) == 0o600
+
+
 def test_no_feature_switch_is_read(monkeypatch):
     import inspect
     from wam import feature_switches

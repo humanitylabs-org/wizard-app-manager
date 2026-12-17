@@ -168,6 +168,24 @@ class RuntipiFiles:
                 self._inner(p), format(mode, "o"), str(uid), str(gid), stdin=data), f"write {p}")
 
 
+def host_gateway_home(home: Path | None) -> Path | None:
+    """The WIZARD_OS_HOME of an Agent Service that runs on the host (no Runtipi Service app): the Wizard home when it
+    already holds that Service's files (its `app-tokens/` folder, inbox_tokens.host_service_home, or a real
+    `grants/agent-service.json`). None otherwise: a box with no Service at all gets no key file."""
+    from .inbox_tokens import host_service_home
+    found = host_service_home(home)
+    if found is not None or not home:
+        return found
+    h = Path(home).expanduser()
+    try:
+        gw = h / "grants" / "agent-service.json"
+        if h.is_dir() and not h.is_symlink() and not gw.parent.is_symlink() and gw.is_file() and not gw.is_symlink():
+            return h
+    except OSError:
+        pass
+    return None
+
+
 def _store(a: dict) -> str:
     """The store an installed app came from (registry `urn` is `<id>:<store>`); no urn counts as Wizard Apps."""
     return str(a.get("urn") or f"_:{STORE}").partition(":")[2]
@@ -229,24 +247,33 @@ def _sync(reg: dict, home: Path, runtipi_root: Path, files, mint) -> dict:
     round: the app's row goes first, then the key. Only apps this producer managed lose a key; a hand-written key for an
     app it never saw stays. The registry never holds two installed apps with one id (registry.build refuses that), so the
     gateway's bare app id names exactly one installation."""
-    files = files or RuntipiFiles(runtipi_root)
     out: dict = {"keys": [], "minted": [], "rows_added": [], "removed": [], "skipped": {}}
     apps = [a for a in (reg or {}).get("apps") or [] if isinstance(a, dict) and a.get("id")]
     # The gateway is the split Agent Service, or on older boxes the pre-split `wizard-shell` bundle (same order as
     # `path()`, so the doctor check and the producer always look at one file; Codex on #632).
     installed = {a["id"] for a in apps if str(a.get("urn", "")).endswith(f":{STORE}")}
     gateway = next((g for g in AGENT_SERVICE_APPS if g in installed), None)
-    if gateway is None:
-        return {**out, "skipped": {"*": "no Agent Service from Wizard Apps installed"}}
-    data = Path(runtipi_root) / "app-data" / STORE / gateway / "data"
-    os_home = data / "wizard-os"
-    st = files.stat(os_home)
+    gw_files = files
+    if gateway is not None:
+        os_home = Path(runtipi_root) / "app-data" / STORE / gateway / "data" / "wizard-os"
+    else:
+        # A Service that runs on the host itself (wizard-agent-service#987, like inbox_tokens #931: a systemd Service on
+        # 127.0.0.1:8923) reads its keys from the Wizard home; the apps' own grants files stay in Runtipi.
+        os_home = host_gateway_home(home)
+        if os_home is None:
+            return {**out, "skipped": {"*": "no Agent Service from Wizard Apps installed"}}
+        if gw_files is None:
+            from .inbox_tokens import HostFiles
+            gw_files = HostFiles()
+    files = files or RuntipiFiles(runtipi_root)
+    gw_files = gw_files or files
+    st = gw_files.stat(os_home)
     if st is None:
         # The service creates its WIZARD_OS_HOME as the user it runs as; until it has, we don't know that user.
         return {**out, "skipped": {"*": "the Agent Service has not created its data folder yet"}}
     _, uid, gid = st
     gw = os_home / "grants" / "agent-service.json"
-    raw = files.read(gw)
+    raw = gw_files.read(gw)
     try:
         gdoc = json.loads(raw) if raw is not None else {}
     except ValueError:
@@ -321,9 +348,9 @@ def _sync(reg: dict, home: Path, runtipi_root: Path, files, mint) -> dict:
 
     # 3. Then the gateway file: 0600, owned by the user the Agent Service runs as (the gateway refuses anything else).
     new = {**gdoc, "outgoing": outgoing}
-    gst = files.stat(gw)
+    gst = gw_files.stat(gw)
     if raw is None or new != gdoc or gst is None or gst[0] != 0o600 or gst[1] != uid:
-        files.write(gw, _dump(new), 0o600, uid, gid)
+        gw_files.write(gw, _dump(new), 0o600, uid, gid)
     _save_state(home, managed)
     return out
 
