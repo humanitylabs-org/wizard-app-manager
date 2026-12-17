@@ -96,7 +96,7 @@ def _no_real_host_dashboard(request, tmp_path, monkeypatch):
 
         def _no(self, *a, **k):
             raise RuntimeError("the runtipi container is disabled in unit tests")
-        read = stat = write = _no
+        read = stat = write = own_dir = _no
     monkeypatch.setattr(gateway_keys, "RuntipiFiles", _NoRuntipiFiles)
 
 

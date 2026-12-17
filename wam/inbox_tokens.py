@@ -26,6 +26,7 @@ import os
 import re
 import secrets
 import stat
+import subprocess
 import sys
 from pathlib import Path
 
@@ -194,10 +195,15 @@ def _write_user_env(runtipi_root: Path, app_id: str, values: dict[str, str], sto
     wam user may not write there (Runtipi's user-config is root-owned on owner boxes, #931), the same merge is
     written as root through the runtipi container."""
     p = _env_path(runtipi_root, app_id, store)
+    from .gateway_keys import user_config_dir
 
     def merged(text: str | None) -> str:
         keep = [l for l in (text or "").splitlines() if l.partition("=")[0].strip() not in values]
         return "\n".join(keep + [f"{k}={v}" for k, v in values.items()]) + "\n"
+    try:   # #1672: a new app's folder is made wam's own, so the plain write below works
+        user_config_dir(runtipi_root, app_id, store)
+    except (RuntimeError, OSError, subprocess.SubprocessError):
+        pass   # the write as root below makes it
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
         text = merged(p.read_text() if p.is_file() else None)
