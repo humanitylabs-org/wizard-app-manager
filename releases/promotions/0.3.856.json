@@ -1,0 +1,16 @@
+{
+  "version": "0.3.856",
+  "latest_since": "2026-12-17T20:17:02Z",
+  "promoted_at": "2026-12-17T20:48:01Z",
+  "upgrade_test": {
+    "from": "0.3.855",
+    "to": "0.3.856",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.856.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-ux#3120 Recommended fix: Welcome says why an AI's sign-in page can't open here instead of a browse; humanitylabs-org/wizard-agent-service#1002 Recommended fix: a removed Wizard stays removed on every device (ui-preferences forgottenW; humanitylabs-org/wizard-app-manager#1684 Recommended fix: a reinstall takes back wam's own old Serve routes, so Claude opens at /wi). Installed upgrade 0.3.855 -> 0.3.856 passed on a disposable KVM guest (public os.sh): 198 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#3111 [feature] Strong suggestion: three more built-in Looks, Guild Hall, Simple and Starship (w; wizard-ux#3120 [fix] Recommended fix: Welcome says why an AI's sign-in page can't open here instead o; wizard-ux#3121 [feature] Strong suggestion: Morning Report wears the approved steam-free mug; wizard-app-manager#1676 [maintenance] Maintenance: mirror WizardOS stable 0.3.850 (release train, feature); wizard-app-manager#1677 [maintenance] Maintenance: mirror WizardOS 0.3.851 onto latest (release train); wizard-app-manager#1678 [maintenance] Maintenance: mirror WizardOS stable 0.3.851 (release train, feature); wizard-app-manager#1679 [maintenance] Maintenance: mirror WizardOS 0.3.852 onto latest (release train); wizard-app-manager#1680 [maintenance] Maintenance: mirror WizardOS 0.3.853 onto latest (release train); wizard-app-manager#1681 [maintenance] Maintenance: mirror WizardOS stable 0.3.853 (release train, feature); wizard-app-manager#1682 [maintenance] Maintenance: mirror WizardOS 0.3.854 onto latest (release train); wizard-app-manager#1684 [fix] Recommended fix: a reinstall takes back wam's own old Serve routes, so Claude op; wizard-app-manager#1685 [maintenance] Maintenance: mirror WizardOS stable 0.3.854 (release train, fix); wizard-app-manager#1686 [maintenance] Maintenance: mirror WizardOS 0.3.855 onto latest (release train). Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
