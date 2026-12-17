@@ -5289,3 +5289,9 @@ Fast-tracked as **feature** after 0h 36m on For testers (2026-12-17T12:06:26Z â†
 Canonical: wizard-os releases/0.3.849.json (release train). SHA256: `465c0e36da0a8d4cd46929c234901d3b8c93ef1caa666b243b2343e748e6ca84`.
 Latest 0.3.848 with Wizard UX f10c4d38 -> 0aba22e8, Agent Service d6f9695a -> 6cbb69e6. Cut by the release train for merged Recommended fixes: no fix (forced proof run). Stable stays 0.3.848 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.850 provenance
+
+Canonical: wizard-os releases/0.3.850.json (release train). SHA256: `c689b54389efd08d63d77c84215e1b385dddd6b40d56603b507b429d866dce95`.
+Latest 0.3.849 with Wizard UX 0aba22e8 -> 0e16eae7. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3107 Recommended fix: send sheet sends once and labels a merged Wizard contact when Messenger g. Stable stays 0.3.848 until the installed upgrade test passes.
+Channel: on latest only.
