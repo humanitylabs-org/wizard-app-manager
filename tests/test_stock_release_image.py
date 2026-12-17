@@ -116,15 +116,16 @@ def test_the_block_sits_beside_other_wam_blocks(box):
     assert override(root, "wizard-agent-service")["services"]["wizard-agent-service"] == {"image": SVC_NEW}
 
 
-def test_a_hand_written_image_is_refused_not_overwritten(box):
+def test_a_hand_written_image_is_kept_and_never_stops_an_install_or_update(box, capsys):
     home, root = box
     store_app(root, "wizard-ux", OLD)
     p = browser_boundary.override_path(root, "wizardapps", "wizard-ux")
     p.parent.mkdir(parents=True)
     p.write_text("services:\n  wizard-ux:\n    image: my/own:build\n")
-    with pytest.raises(ValueError, match="hand-written"):
-        release_image.sync_app(home, root, "wizardapps", "wizard-ux")
-    assert "my/own:build" in p.read_text()
+    assert not release_image.pending(home, root, "wizardapps", "wizard-ux")
+    assert not release_image.sync_app(home, root, "wizardapps", "wizard-ux")
+    assert p.read_text() == "services:\n  wizard-ux:\n    image: my/own:build\n"
+    assert "keeps its own override" in capsys.readouterr().err
 
 
 def test_installer_moves_an_installed_shell_to_the_release_image_when_the_store_has_nothing_newer(box, monkeypatch):
@@ -158,3 +159,7 @@ def test_installer_moves_an_installed_shell_to_the_release_image_when_the_store_
     assert override(root)["services"]["wizard-ux"]["image"] == NEW
     # rerun: already on the release image, nothing to do
     assert cli.release_updates(c, rt, {}) == [] and updated == ["wizard-ux"]
+    # a broken override on one app never stops the installer's update of the others
+    browser_boundary.override_path(root, "wizardapps", "wizard-ux").write_text("services: [oops\n")
+    (root / "repos" / "wizardapps" / "apps" / "files" / "config.json").write_text(json.dumps({"tipi_version": 2}))
+    assert cli.release_updates(c, rt, {}) == ["files"] and updated == ["wizard-ux", "files"]

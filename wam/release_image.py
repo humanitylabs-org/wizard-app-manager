@@ -26,7 +26,8 @@ def _store_image(runtipi_root, store: str, app_id: str) -> str:
     """The image the store's recipe names for the app's main service ('' when unreadable)."""
     from .network import load_yaml
     from .release_pins import IMAGE_VARS
-    name = next((k for k in IMAGE_VARS if k == app_id), None)   # only the shell/Agent Service ids name a path
+    # only the shell/Agent Service ids name a path; the constant key (not app_id itself) keeps CodeQL's path check
+    name = next((k for k in IMAGE_VARS if k == app_id), None)
     if name is None or store != "wizardapps":
         return ""
     try:
@@ -74,7 +75,13 @@ def pending(home, runtipi_root, store: str, app_id: str) -> bool:
     if not applies(home, app_id):
         return False
     say, b = block(runtipi_root, store, app_id)
-    return say and _bb.render(_bb.override_path(runtipi_root, store, app_id), b, MARK) is not None
+    if not say:
+        return False
+    try:
+        return _bb.render(_bb.override_path(runtipi_root, store, app_id), b, MARK) is not None
+    except ValueError as e:   # a hand-written image or a broken override: the owner's, left as it is
+        _note(app_id, e)
+        return False
 
 
 def sync_app(home, runtipi_root, store: str, app_id: str) -> bool:
@@ -82,4 +89,15 @@ def sync_app(home, runtipi_root, store: str, app_id: str) -> bool:
     if not applies(home, app_id):
         return False
     say, b = block(runtipi_root, store, app_id)
-    return say and _bb.write_overlay(_bb.override_path(runtipi_root, store, app_id), b, MARK)
+    if not say:
+        return False
+    try:
+        return _bb.write_overlay(_bb.override_path(runtipi_root, store, app_id), b, MARK)
+    except ValueError as e:   # never block an install or update over it (hand_overrides reports such an override)
+        _note(app_id, e)
+        return False
+
+
+def _note(app_id: str, e: Exception) -> None:
+    import sys
+    print(f"note: {app_id} keeps its own override, not the release's image ({str(e)[:160]})", file=sys.stderr)
