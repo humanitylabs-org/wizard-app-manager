@@ -5328,3 +5328,9 @@ Channel: on latest only.
 
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1698 (release train). `releases/stable` → 0.3.853; `promotions/0.3.853.json` sha256 `95d1a08bc6f6890d65d5358e6d234aa56367c23b0730ac5da9d4ec5561a35ca9`.
 Fast-tracked as **feature** after 0h 30m on For testers (2026-12-17T17:36:16Z → 2026-12-17T18:06:36Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.853.json`. Installed upgrade 0.3.851 → 0.3.853 passed: wizard-os docs/acceptance/promote-0.3.853.md.
+
+## 0.3.854 provenance
+
+Canonical: wizard-os releases/0.3.854.json (release train). SHA256: `2cf4a44708b83ce901d341d133388956f3380cf55c33471ee022ac050b8b4098`.
+Latest 0.3.853 with Wizard UX 81d6b415 -> 2eb9c722. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3106 Recommended fix: a Look is the whole screen, keeps the Settings cog in place, and Settings. Stable stays 0.3.853 until the installed upgrade test passes.
+Channel: on latest only.
