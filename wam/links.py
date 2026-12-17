@@ -9,6 +9,8 @@ Rules:
 - Only apps whose wizard.md has a `view:` (a page). Services without a page are never published.
 - The App Manager's own admin page stays box-only.
 - Never touches Funnel, routes, exit nodes or anyone else's serve entries; an existing entry on a port is left alone.
+  The one exception is wam's own Wizard-path route left from an earlier install that now points at another installed
+  app (a reinstall that kept the Tailscale state, #1683): that one path is replaced.
 """
 from __future__ import annotations
 
@@ -16,6 +18,7 @@ import contextlib
 import fcntl
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -23,6 +26,7 @@ from pathlib import Path
 
 CONFLICT_RECHECK_S = 1.0   # pause before re-reading Serve when a route looks taken (see publish.ensure)
 ADMIN_PORTS = {8480, 8443}   # the App Manager itself: box-only
+DOCTOR_ROW = "App pages open inside Wizard windows"
 
 
 def _run(args: list[str], timeout: int = 30) -> subprocess.CompletedProcess:
@@ -120,6 +124,42 @@ def owner_fronted(config: dict, host: str, port: int, path: str) -> bool:
     handlers = {(key.rstrip("/") or "/"): val for key, val in (web.get("Handlers") or {}).items()}
     proxy = str((handlers.get(path.rstrip("/") or "/") or {}).get("Proxy") or "")
     return proxy.startswith("unix:/")
+
+
+_LOOPBACK_PROXY = re.compile(r"http://127\.0\.0\.1:([0-9]{1,5})(?:/[^\s]*)?")
+
+
+def app_ports(reg: dict) -> dict[int, str]:
+    """{loopback port: app id} for every app installed on this box (page, health or MCP address)."""
+    out: dict[int, str] = {}
+    for a in reg.get("apps") or []:
+        v = a.get("view") or {}
+        for u in (v.get("local"), v.get("url"), a.get("health"), (a.get("mcp") or {}).get("url")):
+            m = re.match(r"http://(?:127\.0\.0\.1|localhost):([0-9]{1,5})(?:/|$)", str(u or ""))
+            if m and a.get("id"):
+                out.setdefault(int(m[1]), a["id"])
+    return out
+
+
+def stale_route(config: dict, host: str, port: int, path: str, target: str, ports: dict[int, str]) -> str:
+    """The proxy at `path` when it is wam's own Wizard-path route from an earlier install that now points at another
+    installed app (wizard-app-manager#1683: a reinstall that keeps the Tailscale state brings back the last install's
+    /<app>/ routes, and this install handed the ports out in a different order). '' for anything else: an owner's
+    gateway (Unix socket), Funnel, or a port no installed app of this box uses is never taken over."""
+    if (config.get("AllowFunnel") or {}).get(f"{host}:{port}"):
+        return ""
+    if not ((config.get("TCP") or {}).get(str(port)) or {}).get("HTTPS"):
+        return ""
+    web = (config.get("Web") or {}).get(f"{host}:{port}") or {}
+    handlers = {(key.rstrip("/") or "/"): val for key, val in (web.get("Handlers") or {}).items()}
+    key = path.rstrip("/") or "/"
+    if key == "/" or set(handlers.get(key) or {}) != {"Proxy"}:
+        return ""
+    proxy = str(handlers[key]["Proxy"])
+    m, want = _LOOPBACK_PROXY.fullmatch(proxy), _LOOPBACK_PROXY.fullmatch(target)
+    if not m or not want or m[1] == want[1]:
+        return ""
+    return proxy if int(m[1]) in ports else ""
 
 
 # An app mid-restart (or mid-update) is still installed and comes straight back: keep its page published. The
@@ -278,6 +318,7 @@ def _publish(reg: dict, home: Path, shell_ids: set[str] | None, apply: bool, api
     rows = shell_first(pages(reg), shell_ids or set())
     gw = gateway_paths(home)
     result: dict = {"provider": "tailscale", "state": ts["state"], "host": ts["host"], "links": [], "errors": {}}
+    ports = app_ports(reg)
     if ts["state"] != "Running" or not ts["host"]:
         from .own_address import plain_note   # wizard-app-manager#1278: say what does and doesn't open until then
         result["note"] = plain_note()
@@ -315,8 +356,16 @@ def _publish(reg: dict, home: Path, shell_ids: set[str] | None, apply: bool, api
             result["errors"][r["id"]] = f"kept {p['open']}: {why}"[:300]
             return True
 
+        def no_wizard_path(r: dict, path: str, why: str) -> None:
+            """The app has a page but no path on the Wizard's own origin, so the shell can't open it in a window
+            (its frame-src allows that origin only): say so in plain words for `wam doctor` and the shell."""
+            detail = "another Tailscale Serve route already uses it" if "differs" in why else why
+            result.setdefault("not_in_wizard", {})[r["id"]] = (
+                f"{path} on this Wizard's address is not available ({detail}), so it opens only at its own port")[:300]
+
         def ensure(publish_port: int, path: str, target: str, set_path: bool) -> None:
-            """Publish one private route, or raise ValueError; an existing different route is never replaced."""
+            """Publish one private route, or raise ValueError; an existing different route is never replaced, except
+            wam's own stale route from an earlier install (stale_route)."""
             config = serve_status()
             status = route_status(config, ts["host"], publish_port, path, target)
             if status == "conflict" and not owner_fronted(config, ts["host"], publish_port, path):
@@ -327,6 +376,16 @@ def _publish(reg: dict, home: Path, shell_ids: set[str] | None, apply: bool, api
                 status = route_status(config, ts["host"], publish_port, path, target)
             if status == "conflict" and owner_fronted(config, ts["host"], publish_port, path):
                 return  # the owner put an authenticating gateway in front of this app; keep it and its link
+            old = stale_route(config, ts["host"], publish_port, path, target, ports) if set_path else ""
+            if status == "conflict" and old:
+                # wam's own route from the last install, now pointing at another app: take just that path back.
+                p = _run(["tailscale", "serve", f"--https={publish_port}", f"--set-path={path}", "off"], 60)
+                if p.returncode != 0:
+                    why = (p.stderr or p.stdout).strip() or "Tailscale Serve failed"
+                    raise ValueError(f"could not replace the old Serve route on {publish_port}{path}: {why}")
+                now = ports[int(_LOOPBACK_PROXY.fullmatch(old)[1])]
+                result.setdefault("replaced", {})[f"{publish_port}{path}"] = f"{old} (now {now})"
+                status = route_status(serve_status(), ts["host"], publish_port, path, target)
             if status == "conflict":
                 raise ValueError(f"existing Serve route on {publish_port}{path} differs; left untouched")
             if status == "missing":
@@ -380,8 +439,8 @@ def _publish(reg: dict, home: Path, shell_ids: set[str] | None, apply: bool, api
                 if r["id"] in result["errors"]:
                     if unreadable:
                         keep_previous(r, "serve unreadable")
-                    else:
-                        hold_address(r, result["errors"][r["id"]])
+                    elif not hold_address(r, result["errors"][r["id"]]) and g:
+                        no_wizard_path(r, path, result["errors"][r["id"]])
                     continue
             if implicit:
                 # Also on the shell's origin, so Wizard (same-origin views only) opens it in a window. The app keeps
@@ -400,6 +459,7 @@ def _publish(reg: dict, home: Path, shell_ids: set[str] | None, apply: bool, api
                         continue
                     itarget = edge
                 if apply:
+                    wpath = implicit["path"]
                     try:
                         iports = gateway_shell_ports(serve_status(), ts["host"], int(shell_port))
                     except (OSError, subprocess.TimeoutExpired, ValueError) as e:
@@ -417,6 +477,8 @@ def _publish(reg: dict, home: Path, shell_ids: set[str] | None, apply: bool, api
                                 break
                     if not implicit and not unreadable and hold_address(r, skipped):
                         continue
+                    if not implicit and not unreadable and skipped:
+                        no_wizard_path(r, wpath, skipped)
             if not implicit and unreadable and keep_previous(r, "serve unreadable"):
                 continue
             if implicit:
@@ -456,12 +518,35 @@ def apply_to_registry(reg: dict, home: Path) -> dict:
     except (OSError, ValueError):
         return reg
     opens = {l["id"]: l.get("open") or l.get("url") for l in saved.get("links") or [] if l.get("id")}
+    blocked = saved.get("not_in_wizard") or {}
     for a in reg.get("apps") or []:
         v = a.get("view")
         if v and opens.get(a["id"]):
             v.setdefault("local", v.get("url"))
             v["url"] = opens[a["id"]]
+        if v:
+            # #1683: no path on the Wizard's origin, so a Wizard window (frame-src: own origin) can't show this page.
+            # The shell says why instead of framing an address it refuses.
+            if blocked.get(a["id"]):
+                v["frame_blocked"] = str(blocked[a["id"]])
+            else:
+                v.pop("frame_blocked", None)
     return reg
+
+
+def doctor_row(home: Path) -> tuple[str, bool | None, str] | None:
+    """wam doctor: apps whose page can't open inside a Wizard window, and why (#1683). None when every page can."""
+    try:
+        saved = json.loads((home / "links.json").read_text())
+    except (OSError, ValueError):
+        return None
+    blocked = saved.get("not_in_wizard") or {}
+    if not isinstance(blocked, dict) or not blocked:
+        return None
+    names = {l.get("id"): l.get("name") for l in saved.get("links") or [] if isinstance(l, dict)}
+    apps = "; ".join(f"{names.get(i) or i}: {why}" for i, why in sorted(blocked.items()))
+    return (DOCTOR_ROW, None, f"{apps}. Remove the other route (`tailscale serve status` shows it; "
+                              f"`sudo tailscale serve --https=<port> --set-path=<path> off`), then run `wam links`.")
 
 
 def describe(result: dict) -> str:

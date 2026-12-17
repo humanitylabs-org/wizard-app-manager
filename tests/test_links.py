@@ -39,6 +39,14 @@ if args[:2] == ['status', '--json']:
     print(Path({str(state)!r}).read_text())
 elif args[:2] == ['serve', 'status']:
     print(p.read_text())
+elif args[0] == 'serve' and args[-1] == 'off':
+    if os.environ.get('SERVE_OFF_RC'): sys.exit(int(os.environ['SERVE_OFF_RC']))
+    d = json.loads(p.read_text())
+    port = next(a.split('=',1)[1] for a in args if a.startswith('--https='))
+    path = next(a.split('=',1)[1] for a in args if a.startswith('--set-path='))
+    h = d['Web']['box.tail1234.ts.net:'+port]['Handlers']
+    for k in {{path, path.rstrip('/')}}: h.pop(k, None)
+    p.write_text(json.dumps(d))
 elif args[:2] == ['serve', '--bg']:
     if os.environ.get('SERVE_RC'): sys.exit(int(os.environ['SERVE_RC']))
     d = json.loads(p.read_text())
@@ -439,3 +447,90 @@ def test_no_tailscale_installed(tmp_path, monkeypatch):
     monkeypatch.setattr(links.shutil, "which", lambda _: None)
     res = links.publish(REG, tmp_path / "home")
     assert res["state"] == "missing" and res["links"] == []
+
+
+def _reinstalled_box(tmp_path, claude_route="http://127.0.0.1:8799"):
+    """#1683: a fresh install (no links.json) on a box whose Tailscale state kept the last install's Wizard-path
+    routes, with the ports now handed out in a different order."""
+    d = json.loads((tmp_path / "served").read_text())
+    d["TCP"]["8796"] = {"HTTPS": True}
+    d["Web"]["box.tail1234.ts.net:8796"] = {"Handlers": {
+        "/": {"Proxy": "http://127.0.0.1:8796"},
+        "/wizard-claude": {"Proxy": claude_route},
+        "/connected-accounts": {"Proxy": "http://127.0.0.1:8800"},
+        "/wizard-calendar": {"Proxy": "http://127.0.0.1:8804"},
+        "/wizard-connection-router": {"Proxy": "http://127.0.0.1:8802"},
+        "/owner-thing": {"Proxy": "http://127.0.0.1:9999"}}}
+    (tmp_path / "served").write_text(json.dumps(d))
+
+    def app(i, port):
+        return {"id": i, "name": i, "category": "app", "status": "running",
+                "view": {"url": f"http://127.0.0.1:{port}/"}}
+    return {"apps": [dict(REG["apps"][0]), app("connected-accounts", 8799), app("wizard-claude", 8800),
+                     app("wizard-calendar", 8802), app("wizard-connection-router", 8804)]}
+
+
+def _handlers(tmp_path):
+    return json.loads((tmp_path / "served").read_text())["Web"]["box.tail1234.ts.net:8796"]["Handlers"]
+
+
+def test_a_reinstall_takes_back_wams_own_stale_wizard_paths(tmp_path, fake_tailscale, monkeypatch):
+    monkeypatch.setattr(links, "CONFLICT_RECHECK_S", 0)
+    calls, _ = fake_tailscale
+    reg = _reinstalled_box(tmp_path)
+    home = tmp_path / "home"
+    res = links.publish(reg, home, {"wizard-shell"})
+    links.apply_to_registry(reg, home)
+    views = {a["id"]: a["view"]["url"] for a in reg["apps"]}
+    assert views["wizard-claude"] == "/wizard-claude/"
+    assert views["connected-accounts"] == "/connected-accounts/"
+    assert views["wizard-calendar"] == "/wizard-calendar/"
+    assert views["wizard-connection-router"] == "/wizard-connection-router/"
+    h = _handlers(tmp_path)
+    assert h["/wizard-claude/"] == {"Proxy": "http://127.0.0.1:8800"}
+    assert h["/connected-accounts/"] == {"Proxy": "http://127.0.0.1:8799"}
+    assert h["/owner-thing"] == {"Proxy": "http://127.0.0.1:9999"}        # not wam's: untouched
+    assert not res["errors"] and not res.get("gateway_skipped") and not res.get("not_in_wizard")
+    assert res["replaced"]["8796/wizard-claude/"] == "http://127.0.0.1:8799 (now connected-accounts)"
+    assert "serve --https=8796 --set-path=/wizard-claude/ off" in calls.read_text()
+    assert not any("frame_blocked" in a["view"] for a in reg["apps"])
+    assert links.doctor_row(home) is None
+
+
+@pytest.mark.parametrize("route", ["http://127.0.0.1:9999", "unix:/srv/owner/gw.sock", "http://127.0.0.1:8800/x"])
+def test_a_route_that_is_not_wams_stays_and_the_page_says_why(tmp_path, fake_tailscale, monkeypatch, route):
+    """Another port no app uses, an owner's socket gateway, or the app's own port: never taken over. The app then
+    has no Wizard path, and the registry and wam doctor say why instead of handing the shell an unframeable page."""
+    monkeypatch.setattr(links, "CONFLICT_RECHECK_S", 0)
+    monkeypatch.setattr(links, "owner_fronted", lambda *a: False)
+    calls, _ = fake_tailscale
+    reg = _reinstalled_box(tmp_path, route)
+    home = tmp_path / "home"
+    res = links.publish(reg, home, {"wizard-shell"})
+    links.apply_to_registry(reg, home)
+    assert _handlers(tmp_path)["/wizard-claude"] == {"Proxy": route}
+    assert "--set-path=/wizard-claude/ off" not in calls.read_text()
+    claude = next(a for a in reg["apps"] if a["id"] == "wizard-claude")["view"]
+    assert claude["url"] == "https://box.tail1234.ts.net:8800/"
+    assert "/wizard-claude/" in claude["frame_blocked"] and "another Tailscale Serve route" in claude["frame_blocked"]
+    name, ok, msg = links.doctor_row(home)
+    assert ok is None and "wizard-claude: /wizard-claude/" in msg and "wam links" in msg
+    assert set(res["not_in_wizard"]) == {"wizard-claude"}
+
+
+def test_a_stale_route_that_cannot_be_removed_is_reported_not_forced(tmp_path, fake_tailscale, monkeypatch):
+    monkeypatch.setattr(links, "CONFLICT_RECHECK_S", 0)
+    monkeypatch.setenv("SERVE_OFF_RC", "1")
+    reg = _reinstalled_box(tmp_path)
+    res = links.publish(reg, tmp_path / "home", {"wizard-shell"})
+    skipped = res["gateway_skipped"]["wizard-claude@8796"]
+    assert "could not replace the old Serve route on 8796/wizard-claude/" in skipped
+    assert _handlers(tmp_path)["/wizard-claude"] == {"Proxy": "http://127.0.0.1:8799"}
+    assert "wizard-claude" in res["not_in_wizard"] and "replaced" not in res
+
+
+def test_app_ports_reads_every_loopback_address():
+    reg = {"apps": [{"id": "a", "view": {"url": "/a/", "local": "http://127.0.0.1:8801/"}},
+                    {"id": "b", "view": None, "health": "http://127.0.0.1:8805/health",
+                     "mcp": {"url": "http://localhost:8806/mcp"}}]}
+    assert links.app_ports(reg) == {8801: "a", 8805: "b", 8806: "b"}

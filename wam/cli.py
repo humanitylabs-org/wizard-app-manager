@@ -2817,6 +2817,13 @@ def doctor(c: Config, fix: bool = False) -> list[tuple[str, bool | None, str]]:
             out.append(row)
     except Exception as e:  # noqa: BLE001 - a doctor row, never a crash
         out.append((own_address.ROW, None, str(e)[:120]))
+    try:   # WAM#1683: an app page with no path on the Wizard's origin can't open in a Wizard window (Welcome sign-in)
+        from . import links as _links
+        row = _links.doctor_row(c.home)
+        if row:
+            out.append(row)
+    except Exception as e:  # noqa: BLE001 - a doctor row, never a crash
+        out.append(("App pages open inside Wizard windows", None, str(e)[:120]))
     try:   # wizard-ux#1768: a phone update feed that falls behind, or a mirror that stopped running, shows here
         from . import phone_sync
         row = phone_sync.doctor_row(c.home, runtipi_root=c.runtipi_root)
