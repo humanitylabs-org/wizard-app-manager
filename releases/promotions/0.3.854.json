@@ -1,0 +1,16 @@
+{
+  "version": "0.3.854",
+  "latest_since": "2026-12-17T18:40:17Z",
+  "promoted_at": "2026-12-17T19:18:19Z",
+  "upgrade_test": {
+    "from": "0.3.853",
+    "to": "0.3.854",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.854.md"
+  },
+  "fast_track": {
+    "classification": "fix",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-ux#3106 Recommended fix: a Look is the whole screen, keeps the Settings cog in place, and Settings). Installed upgrade 0.3.853 -> 0.3.854 passed on a disposable KVM guest (public os.sh): 368 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#3106 [fix] Recommended fix: a Look is the whole screen, keeps the Settings cog in place, an. Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
