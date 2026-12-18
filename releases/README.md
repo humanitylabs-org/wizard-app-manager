@@ -5422,3 +5422,8 @@ Fast-tracked as **fix** after 0h 26m on For testers (2026-12-18T05:36:45Z → 20
 Canonical: wizard-os releases/0.3.862.json (release train). SHA256: `6726fb59a4f359332403f0e03cb3c6183ff6ed193d1fffeac6cd8abe056a8feb`.
 Latest 0.3.861 with Wizard UX 0d46f404 -> 67fbd1f2. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3131 Recommended fix: dictated words leave the caret in view in the composer and every dictated. Stable stays 0.3.861 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.862
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1717 (release train). `releases/stable` → 0.3.862; `promotions/0.3.862.json` sha256 `2990269ab21397479d74a649f989383c8f6cfef2de3daf3885120ac2bf8ef65c`.
+Fast-tracked as **fix** after 0h 32m on For testers (2026-12-18T07:25:37Z → 2026-12-18T07:58:32Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.862.json`. Installed upgrade 0.3.861 → 0.3.862 passed: wizard-os docs/acceptance/promote-0.3.862.md.
