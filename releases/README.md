@@ -5400,3 +5400,8 @@ Fast-tracked as **fix** after 0h 38m on For testers (2026-12-17T22:35:46Z → 20
 Canonical: wizard-os releases/0.3.860.json (release train). SHA256: `2c6e4b49baa60696347968ffb8f432d997e74c521daffe6a219c81a9a6f4329c`.
 Latest 0.3.859 with Wizard UX aefc190a -> e7c13383. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3128 Recommended fix: chats, apps and Settings opened from a Look wear its window style and sit. Stable stays 0.3.859 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.860
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1713 (release train). `releases/stable` → 0.3.860; `promotions/0.3.860.json` sha256 `799297360fb6535c75d5962991f17806263c71c90b0989cf5709ad6638c76e9c`.
+Fast-tracked as **fix** after 0h 36m on For testers (2026-12-18T04:51:06Z → 2026-12-18T05:27:16Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.860.json`. Installed upgrade 0.3.859 → 0.3.860 passed: wizard-os docs/acceptance/promote-0.3.860.md.
