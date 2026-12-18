@@ -1,0 +1,16 @@
+{
+  "version": "0.3.867",
+  "latest_since": "2026-12-18T15:45:30Z",
+  "promoted_at": "2026-12-18T16:18:03Z",
+  "upgrade_test": {
+    "from": "0.3.866",
+    "to": "0.3.867",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.867.md"
+  },
+  "fast_track": {
+    "classification": "fix",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-ux#3142 Recommended fix: offline, chats already opened on this device show their saved copy at onc). Installed upgrade 0.3.866 -> 0.3.867 passed on a disposable KVM guest (public os.sh): 245 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#3142 [fix] Recommended fix: offline, chats already opened on this device show their saved c. Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
