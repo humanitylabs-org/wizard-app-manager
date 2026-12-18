@@ -5449,3 +5449,9 @@ Channel: on latest only.
 
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1724 (release train). `releases/stable` → 0.3.864; `promotions/0.3.864.json` sha256 `6c640a3553390fd2781469aebff88a2eecdf85f791bc967d0912a20ffd6ab644`.
 Fast-tracked as **fix** after 0h 37m on For testers (2026-12-18T13:03:34Z → 2026-12-18T13:41:08Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.864.json`. Installed upgrade 0.3.863 → 0.3.864 passed: wizard-os docs/acceptance/promote-0.3.864.md.
+
+## 0.3.865 provenance
+
+Canonical: wizard-os releases/0.3.865.json (release train). SHA256: `036297385960ebee9c676541afa971ce5347c2f67b3f9216f597d54aa35822d9`.
+Latest 0.3.864 with Wizard UX 6eebc541 -> 1690c86e. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3138 Recommended fix: Classic's split view stays in Classic, a chat opened from another Look sh. Stable stays 0.3.864 until the installed upgrade test passes.
+Channel: on latest only.
