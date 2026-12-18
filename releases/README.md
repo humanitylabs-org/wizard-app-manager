@@ -5444,3 +5444,8 @@ Fast-tracked as **fix** after 0h 40m on For testers (2026-12-18T08:04:36Z → 20
 Canonical: wizard-os releases/0.3.864.json (release train). SHA256: `e920844116f8959f15ad894b3a11a1158125cfb9259281bd4e83fee4d81bac3c`.
 Latest 0.3.863 with Wizard UX 67fbd1f2 -> 6eebc541. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3136 Recommended fix: the Settings cog over a Look is a compact round icon, not an empty bar. Stable stays 0.3.863 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.864
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1724 (release train). `releases/stable` → 0.3.864; `promotions/0.3.864.json` sha256 `6c640a3553390fd2781469aebff88a2eecdf85f791bc967d0912a20ffd6ab644`.
+Fast-tracked as **fix** after 0h 37m on For testers (2026-12-18T13:03:34Z → 2026-12-18T13:41:08Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.864.json`. Installed upgrade 0.3.863 → 0.3.864 passed: wizard-os docs/acceptance/promote-0.3.864.md.
