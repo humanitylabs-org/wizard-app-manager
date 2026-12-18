@@ -5499,3 +5499,8 @@ Fast-tracked as **feature** after 0h 33m on For testers (2026-12-18T16:26:05Z �
 Canonical: wizard-os releases/0.3.869.json (release train). SHA256: `bbaefa98968646c2374de3db71bff822af8e787e486a421f7cb194cd201d0af2`.
 Latest 0.3.868 with Wizard UX 6f6b556c -> 18490121. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3141 Recommended fix: in airplane mode Wizard says it's offline, calmly, and stops retrying (Ph. Stable stays 0.3.868 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.869
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1734 (release train). `releases/stable` → 0.3.869; `promotions/0.3.869.json` sha256 `af39c02e9ea6d6ce662b1f3372ed93573ecbe49268e4215b12bda724ca11f564`.
+Fast-tracked as **fix** after 0h 40m on For testers (2026-12-18T17:09:44Z → 2026-12-18T17:49:50Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.869.json`. Installed upgrade 0.3.868 → 0.3.869 passed: wizard-os docs/acceptance/promote-0.3.869.md.
