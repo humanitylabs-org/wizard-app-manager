@@ -5427,3 +5427,9 @@ Channel: on latest only.
 
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1717 (release train). `releases/stable` → 0.3.862; `promotions/0.3.862.json` sha256 `2990269ab21397479d74a649f989383c8f6cfef2de3daf3885120ac2bf8ef65c`.
 Fast-tracked as **fix** after 0h 32m on For testers (2026-12-18T07:25:37Z → 2026-12-18T07:58:32Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.862.json`. Installed upgrade 0.3.861 → 0.3.862 passed: wizard-os docs/acceptance/promote-0.3.862.md.
+
+## 0.3.863 provenance
+
+Canonical: wizard-os releases/0.3.863.json (release train). SHA256: `b181c136d42d3186fdd656458b0142570fc263c5a07e06dd8b6045a034e7a5fe`.
+Latest 0.3.862 with Agent Service 997f10fa -> 61e0ab29. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-agent-service#1005 Recommended fix: a turn that ends with only Hermes' No reply notice shows as failed with R. Stable stays 0.3.862 until the installed upgrade test passes.
+Channel: on latest only.
