@@ -1,0 +1,16 @@
+{
+  "version": "0.3.863",
+  "latest_since": "2026-12-18T08:04:36Z",
+  "promoted_at": "2026-12-18T08:45:17Z",
+  "upgrade_test": {
+    "from": "0.3.862",
+    "to": "0.3.863",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.863.md"
+  },
+  "fast_track": {
+    "classification": "fix",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-agent-service#1005 Recommended fix: a turn that ends with only Hermes' No reply notice shows as failed with R). Installed upgrade 0.3.862 -> 0.3.863 passed on a disposable KVM guest (public os.sh): 352 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-agent-service#1005 [fix] Recommended fix: a turn that ends with only Hermes' No reply notice shows as fai. Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
