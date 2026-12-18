@@ -5466,3 +5466,8 @@ Fast-tracked as **feature** after 0h 33m on For testers (2026-12-18T13:47:39Z �
 Canonical: wizard-os releases/0.3.866.json (release train). SHA256: `48196e6814b4554e4a8e540327264d434bdeb8fcdeec8d9ba98ba3c6d3babd71`.
 Latest 0.3.865 with Wizard UX 1690c86e -> 85718a6a. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3137 Recommended fix: a Look with its own chat list and app switcher opens a chat or app alone. Stable stays 0.3.865 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.866
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1728 (release train). `releases/stable` → 0.3.866; `promotions/0.3.866.json` sha256 `6c187f438473081c259c58a550c84542c30068e9e3d73ff98b7435b97781ed4e`.
+Fast-tracked as **fix** after 0h 39m on For testers (2026-12-18T14:27:59Z → 2026-12-18T15:07:41Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.866.json`. Installed upgrade 0.3.865 → 0.3.866 passed: wizard-os docs/acceptance/promote-0.3.866.md.
