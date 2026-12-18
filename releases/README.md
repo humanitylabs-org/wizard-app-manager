@@ -5411,3 +5411,8 @@ Fast-tracked as **fix** after 0h 36m on For testers (2026-12-18T04:51:06Z → 20
 Canonical: wizard-os releases/0.3.861.json (release train). SHA256: `faad7dd3d122e0294311a419bc28ff32c5e8f9bd03f4d720a91375b07623b142`.
 Latest 0.3.860 with Wizard UX e7c13383 -> 0d46f404. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3129 Recommended fix: Android document-scrolling chats keep a Look's window full. Stable stays 0.3.860 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.861
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1715 (release train). `releases/stable` → 0.3.861; `promotions/0.3.861.json` sha256 `9187aafdb900e7987a4102205d374ae5b0057b77e2bec97a8f8b2c1c38fa51af`.
+Fast-tracked as **fix** after 0h 26m on For testers (2026-12-18T05:36:45Z → 2026-12-18T06:03:25Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.861.json`. Installed upgrade 0.3.860 → 0.3.861 passed: wizard-os docs/acceptance/promote-0.3.861.md.
