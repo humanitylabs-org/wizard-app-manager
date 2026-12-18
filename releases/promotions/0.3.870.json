@@ -1,0 +1,16 @@
+{
+  "version": "0.3.870",
+  "latest_since": "2026-12-18T18:35:06Z",
+  "promoted_at": "2026-12-18T19:07:54Z",
+  "upgrade_test": {
+    "from": "0.3.869",
+    "to": "0.3.870",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.870.md"
+  },
+  "fast_track": {
+    "classification": "fix",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-agent-service#1011 Recommended fix: the Agent Service starts after a quick restart instead of crashing on the). Installed upgrade 0.3.869 -> 0.3.870 passed on a disposable KVM guest (public os.sh): 229 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-agent-service#1011 [fix] Recommended fix: the Agent Service starts after a quick restart instead of crash. Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
