@@ -1,0 +1,16 @@
+{
+  "version": "0.3.865",
+  "latest_since": "2026-12-18T13:47:39Z",
+  "promoted_at": "2026-12-18T14:21:00Z",
+  "upgrade_test": {
+    "from": "0.3.864",
+    "to": "0.3.865",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.865.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-ux#3138 Recommended fix: Classic's split view stays in Classic, a chat opened from another Look sh). Installed upgrade 0.3.864 -> 0.3.865 passed on a disposable KVM guest (public os.sh): 260 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#3135 [feature] Strong suggestion: reply by text or voice while offline, sent on reconnect (swit; wizard-ux#3138 [fix] Recommended fix: Classic's split view stays in Classic, a chat opened from anoth. Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
