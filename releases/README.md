@@ -5544,3 +5544,8 @@ Channel: on latest only.
 Canonical: wizard-os releases/0.3.874.json (release train). SHA256: `a4d39d07ca78b660fc5e861e47c14af19997b94cc91968a6484a06a2ea343b7a`.
 Latest 0.3.873 with Wizard UX 0444cce0 -> 3a2688bd, Setup page 5304a203 -> 8c4187a0. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3149 Recommended fix: Nebula Inbox surfaces on for everyone, switch removed; humanitylabs-org/wizard-ux#3155 Recommended fix: AI accounts lead with the service and say each status once; humanitylabs-org/wizard-setup#17 Recommended fix: a setup page loaded after the wake-up check answered goes straight to 'is. Stable stays 0.3.872 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.874
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1748 (release train). `releases/stable` → 0.3.874; `promotions/0.3.874.json` sha256 `9ef5c94844900a64c061de69a019aae16d0851a704b61426342207e5fd7e632d`.
+Fast-tracked as **feature** after 0h 28m on For testers (2026-12-19T06:31:39Z → 2026-12-19T07:00:12Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.874.json`. Installed upgrade 0.3.872 → 0.3.874 passed: wizard-os docs/acceptance/promote-0.3.874.md.
