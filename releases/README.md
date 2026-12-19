@@ -5538,3 +5538,9 @@ Fast-tracked as **feature** after 0h 33m on For testers (2026-12-18T20:25:51Z â†
 Canonical: wizard-os releases/0.3.873.json (release train). SHA256: `87b668383511149c87878cf7414a77daa272ca0a98dbb7340f74fcf65b821847`.
 Latest 0.3.872 with Wizard UX 8b2dc2e6 -> 0444cce0. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3149 Recommended fix: Nebula Inbox surfaces on for everyone, switch removed. Stable stays 0.3.872 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.874 provenance
+
+Canonical: wizard-os releases/0.3.874.json (release train). SHA256: `a4d39d07ca78b660fc5e861e47c14af19997b94cc91968a6484a06a2ea343b7a`.
+Latest 0.3.873 with Wizard UX 0444cce0 -> 3a2688bd, Setup page 5304a203 -> 8c4187a0. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3149 Recommended fix: Nebula Inbox surfaces on for everyone, switch removed; humanitylabs-org/wizard-ux#3155 Recommended fix: AI accounts lead with the service and say each status once; humanitylabs-org/wizard-setup#17 Recommended fix: a setup page loaded after the wake-up check answered goes straight to 'is. Stable stays 0.3.872 until the installed upgrade test passes.
+Channel: on latest only.
