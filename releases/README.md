@@ -5571,3 +5571,9 @@ Channel: on latest only.
 
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1752 (release train). `releases/stable` → 0.3.876; `promotions/0.3.876.json` sha256 `b0533caedde2626a470c86c37f3a2d786a09454e92fc9144c952984b2768ff21`.
 Fast-tracked as **feature** after 1h 47m on For testers (2026-12-19T08:30:36Z → 2026-12-19T10:17:41Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.876.json`. Installed upgrade 0.3.875 → 0.3.876 passed: wizard-os docs/acceptance/promote-0.3.876.md.
+
+## 0.3.877 provenance
+
+Canonical: wizard-os releases/0.3.877.json (release train). SHA256: `ad32d6a63e22843930c3d1c65e4b4dbbd43a48b6f049f02298977df290c30133`.
+Latest 0.3.876 with Wizard UX 68d3ae88 -> 4c7f3fa3, Agent Service 7ce6b296 -> c4a0235a. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-agent-service#1013 Recommended fix: main green again: same-millisecond sends keep their order, a tick waits f. Stable stays 0.3.876 until the installed upgrade test passes.
+Channel: on latest only.
