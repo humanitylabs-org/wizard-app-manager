@@ -5599,3 +5599,9 @@ Fast-tracked as **feature** after 0h 35m on For testers (2026-12-19T11:09:03Z â†
 Canonical: wizard-os releases/0.3.879.json (release train). SHA256: `d9354eb5312fe1cb7421f1909cd5bfe2666965a9f25a033062f3f8ace39385b1`.
 Latest 0.3.878 with Agent Service c4a0235a -> 8a5afb31. Cut by the release train for merged Recommended fixes: no fix (forced proof run). Stable stays 0.3.878 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.880 provenance
+
+Canonical: wizard-os releases/0.3.880.json (release train). SHA256: `195f770b9e689b09cfd548386cca3a210f03268a028e62b342d75314f9bc089d`.
+Latest 0.3.879 with Wizard UX c4f478bc -> 67445bb5. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3160 Recommended fix: the long-task done note swipes away left or right like every other pop-up. Stable stays 0.3.878 until the installed upgrade test passes.
+Channel: on latest only.
