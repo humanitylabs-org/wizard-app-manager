@@ -5627,3 +5627,8 @@ Fast-tracked as **fix** after 0h 29m on For testers (2026-12-19T14:42:11Z → 20
 Canonical: wizard-os releases/0.3.882.json (release train). SHA256: `2e29ccdb751c9d1b91d8772ad39bb386bffad245db13da4eeed735909395b37d`.
 Latest 0.3.881 with App Manager 08c27b8d -> 0c761899. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-app-manager#1740 Recommended fix: a fresh install always gets Tinfoil, even when the hourly app check runs . Stable stays 0.3.881 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.882
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1763 (release train). `releases/stable` → 0.3.882; `promotions/0.3.882.json` sha256 `5c2c0774cfc65e4c298b51972fa4d49a095735e1d9287b7ecad2c59e4431166b`.
+Fast-tracked as **fix** after 0h 36m on For testers (2026-12-19T19:55:44Z → 2026-12-19T20:32:18Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.882.json`. Installed upgrade 0.3.881 → 0.3.882 passed: wizard-os docs/acceptance/promote-0.3.882.md.
