@@ -268,3 +268,34 @@ def test_messenger_already_installed_is_left_alone(monkeypatch, tmp_path):
     _, calls = boot(monkeypatch, tmp_path, installed)
     assert calls == []
     assert "messenger" in json.loads((tmp_path / fresh_apps.STATE).read_text())["done"]
+
+
+def test_the_hourly_catch_up_during_a_fresh_install_leaves_tinfoil_to_the_installer(monkeypatch, tmp_path):
+    """WAM#1739: the hourly app-updates tick (`:30` +- 10 min) fired while a new box's installer was still running.
+    Its catch-up saw the shell already installed, decided the box was NOT new and wrote that down, so the installer's
+    own fresh-install step later skipped Tinfoil for good. Until the installer has finished once on a box
+    (install-outcome.json), the catch-up decides nothing there."""
+    installed = {"wizard-ux", "wizard-agent-service"}          # the installer is half-way through the defaults
+    monkeypatch.setattr(cli, "installed_ids", lambda rt: set(installed))
+    caught = []
+    monkeypatch.setattr(cli, "install", lambda c, ref, *a, **k: caught.append(ref) or {"id": ref})
+    c = SimpleNamespace(runtipi=lambda: None, home=tmp_path)
+    assert cli.fresh_apps_now(c) is None and caught == []
+    assert not (tmp_path / fresh_apps.STATE).exists()          # nothing decided: the installer decides
+    out, calls = boot(monkeypatch, tmp_path, set())            # the same installer run, from an empty box
+    assert out["fresh_install_apps"] == {"installed": ["wizard-tinfoil", "messenger"], "failed": {}}
+    assert json.loads((tmp_path / fresh_apps.STATE).read_text())["new_box"] is True
+
+
+def test_the_hourly_catch_up_still_decides_an_installed_box_with_no_record(monkeypatch, tmp_path):
+    """A box whose installer finished before fresh-install records existed (no record) still gets every_box rows
+    (Messenger) from the hourly catch-up; it is not a new box, so no Tinfoil."""
+    installed = set(DEFAULTS)
+    (tmp_path / "install-outcome.json").write_text(json.dumps({"status": "ok", "mode": "fresh"}))
+    monkeypatch.setattr(cli, "installed_ids", lambda rt: set(installed))
+    caught = []
+    monkeypatch.setattr(cli, "install", lambda c, ref, *a, **k: caught.append(ref) or {"id": ref})
+    monkeypatch.setattr(cli, "address_fresh_apps", lambda *a, **k: [])
+    out = cli.fresh_apps_now(SimpleNamespace(runtipi=lambda: None, home=tmp_path))
+    assert caught == [MESSENGER] and out == {"installed": ["messenger"], "failed": {}}
+    assert json.loads((tmp_path / fresh_apps.STATE).read_text())["new_box"] is False

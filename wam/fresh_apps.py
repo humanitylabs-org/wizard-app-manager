@@ -7,7 +7,8 @@ The installer (`wam bootstrap`) decides once per box, from what was installed be
 new and writes the answer to `<home>/fresh-install-apps.json`. A plain row (no `every_box`, e.g. Tinfoil) is due
 only on a new box: a box that already runs Wizard gets nothing for it. Once installed, an app is never put back by
 this step, so an owner's uninstall holds; an installer run that could not install it (index unreachable) tries
-again on the next run.
+again on the next run. Only the installer writes a box's first record: the hourly catch-up (`wam fresh-apps`) can
+fire while a new box's installer still runs, and deciding then made it a "not new" box with no Tinfoil (WAM#1739).
 
 A row with `"every_box": true` (Messenger, WAM#1281, on for everyone since 9 Dec 2026 — James said yes, no switch
 left) is due once on EVERY box, new or already running: the first installer or `wam fresh-apps` run with this code
@@ -29,6 +30,7 @@ from . import slots
 
 STATE = "fresh-install-apps.json"
 LOG = "fresh-install-apps.log"
+OUTCOME = "install-outcome.json"
 
 
 def rows(path: Path = slots.DEFAULTS_FILE) -> list[dict]:
@@ -75,14 +77,21 @@ def done(home) -> set[str]:
     return {str(a) for a in ((_read(home) or {}).get("done") or [])}
 
 
-def run(home, before, core, defaults, install, installed_now, apps: list[dict] | None = None) -> dict | None:
+def installer_finished(home) -> bool:
+    """The installer has finished on this box at least once (install.sh writes install-outcome.json at its end)."""
+    return (Path(home) / OUTCOME).is_file()
+
+
+def run(home, before, core, defaults, install, installed_now, apps: list[dict] | None = None,
+        decide: bool = True) -> dict | None:
     """Install the due fresh-install apps. `before`: app ids installed before this installer run (None = unknown,
     then nothing is decided). `install(ref)` installs one app (raises on failure); `installed_now()` lists app ids.
+    `decide=False`: never write a box's first record (a catch-up that may run while the installer still installs).
     Returns {installed, failed} for this run, or None when nothing was due. Never raises for one app's failure."""
     all_rows = apps if apps is not None else wanted()
     doc = _read(home)
     if doc is None:
-        if before is None or not all_rows:
+        if before is None or not all_rows or not decide:
             return None
         new = is_new_box(before, core, defaults)
         due, skipped = [], []
