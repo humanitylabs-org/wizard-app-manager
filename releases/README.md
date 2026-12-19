@@ -5593,3 +5593,9 @@ Channel: on latest only.
 
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1756 (release train). `releases/stable` → 0.3.878; `promotions/0.3.878.json` sha256 `1ee14007f70d9abccddd3a22f1c254a287967c59f522da467861d9bb52e58775`.
 Fast-tracked as **feature** after 0h 35m on For testers (2026-12-19T11:09:03Z → 2026-12-19T11:44:43Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.878.json`. Installed upgrade 0.3.877 → 0.3.878 passed: wizard-os docs/acceptance/promote-0.3.878.md.
+
+## 0.3.879 provenance
+
+Canonical: wizard-os releases/0.3.879.json (release train). SHA256: `d9354eb5312fe1cb7421f1909cd5bfe2666965a9f25a033062f3f8ace39385b1`.
+Latest 0.3.878 with Agent Service c4a0235a -> 8a5afb31. Cut by the release train for merged Recommended fixes: no fix (forced proof run). Stable stays 0.3.878 until the installed upgrade test passes.
+Channel: on latest only.
