@@ -5610,3 +5610,9 @@ Channel: on latest only.
 
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1759 (release train). `releases/stable` → 0.3.880; `promotions/0.3.880.json` sha256 `23ef34801e817bbb42b4643e6a9ad94045ae00cf217ae01f6644ce1bd6e7d0fc`.
 Fast-tracked as **feature** after 0h 36m on For testers (2026-12-19T12:39:57Z → 2026-12-19T13:16:44Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.880.json`. Installed upgrade 0.3.878 → 0.3.880 passed: wizard-os docs/acceptance/promote-0.3.880.md.
+
+## 0.3.881 provenance
+
+Canonical: wizard-os releases/0.3.881.json (release train). SHA256: `8bf1fb44f32a6e372b9c07a5647ff57c8ad17b04e3d5360beff6cbb6e24f9f3f`.
+Latest 0.3.880 with Wizard UX 67445bb5 -> a3c96805. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3162 Recommended fix: a pinned app icon never hangs on Connecting once the box answers (Phone 0. Stable stays 0.3.880 until the installed upgrade test passes.
+Channel: on latest only.
