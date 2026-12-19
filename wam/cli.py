@@ -2015,11 +2015,12 @@ def _bootstrap(c: Config) -> dict:
     return out
 
 
-def fresh_install_apps(c: Config, rt, before, done=()) -> dict | None:
+def fresh_install_apps(c: Config, rt, before, done=(), decide: bool = True) -> dict | None:
     """WAM#1279: a new box also gets defaults.json `fresh_install` apps (Tinfoil) from the App Store, once, so Welcome
     finds them installed (wam/fresh_apps.py). Its failures are notes, never a failed or degraded install: Welcome and
     the Store still install them on a tap. Never fails the installer.
-    `before` unknown (the first inventory failed): what is installed now minus what this run installed (`done`)."""
+    `before` unknown (the first inventory failed): what is installed now minus what this run installed (`done`).
+    `decide=False` (the hourly catch-up): a box with no record yet is left to its installer (WAM#1739)."""
     from . import fresh_apps
     try:
         if before is None:
@@ -2030,7 +2031,7 @@ def fresh_install_apps(c: Config, rt, before, done=()) -> dict | None:
         core.add(alongside.LEGACY_BUNDLE)
         shipped = {(v or {}).get("app") for v in defaults.values()}
         out = fresh_apps.run(c.home, before, core - {None}, shipped - {None},
-                             lambda ref: install(c, ref), lambda: installed_ids(rt))
+                             lambda ref: install(c, ref), lambda: installed_ids(rt), decide=decide)
     except Exception as e:  # noqa: BLE001
         print(f"note: fresh-install apps not checked ({str(e)[:160]}); the next installer run tries again",
               file=sys.stderr)
@@ -2043,9 +2044,13 @@ def fresh_install_apps(c: Config, rt, before, done=()) -> dict | None:
 
 def fresh_apps_now(c: Config | None = None) -> dict | None:
     """`wam fresh-apps` (WAM#1281): install the fresh-install apps due on this box now, outside an installer run
-    (an `every_box` row, e.g. Messenger, catching up a box whose record predates it)."""
+    (an `every_box` row, e.g. Messenger, catching up a box whose record predates it).
+    WAM#1739: the hourly tick can fire while a new box's installer is still running; deciding then saw the shell
+    already installed, recorded "not a new box" and so the installer never put Tinfoil on it. Until the installer
+    has finished once on this box, the catch-up decides nothing and the installer decides itself."""
+    from . import fresh_apps
     c = c or Config()
-    return fresh_install_apps(c, c.runtipi(), None)
+    return fresh_install_apps(c, c.runtipi(), None, decide=fresh_apps.installer_finished(c.home))
 
 
 def address_fresh_apps(c: Config, rt=None) -> list[str]:
