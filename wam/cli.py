@@ -4384,7 +4384,7 @@ def main(argv: list[str] | None = None) -> int:
     upg.add_argument("--apply", action="store_true"); upg.add_argument("--apply-if-auto", action="store_true")
     upg.add_argument("--ensure-timer", action="store_true", help="installer: make the nightly timer match the mode")
     upg.add_argument("--channel", choices=("stable", "latest"),
-                     help="stable: tested releases (default); latest: every release as soon as it is cut")
+                     help="latest: every release as soon as it is cut (default); stable: tested releases only")
     up.add_argument("--force", action="store_true", help="with --apply: also update an unpinned (hand-updated) box")
     up.add_argument("--check", action="store_true", help="with --apply-if-auto: decide only (due: true), start nothing")
     up.add_argument("--anyway", action="store_true",
