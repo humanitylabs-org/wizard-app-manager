@@ -34,6 +34,16 @@ def sandbox(tmp_path):
     tool("systemctl", 'printf "systemctl %s\\n" "$*" >> "$CALLS"; exit "${SERVICE_RC:-0}"\n')
     tailscale_body = '''printf "tailscale %s\\n" "$*" >> "$CALLS"
 case "$1" in
+debug)
+  apply="${AUTO_APPLY:-null}"; [ ! -f "$STATE_FILE.auto" ] || apply="$(cat "$STATE_FILE.auto")"
+  printf '{"WantRunning":true,"AutoUpdate":{"Check":true,"Apply":%s}}\\n' "$apply" ;;
+set)
+  [ -z "${AUTO_SET_FAILS:-}" ] || exit 1
+  case "$*" in
+  "set --auto-update") echo true > "$STATE_FILE.auto" ;;
+  "set --auto-update=false") echo false > "$STATE_FILE.auto" ;;
+  *) exit 1 ;;
+  esac ;;
 status)
   st="$(cat "$STATE_FILE")"; url=""
   if [ "$st" = NeedsLogin ] && [ -f "$STATE_FILE.up" ]; then
@@ -67,6 +77,7 @@ up)
     exit 1
   fi
   date +%s > "$STATE_FILE.up"
+  echo null > "$STATE_FILE.auto"   # like the real one: a first `up` replaces every preference
   echo "To authenticate, visit:"
   echo "login link from mock"
   if [ "${UP_STATE:-NeedsLogin}" = "Running" ]; then echo Running > "$STATE_FILE"; exit 0; fi
@@ -246,7 +257,10 @@ def test_joined_node_never_changes_custom_flags_or_serve_443(sandbox):
     _, log, _, _, _ = sandbox
     assert run(sandbox, NONDEFAULT="1").returncode == 0
     commands = [line for line in log.read_text().splitlines() if line.startswith("tailscale ")]
-    assert commands and all(line == "tailscale status --json" for line in commands)
+    # Only reads, plus Tailscale's own auto-update switched on once (#1757): no other setting is ever set.
+    assert commands and all(line in ("tailscale status --json", "tailscale debug prefs", "tailscale set --auto-update")
+                            for line in commands)
+    assert commands.count("tailscale set --auto-update") == 1
 
 
 def test_https_off_is_an_owner_step_and_the_install_continues_once_certs_work(sandbox):
@@ -341,3 +355,59 @@ def test_short_wait_reads_the_link_from_the_daemon_after_up_already_exited(sandb
     assert p.returncode == 0, p.stderr
     assert "[wizard-os] login-pending: https://login.tailscale.com/a/abc123" in p.stdout.splitlines()
     assert sum(line.startswith("tailscale up ") for line in log.read_text().splitlines()) == 1
+
+
+def test_auto_update_is_turned_on_once_and_kept_on_reruns(sandbox):
+    # wizard-app-manager#1757: every install and WizardOS update runs this script; Apply unset -> on, then idempotent.
+    _, log, home, state, _ = sandbox
+    p = run(sandbox)
+    assert p.returncode == 0, p.stderr
+    assert "Tailscale auto-update: on" in p.stdout
+    assert (state.parent / "state.auto").read_text().strip() == "true"
+    log.write_text("")
+    p = run(sandbox)
+    assert p.returncode == 0 and "tailscale set" not in log.read_text() and "auto-update" not in p.stdout
+    assert json.loads((home / ".wizard-os/private-access.json").read_text())["state"] == "Running"
+
+
+def test_auto_update_turned_off_by_hand_is_left_off(sandbox):
+    _, log, _, _, _ = sandbox
+    p = run(sandbox, AUTO_APPLY="false")
+    assert p.returncode == 0, p.stderr
+    assert "tailscale set" not in log.read_text()
+    assert "turned off on this box by hand; left off" in p.stdout
+
+
+def test_auto_update_not_supported_is_not_fatal(sandbox):
+    _, log, _, _, _ = sandbox
+    p = run(sandbox, AUTO_SET_FAILS="1")
+    assert p.returncode == 0, p.stderr
+    assert "tailscale set --auto-update" in log.read_text()
+    assert "not available on this box" in p.stdout and "Private access: Tailscale connected" in p.stdout
+
+
+def test_operator_turns_auto_update_on_without_sudo(sandbox):
+    bindir, log, _, _, _ = sandbox
+    (bindir / "sudo").write_text('#!/bin/bash\nprintf "sudo %s\\n" "$*" >> "$CALLS"\nexit 1\n')
+    p = run(sandbox)
+    assert p.returncode == 0, p.stderr
+    calls = log.read_text()
+    assert "tailscale set --auto-update" in calls and "sudo -n tailscale set" not in calls
+
+
+def test_owner_off_survives_a_first_sign_in_that_resets_preferences(sandbox):
+    _, log, _, state, _ = sandbox
+    state.write_text("NeedsLogin")
+    (state.parent / "state.auto").write_text("false")
+    p = run(sandbox, WIZARD_TAILSCALE_WAIT="2", UP_STATE="Running")
+    assert p.returncode == 0, p.stderr
+    assert (state.parent / "state.auto").read_text().strip() == "false"
+    assert "tailscale set --auto-update=false" in log.read_text() and "left off" in p.stdout
+
+
+def test_first_sign_in_does_not_undo_auto_update(sandbox):
+    _, _, _, state, _ = sandbox
+    state.write_text("NeedsLogin")
+    p = run(sandbox, WIZARD_TAILSCALE_WAIT="2", UP_STATE="Running")
+    assert p.returncode == 0, p.stderr
+    assert (state.parent / "state.auto").read_text().strip() == "true" and "auto-update: on" in p.stdout

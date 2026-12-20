@@ -314,3 +314,53 @@ def test_plain_pipe_install_still_runs_in_the_foreground(box, tmp_path):
     assert p.returncode == 0, p.stdout + p.stderr
     assert "foreground-install" in p.stdout
     assert not (box.users["alice"][1] / ".wizard-os/install-status.json").exists()
+
+
+def _tailscale_box(box, status_user: str, wam_user: str) -> Path:
+    for u in {status_user, wam_user} - set(box.users):
+        box.add_user(u, 1001)
+    home, whome = box.users[status_user][1], box.users[wam_user][1]
+    (home / ".wizard-os").mkdir(parents=True, exist_ok=True)
+    (home / ".wizard-os/install-status.json").write_text(json.dumps({"state": "done", "message": "Installed."}))
+    (whome / ".local/bin").mkdir(parents=True, exist_ok=True)
+    (whome / ".local/bin/wam").write_text('#!/bin/bash\n[ "$*" = tailscale ] || exit 9\n'
+                                          'echo "Tailscale: Tailscale 1.98.4 on this box is older than 1.104.4."\n'
+                                          'echo "Fix (administrator, once): sudo $HOME/.local/bin/wam tailscale update"\n'
+                                          'exit 1\n')
+    (whome / ".local/bin/wam").chmod(0o755)
+    for name, body in (("tailscale", "exit 0\n"),
+                       ("runuser", 'echo "runuser $*" >> "$FAKE_LOG"; [ "$1" = -u ] && shift 2; [ "$1" = -- ] && shift\n'
+                                   'exec "$@"\n')):
+        (box.bin / name).write_text("#!/bin/bash\n" + body)
+        (box.bin / name).chmod(0o755)
+    return whome
+
+
+def test_status_names_an_old_tailscale_with_the_one_fix(box):
+    # wizard-app-manager#1757: os.sh status shows `wam tailscale` (the version against the minimum, and the fix).
+    whome = _tailscale_box(box, "alice", "alice")
+    p = box.run("alice", "status")
+    out = p.stdout.splitlines()
+    assert p.returncode == 0 and out[0] == "WizardOS install: done"
+    assert out[-2:] == ["Tailscale: Tailscale 1.98.4 on this box is older than 1.104.4.",
+                        f"Fix (administrator, once): sudo {whome}/.local/bin/wam tailscale update"]
+
+
+def test_root_status_asks_the_wizard_accounts_app_manager(box):
+    # A root install keeps its status in root's home, but wam lives in the Wizard account (WIZARD_USER, `wizard`).
+    whome = _tailscale_box(box, "root", "wizard")
+    p = box.run("root", "status")
+    out = p.stdout.splitlines()
+    assert p.returncode == 0 and out[0] == "WizardOS install: done"
+    assert out[-1] == f"Fix (administrator, once): sudo {whome}/.local/bin/wam tailscale update"
+    assert f"runuser -u wizard -- env HOME={whome} {whome}/.local/bin/wam tailscale" in box.log.read_text()
+
+
+def test_wizard_account_on_a_root_install_still_shows_tailscale(box):
+    # The tester ran os.sh status as `wizard` on a root install: no status file there ("not started"), but its wam
+    # still answers for the box's Tailscale, so the line is shown there too.
+    whome = _tailscale_box(box, "root", "wizard")
+    p = box.run("wizard", "status")
+    out = p.stdout.splitlines()
+    assert p.returncode == 0 and out[0] == "WizardOS install: not started on this box for wizard."
+    assert out[-1] == f"Fix (administrator, once): sudo {whome}/.local/bin/wam tailscale update"

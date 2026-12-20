@@ -747,3 +747,18 @@ def test_channel_help_names_the_real_default(capsys):
     line = out.split("--channel {stable,latest} ")[-1].split(" --force")[0]
     named = re.findall(r"(\w+): [^;]*\(default\)", line)
     assert named == [updates.DEFAULT_CHANNEL], out
+
+
+def test_status_carries_the_tailscale_check_and_off_never_fetches_it(tmp_path, monkeypatch):
+    # wizard-app-manager#1757: the update check names an old Tailscale; on Off it reads nothing by itself.
+    from wam import tailscale_health
+    seen = []
+    monkeypatch.setattr(tailscale_health, "cached_status",
+                        lambda base=None, fetch=True: seen.append(fetch) or {"version": "1.98.4", "outdated": True})
+    h = tmp_path / "wos"
+    _pin(h, "0.3.8")
+    base = _base(tmp_path, "0.3.8")
+    assert updates.status(h, base)["tailscale"] == {"version": "1.98.4", "outdated": True}
+    updates.set_mode("off", h, unit_dir=tmp_path / "units", systemctl=False)
+    updates.status(h, base)
+    assert seen == [True, False]

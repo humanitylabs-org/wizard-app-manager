@@ -638,7 +638,9 @@ with open(log_path, errors="replace") as log:
 install_status() {  # the short block for the owner's agent
   if [ ! -f "$STATUS_FILE" ]; then
     echo "WizardOS install: not started on this box for $(id -un)."
-    echo "Start it with:"; echo "$START_CMD"; return 0
+    echo "Start it with:"; echo "$START_CMD"
+    tailscale_line   # also here: the Wizard account on a root install has no status of its own, but has wam
+    return 0
   fi
   local state
   state="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("state",""))' "$STATUS_FILE" 2>/dev/null || true)"
@@ -687,6 +689,20 @@ PY
   if [ "$state" = failed ] || [ "$state" = stopped ] || [ "$state" = interrupted ]; then
     echo "Last 20 lines of $INSTALL_LOG:"
     tail -n 20 "$INSTALL_LOG" 2>/dev/null | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' || true
+  fi
+  tailscale_line
+}
+tailscale_line() {  # the box's Tailscale against the minimum safe version, with the one fix (wizard-app-manager#1757)
+  # A root install keeps its status in /root but the App Manager in its Wizard account ($WUSER): ask that one, as it.
+  local wam="$HOME/.local/bin/wam" whome="" as=()
+  [ -x "$wam" ] || wam="$(command -v wam || true)"
+  if [ -z "$wam" ] && [ "$(id -u)" -eq 0 ] && whome="$(getent passwd "$WUSER" | cut -d: -f6)" &&
+     [ -n "$whome" ] && [ -x "$whome/.local/bin/wam" ]; then
+    wam="$whome/.local/bin/wam"
+    if command -v runuser >/dev/null 2>&1; then as=(runuser -u "$WUSER" -- env HOME="$whome"); fi
+  fi
+  if [ -n "$wam" ] && command -v tailscale >/dev/null 2>&1; then
+    timeout 30 ${as[@]+"${as[@]}"} "$wam" tailscale 2>/dev/null || true
   fi
 }
 docker_group_member() {  # the account is in the docker group (/etc/group), whether or not this process has it yet
