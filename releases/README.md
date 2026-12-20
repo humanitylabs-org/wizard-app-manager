@@ -5683,3 +5683,9 @@ Fast-tracked as **feature** after 0h 40m on For testers (2026-12-20T06:33:29Z â†
 Canonical: wizard-os releases/0.3.888.json (release train). SHA256: `0be0dc946e665a6cb3c55b70963bcdc7d81b6eadd32d2a5c5dd55ea81df28e90`.
 Latest 0.3.887 with Wizard UX 5928a11b -> b72c1a07. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3173 Recommended fix: a Messenger note leaves the phone's shade once its chat is read (Phone 0.. Stable stays 0.3.887 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.889 provenance
+
+Canonical: wizard-os releases/0.3.889.json (release train). SHA256: `a2231419b3e274c135f3eaa4e5d8b6c7fbfbffb622f5dfbb4193e4eb2d64f013`.
+Latest 0.3.888 with Wizard UX b72c1a07 -> a293c414. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3173 Recommended fix: a Messenger note leaves the phone's shade once its chat is read (Phone 0.; humanitylabs-org/wizard-ux#3175 Recommended fix: the Settings cog is back top right on the phone, in Classic and every Loo. Stable stays 0.3.887 until the installed upgrade test passes.
+Channel: on latest only.
