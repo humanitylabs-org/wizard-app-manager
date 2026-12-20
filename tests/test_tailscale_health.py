@@ -50,7 +50,7 @@ def host(monkeypatch):
     monkeypatch.setattr(th.shutil, "which",
                         lambda name: f"/usr/bin/{name}" if name in ("tailscale", "apt-get") else None)
     monkeypatch.setattr(th.os, "geteuid", lambda: 0)
-    monkeypatch.setattr(th, "minimum", lambda base=None: "1.104.4")
+    monkeypatch.setattr(th, "minimum", lambda base=None, fetch=True: "1.104.4")
 
 
 class Clock:
@@ -85,6 +85,22 @@ def test_not_installed(monkeypatch):
     assert th.status(run=Box()) == {"installed": False, "version": None, "minimum": None, "outdated": False,
                                     "auto_update": None, "message": "Tailscale is not installed on this box.",
                                     "fix": None}
+
+
+def test_off_never_fetches_and_the_update_check_is_cached(monkeypatch):
+    monkeypatch.undo()
+    th._minimum.clear()
+    th._status.clear()
+    monkeypatch.setattr(th.urllib.request, "urlopen", lambda *a, **k: pytest.fail("Off must not fetch"))
+    assert th.minimum("http://example.invalid/r", fetch=False) == th.MINIMUM
+    seen = []
+    monkeypatch.setattr(th, "status", lambda base=None, fetch=True: seen.append(fetch) or {"fetch": fetch})
+    clock = Clock()
+    assert th.cached_status("http://x/r", fetch=False, now=clock) == {"fetch": False}
+    th.cached_status("http://x/r", fetch=False, now=clock)
+    clock.t += th.CACHE_SECONDS
+    th.cached_status("http://x/r", fetch=False, now=clock)
+    assert seen == [False, False]
 
 
 def test_minimum_comes_from_host_minimums_json_and_falls_back(monkeypatch, tmp_path):
@@ -122,11 +138,17 @@ def test_daemon_not_running_after_two_minutes_is_reported_not_retried():
     assert clock.t >= th.RUNNING_WAIT and clock.t < th.RUNNING_WAIT + 10
 
 
-def test_failed_upgrade_still_restarts_and_says_why():
+def test_failed_upgrade_does_not_restart_and_says_why():
     box, clock = Box(upgrade_rc=100), Clock()
     res = th.update(run=box, sleep=clock.sleep, clock=clock, answers=lambda url: True)
     assert not res["ok"] and res["running"] and "The upgrade step failed" in res["message"]
-    assert ["systemctl", "restart", "tailscaled"] in box.calls
+    assert ["systemctl", "restart", "tailscaled"] not in box.calls     # nothing changed: no needless drop
+
+
+def test_failed_upgrade_with_the_daemon_down_starts_it():
+    box, clock = Box(upgrade_rc=100, comes_back=False), Clock()
+    th.update(run=box, sleep=clock.sleep, clock=clock, answers=lambda url: True)
+    assert ["systemctl", "start", "tailscaled"] in box.calls
 
 
 def test_link_that_never_answers_is_reported_after_60_seconds():

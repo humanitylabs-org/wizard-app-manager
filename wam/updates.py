@@ -622,7 +622,7 @@ def status(home: Path | None = None, base: str | None = None, fresh: bool = Fals
             # The shell reads behind / move_to / can_update here (wizard-os#1485).
             "hermes": hermes_behind.status(home, base),
             # The box's Tailscale against the minimum safe version, in plain words with the one fix (#1757).
-            "tailscale": tailscale_health.status(base),
+            "tailscale": tailscale_health.cached_status(base, fetch=not off),
             # Signed releases (#565): the release file's signature state and the last update's check (warn-only).
             "signature": _signature_status(home, want, base)}
 

@@ -59,12 +59,15 @@ def _base(base: str | None) -> str:
     return (base or os.environ.get("WIZARD_RELEASE_BASE") or RELEASE_BASE).rstrip("/")
 
 
-def minimum(base: str | None = None, now=time.monotonic) -> str:
-    """The oldest Tailscale this box should run: host-minimums.json beside the release records, else MINIMUM."""
+def minimum(base: str | None = None, now=time.monotonic, fetch: bool = True) -> str:
+    """The oldest Tailscale this box should run: host-minimums.json beside the release records, else MINIMUM.
+    fetch=False (updates Off: nothing is read by itself) answers from the cache or MINIMUM only."""
     b = _base(base)
     hit = _minimum.get(b)
-    if hit and now() - hit[0] < CACHE_SECONDS:
+    if hit and (not fetch or now() - hit[0] < CACHE_SECONDS):
         return hit[1]
+    if not fetch:
+        return MINIMUM
     got = MINIMUM
     try:
         with urllib.request.urlopen(f"{b}/host-minimums.json", timeout=5) as r:
@@ -99,12 +102,26 @@ def fix_command() -> str:
     return f"sudo {wam if os.access(wam, os.X_OK) else shutil.which('wam') or 'wam'} tailscale update"
 
 
-def status(base: str | None = None, run=_run) -> dict:
+_status: dict[str, tuple[float, dict]] = {}
+
+
+def cached_status(base: str | None = None, fetch: bool = True, now=time.monotonic) -> dict:
+    """status() for the update check the shell polls: one look per CACHE_SECONDS; fetch=False reads no network."""
+    key = f"{_base(base)}|{fetch}"
+    hit = _status.get(key)
+    if hit and now() - hit[0] < CACHE_SECONDS:
+        return hit[1]
+    st = status(base, fetch=fetch)
+    _status[key] = (now(), st)
+    return st
+
+
+def status(base: str | None = None, run=_run, fetch: bool = True) -> dict:
     """{installed, version, minimum, outdated, auto_update, message, fix} (never raises)."""
     if not shutil.which("tailscale"):
         return {"installed": False, "version": None, "minimum": None, "outdated": False, "auto_update": None,
                 "message": "Tailscale is not installed on this box.", "fix": None}
-    have, want, auto = installed_version(run), minimum(base), auto_update(run)
+    have, want, auto = installed_version(run), minimum(base, fetch=fetch), auto_update(run)
     outdated = older(have, want)
     auto_words = {"on": "Tailscale updates itself", "off": "its auto-update was turned off by hand",
                   "unset": "its auto-update is not on"}.get(auto, "")
@@ -205,8 +222,10 @@ def update(base: str | None = None, run=_run, sleep=time.sleep, clock=time.monot
             said = ((p.stderr or p.stdout or "").strip().splitlines() or ["failed"])[-1] if p else "did not run"
             failed = f"{' '.join(cmd)}: {said}"
             break
-    # Restart even after a failed upgrade step, and start it if the restart left it stopped: never leave it down.
-    run(pre + ["systemctl", "restart", "tailscaled"], timeout=60)
+    # Restart only onto a new package (a failed step changed nothing: no needless drop of the link), and start it if
+    # it is not running either way: never leave it down.
+    if not failed:
+        run(pre + ["systemctl", "restart", "tailscaled"], timeout=60)
     p = run(["systemctl", "is-active", "--quiet", "tailscaled"], timeout=15)
     if not p or p.returncode != 0:
         run(pre + ["systemctl", "start", "tailscaled"], timeout=60)

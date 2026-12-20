@@ -698,7 +698,7 @@ PY
     if command -v runuser >/dev/null 2>&1; then as=(runuser -u "$WUSER" -- env HOME="$whome"); fi
   fi
   if [ -n "$wam" ] && command -v tailscale >/dev/null 2>&1; then
-    timeout 30 "${as[@]}" "$wam" tailscale 2>/dev/null || true
+    timeout 30 ${as[@]+"${as[@]}"} "$wam" tailscale 2>/dev/null || true
   fi
 }
 docker_group_member() {  # the account is in the docker group (/etc/group), whether or not this process has it yet
