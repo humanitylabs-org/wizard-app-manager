@@ -5672,3 +5672,8 @@ Channel: on latest only.
 Canonical: wizard-os releases/0.3.887.json (release train). SHA256: `dc6e8762eb9588b1343361453ed38e8b83d603ce716db41aec536f26272c254e`.
 Latest 0.3.886 with App Manager a0e95c5c -> 78b5aef2. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3171 Recommended fix: the phone step says "on the right" only while its QR is on screen there; humanitylabs-org/wizard-ux#3172 Recommended fix: the onboarding Meet chat stays in Inbox after setup; humanitylabs-org/wizard-agent-service#1015 Recommended fix: the onboarding Meet chat is listed in Chats on boxes without state.db; humanitylabs-org/wizard-app-manager#1751 Recommended fix: wam updates --help names latest as the default channel. Stable stays 0.3.884 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.887
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1773 (release train). `releases/stable` → 0.3.887; `promotions/0.3.887.json` sha256 `2c720dd7a50c01ba1b8f55f6144983ebe5241fbe6b6e63f2368a246355798942`.
+Fast-tracked as **feature** after 0h 40m on For testers (2026-12-20T06:33:29Z → 2026-12-20T07:14:19Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.887.json`. Installed upgrade 0.3.884 → 0.3.887 passed: wizard-os docs/acceptance/promote-0.3.887.md.

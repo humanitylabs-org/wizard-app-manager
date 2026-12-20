@@ -1,0 +1,16 @@
+{
+  "version": "0.3.887",
+  "latest_since": "2026-12-20T06:33:29Z",
+  "promoted_at": "2026-12-20T07:14:19Z",
+  "upgrade_test": {
+    "from": "0.3.884",
+    "to": "0.3.887",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.887.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-ux#3171 Recommended fix: the phone step says \"on the right\" only while its QR is on screen there; humanitylabs-org/wizard-ux#3172 Recommended fix: the onboarding Meet chat stays in Inbox after setup; humanitylabs-org/wizard-agent-service#1015 Recommended fix: the onboarding Meet chat is listed in Chats on boxes without state.db; humanitylabs-org/wizard-app-manager#1751 Recommended fix: wam updates --help names latest as the default channel). Installed upgrade 0.3.884 -> 0.3.887 passed on a disposable KVM guest (public os.sh): 566 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#3171 [fix] Recommended fix: the phone step says \"on the right\" only while its QR is on scre; wizard-ux#3172 [fix] Recommended fix: the onboarding Meet chat stays in Inbox after setup; wizard-agent-service#1015 [fix] Recommended fix: the onboarding Meet chat is listed in Chats on boxes without st; wizard-app-manager#1741 [maintenance] Maintenance: mirror WizardOS 0.3.882 onto latest (release train); wizard-app-manager#1742 [maintenance] Maintenance: mirror WizardOS stable 0.3.882 (release train, fix); wizard-app-manager#1743 [feature] Strong suggestion: For testers is the default channel for every box that never p; wizard-app-manager#1744 [maintenance] Maintenance: mirror WizardOS 0.3.883 onto latest (release train); wizard-app-manager#1745 [maintenance] Maintenance: mirror WizardOS stable 0.3.883 (release train, feature); wizard-app-manager#1746 [maintenance] Maintenance: mirror WizardOS 0.3.884 onto latest (release train); wizard-app-manager#1747 [maintenance] Maintenance: mirror WizardOS stable 0.3.884 (release train, feature); wizard-app-manager#1748 [maintenance] Maintenance: mirror WizardOS 0.3.885 onto latest (release train); wizard-app-manager#1749 [maintenance] Maintenance: mirror WizardOS 0.3.886 onto latest (release train); wizard-app-manager#1751 [fix] Recommended fix: wam updates --help names latest as the default channel. Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
