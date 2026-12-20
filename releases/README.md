@@ -5695,3 +5695,9 @@ Channel: on latest only.
 Canonical: wizard-os releases/0.3.890.json (release train). SHA256: `f0157ba9315d8841a09bba75a5db40236c12a497fd8bba4c2d3db389b5af610c`.
 Latest 0.3.889 with Wizard UX a293c414 -> ee16c9d6. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3173 Recommended fix: a Messenger note leaves the phone's shade once its chat is read (Phone 0.; humanitylabs-org/wizard-ux#3175 Recommended fix: the Settings cog is back top right on the phone, in Classic and every Loo; humanitylabs-org/wizard-ux#3176 Recommended fix: no Look draws under a phone's status bar; its frame and Settings cog star. Stable stays 0.3.887 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.891 provenance
+
+Canonical: wizard-os releases/0.3.891.json (release train). SHA256: `cdda8ae3316190b070329603d52f907f0c583d7da7be2376b98a71797e6f21b2`.
+Latest 0.3.890 with App Manager 78b5aef2 -> 57b2a3e9. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3173 Recommended fix: a Messenger note leaves the phone's shade once its chat is read (Phone 0.; humanitylabs-org/wizard-ux#3175 Recommended fix: the Settings cog is back top right on the phone, in Classic and every Loo; humanitylabs-org/wizard-ux#3176 Recommended fix: no Look draws under a phone's status bar; its frame and Settings cog star. Stable stays 0.3.887 until the installed upgrade test passes.
+Channel: on latest only.
