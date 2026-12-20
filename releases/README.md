@@ -5649,3 +5649,8 @@ Fast-tracked as **feature** after 0h 36m on For testers (2026-12-20T03:11:12Z �
 Canonical: wizard-os releases/0.3.884.json (release train). SHA256: `5b323ee982ce2b0fe0006e20268ef862ae69f685a7d3645a776ac7af65c0140c`.
 Latest 0.3.883 with Wizard UX 28c03efe -> d9176dd2, Setup page d8861e06 -> 3e07a913. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3169 Recommended fix: onboarding Finish asks one question at a time; humanitylabs-org/wizard-ux#3170 Recommended fix: a phone paired to a Wizard set up on a Mac opens its onboarding chat, nev. Stable stays 0.3.883 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.884
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1768 (release train). `releases/stable` → 0.3.884; `promotions/0.3.884.json` sha256 `0c3e404e5e643ecd248df3483facff89241f0a3fcf0e1ee2428c7c1826697c71`.
+Fast-tracked as **feature** after 0h 37m on For testers (2026-12-20T03:57:32Z → 2026-12-20T04:35:13Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.884.json`. Installed upgrade 0.3.883 → 0.3.884 passed: wizard-os docs/acceptance/promote-0.3.884.md.

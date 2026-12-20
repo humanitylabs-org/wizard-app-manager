@@ -1,0 +1,16 @@
+{
+  "version": "0.3.884",
+  "latest_since": "2026-12-20T03:57:32Z",
+  "promoted_at": "2026-12-20T04:35:13Z",
+  "upgrade_test": {
+    "from": "0.3.883",
+    "to": "0.3.884",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.884.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-ux#3169 Recommended fix: onboarding Finish asks one question at a time; humanitylabs-org/wizard-ux#3170 Recommended fix: a phone paired to a Wizard set up on a Mac opens its onboarding chat, nev). Installed upgrade 0.3.883 -> 0.3.884 passed on a disposable KVM guest (public os.sh): 321 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#3169 [fix] Recommended fix: onboarding Finish asks one question at a time; wizard-ux#3170 [fix] Recommended fix: a phone paired to a Wizard set up on a Mac opens its onboarding; wizard-setup#21 [feature] Setup: Continue on \"is awake\" goes straight into the first chat. Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
