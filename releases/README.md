@@ -5660,3 +5660,9 @@ Fast-tracked as **feature** after 0h 37m on For testers (2026-12-20T03:57:32Z â†
 Canonical: wizard-os releases/0.3.885.json (release train). SHA256: `056a31a752c819d05476d87bed9ae032959c30d090b68b26aaf3ba2762047624`.
 Latest 0.3.884 with Wizard UX d9176dd2 -> 5928a11b, Agent Service 8a5afb31 -> df1fd1d8. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3171 Recommended fix: the phone step says "on the right" only while its QR is on screen there; humanitylabs-org/wizard-ux#3172 Recommended fix: the onboarding Meet chat stays in Inbox after setup; humanitylabs-org/wizard-agent-service#1015 Recommended fix: the onboarding Meet chat is listed in Chats on boxes without state.db. Stable stays 0.3.884 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.886 provenance
+
+Canonical: wizard-os releases/0.3.886.json (release train). SHA256: `9b2e5a660f5c2b34d953e3aa3dfd72fc4802cff7273eff5a57d72cfea943de0f`.
+Latest 0.3.885 with App Manager 0c761899 -> a0e95c5c. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3171 Recommended fix: the phone step says "on the right" only while its QR is on screen there; humanitylabs-org/wizard-ux#3172 Recommended fix: the onboarding Meet chat stays in Inbox after setup; humanitylabs-org/wizard-agent-service#1015 Recommended fix: the onboarding Meet chat is listed in Chats on boxes without state.db. Stable stays 0.3.884 until the installed upgrade test passes.
+Channel: on latest only.
