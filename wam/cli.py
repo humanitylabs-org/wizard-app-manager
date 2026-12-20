@@ -4374,6 +4374,10 @@ def main(argv: list[str] | None = None) -> int:
                                      "recovery key); reseal (sudo, at the box, after a deliberate firmware or Secure "
                                      "Boot change). wizard-os spec/DISK_ENCRYPTION.md")
     dk.add_argument("action", choices=("status",)); dk.add_argument("--json", action="store_true")
+    tsh = sub.add_parser("tailscale", help="the box's Tailscale against the minimum safe version (status, default), "
+                                           "or update: the owner-safe package upgrade + restart (as administrator)")
+    tsh.add_argument("action", nargs="?", choices=("status", "update"), default="status")
+    tsh.add_argument("--json", action="store_true")
     phone = sub.add_parser("phone-sync", help="mirror the public phone APK; never installs or restarts anything")
     phone.add_argument("--ensure-timer", action="store_true", help="installer: enable the independent hourly mirror")
     up = sub.add_parser("updates", help="update check, the owner's choice (--ask default, --auto) and channel "
@@ -4440,6 +4444,9 @@ def main(argv: list[str] | None = None) -> int:
                else {"due": app_rename.due(c)})
         print(json.dumps(res, indent=2))
         return 1 if res.get("error") else 0
+    if args.cmd == "tailscale":
+        from . import tailscale_health
+        return tailscale_health.main([args.action] + (["--json"] if args.json else []))
     if args.cmd == "phone-sync":
         from . import phone_sync
         c = Config()

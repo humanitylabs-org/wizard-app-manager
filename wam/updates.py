@@ -555,7 +555,7 @@ def _retry_target(home: Path | None, run: str | None, have: str | None) -> str |
 def status(home: Path | None = None, base: str | None = None, fresh: bool = False) -> dict:
     """`latest` is what Update moves this box to (its channel's release); `stable` is the promoted release.
     Automatic installs the channel's release too (auto_target): stable on stable, the newest Latest on latest."""
-    from . import hermes_behind, hermes_promotion
+    from . import hermes_behind, hermes_promotion, tailscale_health
     run = install_state(home)
     chan = channel(home)
     off = mode(home) == "off"   # Off never checks by itself: only Check for updates (fresh) reads the pointers
@@ -621,6 +621,8 @@ def status(home: Path | None = None, base: str | None = None, fresh: bool = Fals
             "when_idle": when_idle(home),
             # The shell reads behind / move_to / can_update here (wizard-os#1485).
             "hermes": hermes_behind.status(home, base),
+            # The box's Tailscale against the minimum safe version, in plain words with the one fix (#1757).
+            "tailscale": tailscale_health.status(base),
             # Signed releases (#565): the release file's signature state and the last update's check (warn-only).
             "signature": _signature_status(home, want, base)}
 

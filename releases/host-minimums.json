@@ -1,0 +1,6 @@
+{
+  "tailscale": {
+    "minimum": "1.104.4",
+    "why": "The oldest Tailscale with every current security fix (https://tailscale.com/security-bulletins: fixes in 1.98.9 and 1.104.4, autumn 2026). `wam tailscale`, os.sh status and `wam updates` flag a box below it (wizard-app-manager#1757). Raise it when a new bulletin ships a fix."
+  }
+}

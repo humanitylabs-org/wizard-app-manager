@@ -688,6 +688,10 @@ PY
     echo "Last 20 lines of $INSTALL_LOG:"
     tail -n 20 "$INSTALL_LOG" 2>/dev/null | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' || true
   fi
+  # The box's Tailscale against the minimum safe version, with the one fix (wizard-app-manager#1757).
+  local wam="$HOME/.local/bin/wam"
+  [ -x "$wam" ] || wam="$(command -v wam || true)"
+  if [ -n "$wam" ] && command -v tailscale >/dev/null 2>&1; then timeout 30 "$wam" tailscale 2>/dev/null || true; fi
 }
 docker_group_member() {  # the account is in the docker group (/etc/group), whether or not this process has it yet
   getent group docker 2>/dev/null | cut -d: -f4 | tr ',' '\n' | grep -qx "$(id -un)"

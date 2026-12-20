@@ -63,6 +63,15 @@ if ! command -v tailscale >/dev/null; then
 fi
 # A running, administrator-prepared daemon needs no second elevation from its named owner.
 systemctl is-active --quiet tailscaled || root systemctl enable --now tailscaled
+# Tailscale's own auto-update as found (#1757; acted on after the sign-in step below): on|off|unset|unknown.
+auto_update() {
+  { root tailscale debug prefs 2>/dev/null || true; } | python3 -c '
+import json, sys
+try: a = (json.load(sys.stdin).get("AutoUpdate") or {}).get("Apply", None)
+except (ValueError, AttributeError): a = "?"
+print("on" if a is True else "off" if a is False else "unset" if a is None else "unknown")'
+}
+auto_update_was="$(auto_update)"
 
 ADMIN_DNS="https://login.tailscale.com/admin/dns"
 # status_field <field>: BackendState | AuthURL | serve (MagicDNS and HTTPS certificates: on|magicdns-off|https-off)
@@ -211,6 +220,24 @@ elif [ "$current" = Unknown ] || [ "$current" = NoState ] || [ "$current" = Star
 elif [ "$current" != "Running" ]; then
   echo "Tailscale already has state $current; leaving its settings alone. Run sudo tailscale up when ready."
 fi
+# Tailscale keeps itself up to date (wizard-app-manager#1757): a box left on its install-day Tailscale missed every
+# later security fix. Runs on every install and every WizardOS update, so existing boxes get it on their next
+# update. Only Tailscale's own `set --auto-update`, and only when it was never set: an owner who turned it off by
+# hand (Apply false) keeps it off. Restarts nothing, never touches sign-in, state or Serve. After the sign-in step:
+# `tailscale up` on a node that never signed in replaces every preference, so set before it, it would not stick.
+# Where Tailscale can't update itself the set fails or doesn't stick; `wam tailscale` / os.sh status then flag an old
+# version instead.
+case "$(auto_update)/$auto_update_was" in
+  */off)   # turned off by hand: kept off, also when a first `tailscale up` above reset it
+    [ "$(auto_update)" = off ] || root tailscale set --auto-update=false >/dev/null 2>&1 || true
+    echo "Tailscale auto-update: turned off on this box by hand; left off." ;;
+  unset/*)
+    if root tailscale set --auto-update >/dev/null 2>&1 && [ "$(auto_update)" = on ]; then
+      echo "Tailscale auto-update: on (Tailscale installs its own updates from now on)."
+    else
+      echo "Tailscale auto-update: not available on this box; WizardOS status flags an old Tailscale instead."
+    fi ;;
+esac
 serve=""
 [ "$current" != Running ] || serve="$(status_field serve)"
 

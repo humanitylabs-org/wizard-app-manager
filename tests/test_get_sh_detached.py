@@ -314,3 +314,23 @@ def test_plain_pipe_install_still_runs_in_the_foreground(box, tmp_path):
     assert p.returncode == 0, p.stdout + p.stderr
     assert "foreground-install" in p.stdout
     assert not (box.users["alice"][1] / ".wizard-os/install-status.json").exists()
+
+
+def test_status_names_an_old_tailscale_with_the_one_fix(box):
+    # wizard-app-manager#1757: os.sh status shows `wam tailscale` (the version against the minimum, and the fix).
+    box.add_user("alice", 1001)
+    home = box.users["alice"][1]
+    (home / ".wizard-os").mkdir(parents=True, exist_ok=True)
+    (home / ".wizard-os/install-status.json").write_text(json.dumps({"state": "done", "message": "Installed."}))
+    (home / ".local/bin").mkdir(parents=True, exist_ok=True)
+    (home / ".local/bin/wam").write_text('#!/bin/bash\n[ "$*" = tailscale ] || exit 9\n'
+                                         'echo "Tailscale: Tailscale 1.98.4 on this box is older than 1.104.4."\n'
+                                         'echo "Fix (administrator, once): sudo wam tailscale update"\nexit 1\n')
+    (home / ".local/bin/wam").chmod(0o755)
+    (box.bin / "tailscale").write_text("#!/bin/bash\nexit 0\n")
+    (box.bin / "tailscale").chmod(0o755)
+    p = box.run("alice", "status")
+    out = p.stdout.splitlines()
+    assert p.returncode == 0 and out[0] == "WizardOS install: done"
+    assert out[-2:] == ["Tailscale: Tailscale 1.98.4 on this box is older than 1.104.4.",
+                        "Fix (administrator, once): sudo wam tailscale update"]
