@@ -1,12 +1,13 @@
-"""Owner-chosen updates: Ask me (default), Automatic or Off, on the stable (default) or latest channel.
+"""Owner-chosen updates: Ask me (default), Automatic or Off, on the latest (default, "For testers") or stable channel.
 
 A box updates the way it always has: re-running the installer moves it to the release its channel names, in the
 mode the box already has (get.sh). Two channels (James, 21 Oct 2026):
 
-- `releases/latest` names every new release as soon as it is cut (testers opt in with `wam updates --channel latest`);
+- `releases/latest` names every new release as soon as it is cut (the default; no delay, no minimum release age);
 - `releases/stable` moves only after a release has soaked on latest and passed the upgrade test
   (releases/promotions/<version>.json); a fix or feature release with a passed upgrade test may skip the soak (DECISIONS #82, #93)
-  (`fast_track`, wizard-os DECISIONS #82). Every box is on stable unless its owner chose latest.
+  (`fast_track`, wizard-os DECISIONS #82). Every box follows latest unless its owner chose stable (wizard-os#1672: For testers is the default until
+  there is a genuinely stable lane; James said yes, 20 Dec 2026, reversing the stable default of DECISIONS #75).
 
 Automatic installs the box's channel release: a stable box takes only promoted stable releases, a latest box takes
 each new Latest release as soon as it is cut (#458). This module adds only the things an owner needs on top of the
@@ -14,7 +15,8 @@ installer:
 
 - a check: which release runs here (~/.wizard-os/release.json) vs the current stable, so a shell can show
   "Update available" with an Update button;
-- a channel, saved in ~/.wizard-os/updates.json as "channel" (default "stable");
+- a channel, saved in ~/.wizard-os/updates.json as "channel" (default "latest": a box whose owner never chose a channel,
+  new or existing, follows For testers, wizard-os#1672; an owner who chose stable keeps it);
 - a choice, saved in ~/.wizard-os/updates.json: "ask" (the default for every box whose owner never chose:
   nothing runs by itself, the shell shows "Update available") or "auto" (the nightly run applies the channel's
   new release) or "off" (never checks or asks; Check for updates and Install now still work by hand, wizard-os#1672).
@@ -53,7 +55,7 @@ from pathlib import Path
 MODES = ("ask", "auto", "off")   # off: never checks or asks; Check for updates / Install now by hand (#1672)
 DEFAULT_MODE = "ask"          # nothing installs unless the owner chose Automatic (James, alpha); an explicit "auto" is kept
 CHANNELS = ("stable", "latest")
-DEFAULT_CHANNEL = "stable"    # tested releases only; "latest" is the testers' opt-in
+DEFAULT_CHANNEL = "latest"    # For testers for every box that never chose (wizard-os#1672); "stable" is the opt-in
 SOAK_HOURS = 72               # a release runs on latest this long before it can be promoted to stable
 FAST_TRACK_CLASSES = ("fix", "feature")   # DECISIONS #82 + #93 (wizard-os): any release with a passed upgrade test may skip the soak
 GRANDFATHERED_THROUGH = "0.3.25"   # stable when the channels split; every later promotion passes the full gate
@@ -1188,7 +1190,7 @@ def set_mode(new: str, home: Path | None = None, unit_dir: Path | None = None, s
 
 
 def set_channel(new: str, home: Path | None = None, unit_dir: Path | None = None, systemctl: bool = True) -> dict:
-    """Save the owner's channel: stable (tested releases, the default) or latest (every release, for testers).
+    """Save the owner's channel: latest (every release as cut, the default) or stable (tested releases).
     Leaves the mode alone; Automatic then installs that channel's releases (#458) overnight (wizard-os#1672)."""
     if new not in CHANNELS:
         raise SystemExit(f"updates channel must be one of {', '.join(CHANNELS)}")

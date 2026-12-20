@@ -119,6 +119,8 @@ def mirror(tmp_path, monkeypatch):
     home, root = tmp_path / 'home', tmp_path / 'runtipi'
     home.mkdir()
     (home / 'release.json').write_text(json.dumps({'status': 'pinned', 'release': '0.3.40'}))
+    # For everyone unless a test picks For testers: the default (latest, wizard-os#1672) would read GitHub's list.
+    (home / 'updates.json').write_text(json.dumps({'channel': 'stable'}))
     # The fixture APK is really signed by a throwaway "WizardOS" key; SIGNER pins that key's certificate.
     monkeypatch.setattr(ps, 'SIGNER', _signed_digest())
     state = {'apk': build_apk(), 'hits': [], 'status': 200, 'redirect': False}
@@ -402,6 +404,7 @@ def test_default_sync_reads_pointer_and_newest_release(mirror, monkeypatch):
         seen.append(url)
         raise ValueError('offline')
     monkeypatch.setattr(ps, '_pointer', fake)
+    (mirror.home / 'updates.json').write_text(json.dumps({'channel': 'stable'}))   # For everyone: no tester list
     assert ps.sync(mirror.home, mirror.root) == 'skipped:unavailable_or_invalid'
     assert seen == [ps.POINTER, ps.RELEASE_POINTER]
     assert ps.RELEASE_POINTER == 'https://github.com/humanitylabs-org/wizard-ux/releases/latest/download/phone.json'
@@ -763,7 +766,8 @@ def test_normal_box_never_reads_prereleases(mirror):
 
 
 def test_for_everyone_box_reads_no_release_list(mirror, monkeypatch):
-    _tester(mirror)   # no updates.json: For everyone (stable) is the default
+    _tester(mirror)
+    (mirror.home / 'updates.json').write_text(json.dumps({'channel': 'stable'}))   # the owner chose For everyone
     assert ps.tester_builds_on(mirror.home) is False
     monkeypatch.setattr(ps, 'POINTER', mirror.url)
     assert ps.sync(mirror.home, mirror.root, release_url=mirror.url, fixture=True,
@@ -782,8 +786,8 @@ def test_for_testers_box_reads_tester_builds_without_a_switch(mirror, monkeypatc
     assert seen['tester'] == '0.10.15' and '/releases' in mirror.state['hits']
     (mirror.home / 'updates.json').write_text(json.dumps({'channel': 'stable'}))
     assert ps.tester_builds_on(mirror.home) is False
-    (mirror.home / 'updates.json').write_text('{not json')
-    assert ps.tester_builds_on(mirror.home) is False
+    (mirror.home / 'updates.json').unlink()                 # never chose: For testers (wizard-os#1672)
+    assert ps.tester_builds_on(mirror.home) is True
 
 
 def test_tester_build_with_foreign_signer_refused_on_both(mirror):

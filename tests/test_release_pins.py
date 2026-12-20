@@ -338,8 +338,9 @@ def test_unpinned_record_is_only_written_once_the_checkout_worked(box):
     assert p.returncode != 0 and rec["status"] == "pinned"
 
 
-def test_latest_channel_follows_releases_latest_and_stable_stays_default(box):
-    """Channels (James, 21 Oct 2026): a box follows stable unless its owner chose latest (saved by wam updates)."""
+def test_latest_channel_is_the_default_and_a_saved_stable_is_kept(box):
+    """Channels (James, 21 Oct 2026); wizard-os#1672 (James, 20 Dec 2026): a box follows latest (For testers) unless
+    its owner chose stable (saved by wam updates)."""
     newer = json.loads((box["rel"] / "9.9.9.json").read_text())
     newer["version"] = "9.9.10"
     newer["components"]["wizard-app-manager"]["commit"] = git("rev-parse", "main", cwd=box["src"])
@@ -347,11 +348,14 @@ def test_latest_channel_follows_releases_latest_and_stable_stays_default(box):
     (box["rel"] / "latest").write_text("9.9.10\n")
     p, rec = box["run"]()
     assert p.returncode == 0, p.stdout + p.stderr
-    assert rec["release"] == "9.9.9"                                   # stable is the default channel
-    (box["home"] / ".wizard-os" / "updates.json").write_text(json.dumps({"mode": "ask", "channel": "latest"}))
+    assert rec["release"] == "9.9.10"                                  # latest is the default channel (#1672)
+    (box["home"] / ".wizard-os" / "updates.json").write_text(json.dumps({"mode": "ask", "channel": "stable"}))
     p, rec = box["run"]()
     assert p.returncode == 0, p.stdout + p.stderr
-    assert rec["release"] == "9.9.10"                                  # the owner's saved channel
+    assert rec["release"] == "9.9.9"                                   # the owner's saved channel
+    (box["home"] / ".wizard-os" / "updates.json").write_text(json.dumps({"mode": "ask", "channel": "latest"}))
+    p, rec = box["run"]()
+    assert p.returncode == 0 and rec["release"] == "9.9.10"
     p, rec = box["run"](WIZARD_CHANNEL="stable", WIZARD_RELEASE="9.9.9")
     assert p.returncode == 0 and rec["release"] == "9.9.9"             # an explicit release still wins
     (box["rel"] / "latest").unlink()

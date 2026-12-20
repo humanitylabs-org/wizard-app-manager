@@ -223,8 +223,8 @@ def _publish(directory, opener, p, ceiling=None):
 
 
 def tester_builds_on(home) -> bool:
-    """Whether this box takes phone tester builds: it is on For testers (update channel `latest`). False on For
-    everyone and whenever the channel can't be read."""
+    """Whether this box takes phone tester builds: it is on For testers (update channel `latest`, the default for a
+    box whose owner never chose, wizard-os#1672). False on For everyone and whenever reading the channel fails."""
     try:
         return updates.channel(home) == "latest"
     except Exception:  # noqa: BLE001 - a channel read never breaks the public mirror

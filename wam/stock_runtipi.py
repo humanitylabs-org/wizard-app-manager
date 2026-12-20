@@ -80,7 +80,7 @@ CHANNELS = ("stable", "latest")
 
 
 def box_channel(home: Path | None = None) -> str:
-    """The channel this update follows, read like get.sh does: WIZARD_CHANNEL, then updates.json, then stable."""
+    """The channel this update follows, read like get.sh does: WIZARD_CHANNEL, then updates.json, then latest (#1672)."""
     v = os.environ.get("WIZARD_CHANNEL", "").strip()
     if v in CHANNELS:
         return v
@@ -88,7 +88,7 @@ def box_channel(home: Path | None = None) -> str:
         c = json.loads((_home(home) / "updates.json").read_text()).get("channel")
     except (OSError, ValueError, AttributeError):
         c = None
-    return c if c in CHANNELS else "stable"
+    return c if c in CHANNELS else "latest"
 
 
 def release_wants(doc, channel: str) -> bool:

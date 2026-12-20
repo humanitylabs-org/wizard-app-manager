@@ -104,7 +104,8 @@ def test_first_switch_on_a_box_without_look_json_creates_it(box):
 
 def test_for_everyone_keeps_every_switch_off_and_refuses_flips(box):
     pages = FakePages({"version": 1, "tweaks": {"miguel/send-and-go": {"on": True, "at": 5}}})
-    out = fs.listing(box, fetch, pages)                        # stable is the default channel
+    updates.set_channel("stable", box)                         # the owner chose For everyone
+    out = fs.listing(box, fetch, pages)
     assert out["locked"] is True and out["channel_name"] == "For everyone" and "For testers" in out["note"]
     assert all(t["on"] is False and t["locked"] is True for t in out["switches"])
     for on in (True, False):
@@ -315,6 +316,7 @@ def test_an_owner_setting_reads_off_when_the_shell_manifest_cant_be_read(box, mo
     def down(url, timeout=8):
         raise urllib.error.URLError("refused")
     monkeypatch.setattr(fs, "_get", down)
+    updates.set_channel("stable", box)
     assert fs.is_on("wizard/update-bug-reports", box) is False     # For everyone, no manifest: not an owner setting
     assert fs.owner_setting("wizard/update-bug-reports", box, down) is False
     assert fs.owner_setting("not an id", box, setting_fetch) is False
