@@ -5677,3 +5677,9 @@ Channel: on latest only.
 
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1773 (release train). `releases/stable` → 0.3.887; `promotions/0.3.887.json` sha256 `2c720dd7a50c01ba1b8f55f6144983ebe5241fbe6b6e63f2368a246355798942`.
 Fast-tracked as **feature** after 0h 40m on For testers (2026-12-20T06:33:29Z → 2026-12-20T07:14:19Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.887.json`. Installed upgrade 0.3.884 → 0.3.887 passed: wizard-os docs/acceptance/promote-0.3.887.md.
+
+## 0.3.888 provenance
+
+Canonical: wizard-os releases/0.3.888.json (release train). SHA256: `0be0dc946e665a6cb3c55b70963bcdc7d81b6eadd32d2a5c5dd55ea81df28e90`.
+Latest 0.3.887 with Wizard UX 5928a11b -> b72c1a07. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3173 Recommended fix: a Messenger note leaves the phone's shade once its chat is read (Phone 0.. Stable stays 0.3.887 until the installed upgrade test passes.
+Channel: on latest only.
