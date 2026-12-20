@@ -12,7 +12,8 @@ security fix (Tailscale security bulletins, e.g. 1.98.9 and 1.104.4). Three part
   restart of tailscaled that never leaves it down. It waits up to RUNNING_WAIT seconds for the daemon to be Running and
   reports when it isn't (no retry loop), then checks that Serve is unchanged and the Wizard link answers again
   (LINK_WAIT). Needs root: as root, or through `sudo -n` where the owner has it; otherwise it says what to run.
-Never signs in, never changes Tailscale's settings, state or Serve, never adds Funnel, SSH, routes or exit nodes.
+Never signs in, never changes Tailscale's settings (it only puts back an auto-update the restart dropped), state or
+Serve, never adds Funnel, SSH, routes or exit nodes.
 """
 from __future__ import annotations
 
@@ -245,6 +246,11 @@ def update(base: str | None = None, run=_run, sleep=time.sleep, clock=time.monot
         out["message"] = (f"tailscaled is not back {RUNNING_WAIT // 60} minutes after the restart (state {state}, it "
                           f"was {was}). WizardOS stopped here and did not retry; check `systemctl status tailscaled`.")
         return out
+    # A node that never signed in keeps its preferences only in memory, so the restart drops an auto-update that was
+    # on, or one the owner turned off by hand: put back what it had (only Tailscale's own setting, only if it had one).
+    had = before.get("auto_update")
+    if had in ("on", "off") and auto_update(run) == "unset":
+        run(pre + ["tailscale", "set", "--auto-update" + ("" if had == "on" else "=false")], timeout=20)
     out["serve_unchanged"] = _serve(run) == serve_before
     if out["link"]:
         end = clock() + LINK_WAIT

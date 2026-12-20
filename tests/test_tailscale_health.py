@@ -12,9 +12,10 @@ class Box:
     """A fake host: `tailscale` answers from these fields, every command is recorded."""
 
     def __init__(self, version="1.98.4", apply=None, state="Running", serve='{"TCP":{"443":{"HTTPS":true}}}',
-                 upgrade_to="1.104.7", upgrade_rc=0, comes_back=True):
+                 upgrade_to="1.104.7", upgrade_rc=0, comes_back=True, forgets_prefs=False):
         self.version, self.apply, self.state, self.serve = version, apply, state, serve
         self.upgrade_to, self.upgrade_rc, self.comes_back = upgrade_to, upgrade_rc, comes_back
+        self.forgets_prefs = forgets_prefs   # a node that never signed in: a restart drops its preferences
         self.calls = []
 
     def __call__(self, cmd, timeout=None, **kw):
@@ -37,6 +38,9 @@ class Box:
                 self.version = self.upgrade_to
         elif c == ["systemctl", "restart", "tailscaled"]:
             self.state = "Running" if self.comes_back else "Stopped"
+            self.apply = None if self.forgets_prefs else self.apply
+        elif c[:2] == ["tailscale", "set"] and c[2].startswith("--auto-update"):
+            self.apply = c[2] == "--auto-update"
         elif c == ["systemctl", "is-active", "--quiet", "tailscaled"]:
             rc = 0 if self.comes_back else 3
         elif c == ["true"]:
@@ -125,6 +129,18 @@ def test_update_upgrades_only_tailscale_restarts_and_checks_serve_and_link():
     flat = " ".join(" ".join(c) for c in box.calls)
     for bad in ("funnel", "--ssh", "advertise", "exit-node", "auth-key", "tailscale set", "tailscale up"):
         assert bad not in flat
+
+
+def test_update_puts_back_the_auto_update_the_restart_dropped():
+    # Tester (#1757): on a box not signed in yet, the restart lost Apply. Put back only what it had (on, or off).
+    clock = Clock()
+    for apply, cmd in ((True, "--auto-update"), (False, "--auto-update=false")):
+        box = Box(apply=apply, state="NeedsLogin", forgets_prefs=True)
+        th.update(run=box, sleep=clock.sleep, clock=clock, answers=lambda url: True)
+        assert box.apply is apply and sum(c[-3:] == ["tailscale", "set", cmd] for c in box.calls) == 1
+    box = Box(apply=None, state="NeedsLogin", forgets_prefs=True)          # never set: left unset
+    th.update(run=box, sleep=clock.sleep, clock=clock, answers=lambda url: True)
+    assert box.apply is None and not any("set" in c for c in box.calls)
 
 
 def test_daemon_not_running_after_two_minutes_is_reported_not_retried():
