@@ -688,10 +688,18 @@ PY
     echo "Last 20 lines of $INSTALL_LOG:"
     tail -n 20 "$INSTALL_LOG" 2>/dev/null | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' || true
   fi
-  # The box's Tailscale against the minimum safe version, with the one fix (wizard-app-manager#1757).
-  local wam="$HOME/.local/bin/wam"
+  # The box's Tailscale against the minimum safe version, with the one fix (wizard-app-manager#1757). A root install
+  # keeps its status here but the App Manager in its Wizard account ($WUSER): ask that one, as that account.
+  local wam="$HOME/.local/bin/wam" whome="" as=()
   [ -x "$wam" ] || wam="$(command -v wam || true)"
-  if [ -n "$wam" ] && command -v tailscale >/dev/null 2>&1; then timeout 30 "$wam" tailscale 2>/dev/null || true; fi
+  if [ -z "$wam" ] && [ "$(id -u)" -eq 0 ] && whome="$(getent passwd "$WUSER" | cut -d: -f6)" &&
+     [ -n "$whome" ] && [ -x "$whome/.local/bin/wam" ]; then
+    wam="$whome/.local/bin/wam"
+    if command -v runuser >/dev/null 2>&1; then as=(runuser -u "$WUSER" -- env HOME="$whome"); fi
+  fi
+  if [ -n "$wam" ] && command -v tailscale >/dev/null 2>&1; then
+    timeout 30 "${as[@]}" "$wam" tailscale 2>/dev/null || true
+  fi
 }
 docker_group_member() {  # the account is in the docker group (/etc/group), whether or not this process has it yet
   getent group docker 2>/dev/null | cut -d: -f4 | tr ',' '\n' | grep -qx "$(id -un)"
