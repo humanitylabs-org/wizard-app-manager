@@ -1,0 +1,16 @@
+{
+  "version": "0.3.883",
+  "latest_since": "2026-12-20T03:11:12Z",
+  "promoted_at": "2026-12-20T03:48:01Z",
+  "upgrade_test": {
+    "from": "0.3.882",
+    "to": "0.3.883",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.883.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (none: forced proof run). Installed upgrade 0.3.882 -> 0.3.883 passed on a disposable KVM guest (public os.sh): 291 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#3164 [feature] Chats folders: running chats show the working spinner (#3163); wizard-setup#20 [feature] Setup: secondary buttons look like buttons (Change brain, Back, Skip). Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
