@@ -37,6 +37,7 @@ _VER = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 
 
 def _key(v: str | None) -> tuple[int, ...] | None:
+    # Not updates._key: Tailscale prints "1.104.4-t1234abcd-g5678" (and more lines), so take the first x.y.z found.
     m = _VER.search(v or "")
     return tuple(int(x) for x in m.groups()) if m else None
 

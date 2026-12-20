@@ -354,3 +354,13 @@ def test_root_status_asks_the_wizard_accounts_app_manager(box):
     assert p.returncode == 0 and out[0] == "WizardOS install: done"
     assert out[-1] == f"Fix (administrator, once): sudo {whome}/.local/bin/wam tailscale update"
     assert f"runuser -u wizard -- env HOME={whome} {whome}/.local/bin/wam tailscale" in box.log.read_text()
+
+
+def test_wizard_account_on_a_root_install_still_shows_tailscale(box):
+    # The tester ran os.sh status as `wizard` on a root install: no status file there ("not started"), but its wam
+    # still answers for the box's Tailscale, so the line is shown there too.
+    whome = _tailscale_box(box, "root", "wizard")
+    p = box.run("wizard", "status")
+    out = p.stdout.splitlines()
+    assert p.returncode == 0 and out[0] == "WizardOS install: not started on this box for wizard."
+    assert out[-1] == f"Fix (administrator, once): sudo {whome}/.local/bin/wam tailscale update"
