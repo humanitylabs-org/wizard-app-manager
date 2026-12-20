@@ -735,3 +735,15 @@ def test_check_for_updates_reads_the_channel_again_now(tmp_path, monkeypatch):
     assert updates.check(h, base, now=lambda: clock[0])["latest"] == "0.3.500"
     assert not (h / "install-status.json").exists()                    # a check never starts an update
     updates._checked.clear()
+
+
+def test_channel_help_names_the_real_default(capsys):
+    """`wam updates --help` calls the channel a box gets when it never chose the default (#1750)."""
+    import re
+    from wam import cli
+    with pytest.raises(SystemExit):
+        cli.main(["updates", "--help"])
+    out = " ".join(capsys.readouterr().out.split())
+    line = out.split("--channel {stable,latest} ")[-1].split(" --force")[0]
+    named = re.findall(r"(\w+): [^;]*\(default\)", line)
+    assert named == [updates.DEFAULT_CHANNEL], out
