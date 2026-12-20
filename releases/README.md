@@ -5666,3 +5666,9 @@ Channel: on latest only.
 Canonical: wizard-os releases/0.3.886.json (release train). SHA256: `9b2e5a660f5c2b34d953e3aa3dfd72fc4802cff7273eff5a57d72cfea943de0f`.
 Latest 0.3.885 with App Manager 0c761899 -> a0e95c5c. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3171 Recommended fix: the phone step says "on the right" only while its QR is on screen there; humanitylabs-org/wizard-ux#3172 Recommended fix: the onboarding Meet chat stays in Inbox after setup; humanitylabs-org/wizard-agent-service#1015 Recommended fix: the onboarding Meet chat is listed in Chats on boxes without state.db. Stable stays 0.3.884 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.887 provenance
+
+Canonical: wizard-os releases/0.3.887.json (release train). SHA256: `dc6e8762eb9588b1343361453ed38e8b83d603ce716db41aec536f26272c254e`.
+Latest 0.3.886 with App Manager a0e95c5c -> 78b5aef2. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3171 Recommended fix: the phone step says "on the right" only while its QR is on screen there; humanitylabs-org/wizard-ux#3172 Recommended fix: the onboarding Meet chat stays in Inbox after setup; humanitylabs-org/wizard-agent-service#1015 Recommended fix: the onboarding Meet chat is listed in Chats on boxes without state.db; humanitylabs-org/wizard-app-manager#1751 Recommended fix: wam updates --help names latest as the default channel. Stable stays 0.3.884 until the installed upgrade test passes.
+Channel: on latest only.
