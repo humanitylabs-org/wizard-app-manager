@@ -38,10 +38,11 @@
 #
 # Release pins (wizard-os#27): the install follows one WizardOS release file, wizard-os/releases/<version>.json,
 # which names the App Manager commit and the image digests. WIZARD_RELEASE=<version> picks one; without it the
-# release named in wizard-os/releases/stable is used. Re-running the command with no WIZARD_RELEASE updates to the
-# current stable release; WIZARD_RELEASE=<version> keeps a box on that version. Channels (James, 21 Oct 2026):
+# release named by the box's channel is used. Re-running the command with no WIZARD_RELEASE updates to the
+# channel's current release; WIZARD_RELEASE=<version> keeps a box on that version. Channels (James, 21 Oct 2026):
 # releases/latest names every release as it is cut, releases/stable only releases that soaked and passed the upgrade
-# test. WIZARD_CHANNEL=latest (or a box whose owner ran `wam updates --channel latest`) follows latest instead. WAM_REF=<branch|sha> is the
+# test. Every box follows latest (For testers) unless WIZARD_CHANNEL=stable or its owner ran `wam updates --channel
+# stable` (wizard-os#1672, James 20 Dec 2026: the default until there is a genuinely stable lane). WAM_REF=<branch|sha> is the
 # developer override: it installs that App Manager ref unpinned. Afterwards the installer reads back what actually
 # runs (App Manager commit and image, shell image, default app versions) and records it in ~/.wizard-os/release.json.
 # WIZARD_STRICT=1 makes any drift from the release exit non-zero, and refuses unpinned installs (incl. WAM_REF).
@@ -1200,7 +1201,7 @@ try: c = json.load(open(sys.argv[1])).get("channel")
 except Exception: c = None
 print(c if c in ("stable", "latest") else "")' "$HOME/.wizard-os/updates.json" 2>/dev/null || true)"
   fi
-  case "${CHANNEL:=stable}" in stable|latest) ;; *) echo "WIZARD_CHANNEL must be stable or latest" >&2; exit 2 ;; esac
+  case "${CHANNEL:=latest}" in stable|latest) ;; *) echo "WIZARD_CHANNEL must be stable or latest" >&2; exit 2 ;; esac
   if [ -z "$REL" ] && [ "$CHANNEL" = latest ]; then
     frc=0; fetch_release latest "$RECORD.latest" || frc=$?
     [ "$frc" -eq 0 ] && REL="$(tr -d ' \t\r\n' < "$RECORD.latest")"

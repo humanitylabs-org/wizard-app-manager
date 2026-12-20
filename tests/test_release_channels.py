@@ -136,14 +136,19 @@ def _runner(calls):
     return lambda cmd, **kw: calls.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", "")
 
 
-def test_channel_defaults_to_stable_and_is_saved_beside_the_mode(tmp_path):
+def test_channel_defaults_to_latest_and_is_saved_beside_the_mode(tmp_path):
+    """wizard-os#1672 (James, 20 Dec 2026): a box whose owner never chose a channel, new or existing, follows For
+    testers (latest); an owner who chose For everyone (stable) keeps it."""
     h = tmp_path / "wos"
-    assert updates.channel(h) == "stable"
-    updates.set_mode("auto", h, tmp_path / "u", systemctl=False)
-    updates.set_channel("latest", h)
+    assert updates.channel(h) == "latest"
+    updates.set_mode("auto", h, tmp_path / "u", systemctl=False)     # an existing box with only a mode saved
     assert updates.channel(h) == "latest" and updates.mode(h) == "auto"
+    updates.set_channel("stable", h)
+    assert updates.channel(h) == "stable" and updates.mode(h) == "auto"
     updates.set_mode("ask", h, tmp_path / "u", systemctl=False)
-    assert updates.channel(h) == "latest" and updates.mode(h) == "ask"
+    assert updates.channel(h) == "stable" and updates.mode(h) == "ask"
+    updates.set_channel("latest", h)
+    assert updates.channel(h) == "latest"
     with pytest.raises(SystemExit):
         updates.set_channel("nightly", h)
 
@@ -152,6 +157,10 @@ def test_stable_box_sees_stable_and_latest_box_sees_latest(tmp_path):
     h = tmp_path / "wos"
     _pin(h, "0.3.25")
     base = _mirror(tmp_path, "0.3.25", latest="0.3.27")
+    st = updates.status(h, base)                                      # never chose: For testers (#1672)
+    assert st["channel"] == "latest" and st["latest"] == "0.3.27" and st["update_available"] is True
+    updates.set_channel("stable", h)
+    updates._latest.clear()
     st = updates.status(h, base)
     assert st["channel"] == "stable" and st["latest"] == "0.3.25" and st["update_available"] is False
     updates.set_channel("latest", h)
@@ -179,7 +188,8 @@ def test_update_button_installs_the_channel_release_it_checked(tmp_path):
 def test_automatic_on_stable_installs_only_a_promoted_stable_release(tmp_path):
     h = tmp_path / "wos"
     _pin(h, "0.3.25")
-    updates.set_mode("auto", h, tmp_path / "u", systemctl=False)   # channel: stable (the default)
+    updates.set_mode("auto", h, tmp_path / "u", systemctl=False)
+    updates.set_channel("stable", h)                               # the owner chose For everyone
     calls = []
     res = updates.apply_if_auto(h, _mirror(tmp_path, "0.3.26", latest="0.3.28"), _runner(calls), is_busy=lambda: False)
     assert res["started"] is True and res["latest"] == "0.3.26"

@@ -4377,7 +4377,7 @@ def main(argv: list[str] | None = None) -> int:
     phone = sub.add_parser("phone-sync", help="mirror the public phone APK; never installs or restarts anything")
     phone.add_argument("--ensure-timer", action="store_true", help="installer: enable the independent hourly mirror")
     up = sub.add_parser("updates", help="update check, the owner's choice (--ask default, --auto) and channel "
-                                        "(--channel stable default, or latest)")
+                                        "(--channel latest default, or stable)")
     upg = up.add_mutually_exclusive_group()
     upg.add_argument("--auto", action="store_true"); upg.add_argument("--ask", action="store_true")
     upg.add_argument("--off", action="store_true", help="never check or ask; Check for updates by hand (#1672)")

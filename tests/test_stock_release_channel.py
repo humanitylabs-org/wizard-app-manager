@@ -42,8 +42,9 @@ def test_a_for_testers_box_moves_and_a_for_everyone_box_stays(home, tmp_path):
     assert sr.installer_choice(home, pins) == ("1", "release")
     channel(home, "stable")
     assert sr.installer_choice(home, pins) == ("0", "")
-    (home / "updates.json").unlink()                      # no saved channel = For everyone
-    assert sr.installer_choice(home, pins) == ("0", "")
+    (home / "updates.json").unlink()                      # no saved channel = For testers (wizard-os#1672)
+    assert sr.box_channel(home) == "latest"
+    assert sr.installer_choice(home, pins) == ("1", "release")
 
 
 def test_a_release_without_the_setting_changes_nothing(home, tmp_path):

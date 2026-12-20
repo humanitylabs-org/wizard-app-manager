@@ -448,10 +448,13 @@ def test_a_release_install_reads_the_base_from_the_manifest_tag(tmp_path):
     pins = tmp_path / "release-pins.json"
     pins.write_text(json.dumps(rel))
     digest_only = "ghcr.io/humanitylabs-org/wizard-app-manager@" + im["digest"]
-    assert _setup_version(tmp_path / "a", WAM_IMAGE=digest_only, WIZARD_RELEASE_PINS=str(pins)) == "v4.10.2"
+    # For everyone: a For testers box (the default, wizard-os#1672) takes the release's stock Runtipi move instead.
+    assert _setup_version(tmp_path / "a", WAM_IMAGE=digest_only, WIZARD_RELEASE_PINS=str(pins),
+                          WIZARD_CHANNEL="stable") == "v4.10.2"
     # Another image than the release's (a WAM_IMAGE override) never borrows the release's tag.
     other = "ghcr.io/humanitylabs-org/wizard-app-manager@sha256:" + "0" * 64
-    assert _setup_version(tmp_path / "b", WAM_IMAGE=other, WIZARD_RELEASE_PINS=str(pins)) == "v4.12.0"
+    assert _setup_version(tmp_path / "b", WAM_IMAGE=other, WIZARD_RELEASE_PINS=str(pins),
+                          WIZARD_CHANNEL="stable") == "v4.12.0"
 
 
 def test_runtipi_base_names_the_image_s_runtipi():

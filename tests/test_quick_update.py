@@ -406,6 +406,7 @@ def test_stock_runtipi_boxes_and_pending_stock_moves_take_the_installer(box, mon
         d["stock_runtipi"] = {"channels": ["latest"]}
         (rel / f"{d['version']}.json").write_text(json.dumps(d, indent=2) + "\n")
     (h / "release-pins.json").write_bytes((rel / "0.9.1.json").read_bytes())
+    (h / "updates.json").write_text(json.dumps({"channel": "stable"}))
     assert quick_update.plan(h, "0.9.2", rel.as_uri())["quick"] is True      # For everyone: no move pending
     (h / "updates.json").write_text(json.dumps({"channel": "latest"}))
     quick_update._docs.clear(); updates._latest.clear()
