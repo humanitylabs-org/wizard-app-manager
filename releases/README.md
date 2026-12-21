@@ -5731,3 +5731,9 @@ Channel: on latest only.
 Canonical: wizard-os releases/0.3.896.json (release train). SHA256: `08ee45a18a55da931667a056e353834c98f66c926db78465c61f1739397cb411`.
 Latest 0.3.895 with Wizard UX 1356f44f -> 3cd40421. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3173 Recommended fix: a Messenger note leaves the phone's shade once its chat is read (Phone 0.; humanitylabs-org/wizard-ux#3175 Recommended fix: the Settings cog is back top right on the phone, in Classic and every Loo; humanitylabs-org/wizard-ux#3176 Recommended fix: no Look draws under a phone's status bar; its frame and Settings cog star; humanitylabs-org/wizard-ux#3180 Recommended fix: a selection dragged past the thread's edge scrolls it and keeps growing (. Stable stays 0.3.887 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.897 provenance
+
+Canonical: wizard-os releases/0.3.897.json (release train). SHA256: `6dbd72b26ff63627a5be2f399454e442dce21af64972e45c7d860f93a77a0483`.
+Latest 0.3.896 with Wizard UX 3cd40421 -> 8fb00ef8, Agent Service 188256fe -> 3c9ad2b3. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3173 Recommended fix: a Messenger note leaves the phone's shade once its chat is read (Phone 0.; humanitylabs-org/wizard-ux#3175 Recommended fix: the Settings cog is back top right on the phone, in Classic and every Loo; humanitylabs-org/wizard-ux#3176 Recommended fix: no Look draws under a phone's status bar; its frame and Settings cog star; humanitylabs-org/wizard-ux#3180 Recommended fix: a selection dragged past the thread's edge scrolls it and keeps growing (; humanitylabs-org/wizard-ux#3189 Recommended fix: agent threads open while Wizard is slow and keep a saved copy offline. Stable stays 0.3.887 until the installed upgrade test passes.
+Channel: on latest only.
