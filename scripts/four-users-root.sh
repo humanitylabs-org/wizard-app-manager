@@ -226,6 +226,10 @@ proc_and_tailscale() {
 [Service]
 ExecStartPost=/bin/sh -c 'for i in $(seq 1 100); do [ -S /run/tailscale/tailscaled.sock ] && break; sleep 0.1; done; chgrp wizard-tailscale /run/tailscale/tailscaled.sock && chmod 0660 /run/tailscale/tailscaled.sock'
 EOF
+    # A box not yet on a tailnet (NeedsLogin) keeps no prefs across a tailscaled restart, so the operator set below
+    # was gone after a reboot (VM test). Set it again on every start; harmless when it is already set.
+    printf "ExecStartPost=-/bin/sh -c 'sleep 1; /usr/bin/tailscale set --operator=%s'\n" "$APPS" \
+      >> /etc/systemd/system/tailscaled.service.d/50-wizard-users.conf
     systemctl daemon-reload
     if [ -S /run/tailscale/tailscaled.sock ]; then   # running now: narrow it without a restart (no tailnet blip)
       chgrp wizard-tailscale /run/tailscale/tailscaled.sock && chmod 0660 /run/tailscale/tailscaled.sock
