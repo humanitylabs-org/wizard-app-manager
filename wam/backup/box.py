@@ -50,7 +50,10 @@ PER_MACHINE = {"api-token", "mcp-token", "runtipi-operator.json", "agent-runtime
                # which Wizard release/pins were installed here (a restore must not replace them with another box's)
                "builder", "bin", "release.json", "release-pins.json", "install-outcome.json",
                # the agent's ssh key for a terminal on this box (Wizard for Mac), authorised only here
-               "agent-ssh"}
+               "agent-ssh",
+               # the private copy of this box's Runtipi CLI key (runtipi_key.py): re-read from the runtipi container,
+               # and rewritten by the running wam API while a restore is under way ("refusing to overwrite")
+               "runtipi-cli-key"}
 REGENERATED = {"apps.json", "skills", "system-skills", "cache", "dev", "staged-apps"}
 ENGINE = {"restores", "backup-work", "backup-status.json", "backup.lock", "agents"}
 NEVER_CAPTURE = PER_MACHINE | REGENERATED | ENGINE
