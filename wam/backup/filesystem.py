@@ -113,6 +113,17 @@ class Access:
         self.roots = [str(HostPath(p).absolute()) for p in
                       (box.home, *(box.runtipi_root / part for part in
                                    ('app-data', 'apps', 'user-config', 'repos')), self.files)]
+        # Four users: the main agent's app-data folder is a symlink to its own account's home
+        # (/home/wizard-private/.hermes). Restore and undo set its entries aside there, so it is a root
+        # too, and the helper's one bind mount covers it (common ancestor, so renames stay in one mount).
+        self.extra = []
+        try:
+            link = HostPath(box.runtipi_root) / 'app-data' / 'wizardapps' / 'hermes-agent' / 'data'
+            if link.is_symlink():
+                self.extra.append(str(link.resolve(strict=True)))
+        except OSError:
+            pass
+        self.roots += self.extra
 
     def owns(self, p):
         p = str(HostPath(p).absolute())
@@ -129,7 +140,7 @@ class Access:
                    '-u', '0:0']
             # Atomic set-aside/Undo renames must remain within ONE bind mount:
             # separate app-data/home binds return EXDEV even on one host fs.
-            common = HostPath(os.path.commonpath((self.box.runtipi_root, self.box.home)))
+            common = HostPath(os.path.commonpath((self.box.runtipi_root, self.box.home, *self.extra)))
             if common == HostPath('/'):
                 raise OSError('backup trees have no safe common mount ancestor')
             cmd += ['-v', f'{common}:{common}']
