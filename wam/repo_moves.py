@@ -275,6 +275,31 @@ def pinned_old_name(src, pinned: str, *, github=None) -> bool:
     return _same(current_name(pinned, github), recorded)
 
 
+def replaced_by_release(src, row) -> bool:
+    """True when a release default row says its repo takes over from the repo the box records in `src`.
+
+    A fork that took over an app is not a GitHub move: the old repo still answers under its own name, so neither
+    `follow(want=)` nor `pinned_old_name` applies (wizard-os#1819: Browser's sign-in handoff was built in the
+    humanitylabs-org/browser fork while every box kept oscarhenrycollins/browser 155.0.8059.40). The release says so
+    itself with `"replaces": ["<old owner/repo>", ...]`. It holds when the recorded repo is a public Standard source,
+    is listed in `replaces`, and both owners are first-party. The fetch of the pinned commit still refuses a recipe
+    with another app id."""
+    from . import index
+    # "stock-store": installed from the generated stock store; a box moved back to the App Manager keeps that record.
+    if not isinstance(src, dict) or src.get("local") or src.get("source") not in (*FOLLOWED_SOURCES, "stock-store"):
+        return False
+    if src.get("private") and src.get("source") != "standard":
+        return False
+    recorded, pinned = src.get("repo"), (row or {}).get("repo")
+    replaces = (row or {}).get("replaces")
+    if not (isinstance(recorded, str) and REPO.fullmatch(recorded) and isinstance(pinned, str)
+            and REPO.fullmatch(pinned)) or _same(recorded, pinned) or not isinstance(replaces, list):
+        return False
+    if not any(_same(r, recorded) for r in replaces):
+        return False
+    return index.allowed({"repo": recorded}) and index.allowed({"repo": pinned})
+
+
 def follow_all(c, installed: list[dict], only=None, **kw) -> list[dict]:
     """`follow()` for every installed app of the Wizard store (or only those ids)."""
     from . import cli

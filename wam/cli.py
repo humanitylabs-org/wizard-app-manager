@@ -2357,6 +2357,17 @@ def release_updates(c: Config, rt: Runtipi, failed: dict, only: set[str] | None 
                 pass   # the release pins the repo's new name after a GitHub move (#578)
             elif repo_moves.pinned_old_name(src, row["repo"]):
                 fetch_from = source   # the box already follows the move, the release pins the old name (#1047)
+            elif repo_moves.replaced_by_release(src, row):
+                # wizard-os#1819: the release says its repo takes over from the one this box installed (a fork, not
+                # a GitHub move). Record the new repo first, so every source check agrees, then update as usual.
+                try:
+                    repo_moves.rewrite(c.runtipi_root, STORE, app_id, source, {"repo": row["repo"]})
+                except Exception as e:  # noqa: BLE001 - the old record stays; the next installer run tries again
+                    print(f"note: {app_id} not moved to the release's source: its install record could not be "
+                          f"changed from {source} to {row['repo']} ({type(e).__name__})", file=sys.stderr)
+                    continue
+                print(f"{app_id}: the release replaces {source} with {row['repo']}; updating from there",
+                      file=sys.stderr)
             else:
                 print(f"note: {app_id} not moved to the release's source {row['commit'][:12]}: the release pins "
                       f"{row['repo']} but this box installed it from {source}", file=sys.stderr)
