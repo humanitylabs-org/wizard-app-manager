@@ -57,6 +57,16 @@ def test_a_release_that_replaces_the_installed_repo_records_the_new_repo_then_up
     assert f"the release replaces {OLD} with {NEW}" in capsys.readouterr().err
 
 
+def test_a_record_from_the_stock_store_moves_too(box):
+    """A box moved back from stock Runtipi to the App Manager keeps `source: stock-store` records."""
+    for d in (box.live, box.store):
+        src = json.loads((d / ".wizard-source").read_text())
+        (d / ".wizard-source").write_text(json.dumps({**src, "source": "stock-store"}))
+    cli.release_updates(box.c, None, {})
+    assert box.seen == [("browser", {}, NEW)]
+    assert json.loads((box.live / ".wizard-source").read_text())["source"] == "stock-store"
+
+
 @pytest.mark.parametrize("why", ["not-listed", "no-replaces", "third-party", "owner-private", "local"])
 def test_anything_else_keeps_the_record_and_names_the_app(box, monkeypatch, capsys, why):
     src = json.loads((box.live / ".wizard-source").read_text())

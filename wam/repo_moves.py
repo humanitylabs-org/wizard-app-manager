@@ -285,7 +285,8 @@ def replaced_by_release(src, row) -> bool:
     is listed in `replaces`, and both owners are first-party. The fetch of the pinned commit still refuses a recipe
     with another app id."""
     from . import index
-    if not isinstance(src, dict) or src.get("local") or src.get("source") not in FOLLOWED_SOURCES:
+    # "stock-store": installed from the generated stock store; a box moved back to the App Manager keeps that record.
+    if not isinstance(src, dict) or src.get("local") or src.get("source") not in (*FOLLOWED_SOURCES, "stock-store"):
         return False
     if src.get("private") and src.get("source") != "standard":
         return False
