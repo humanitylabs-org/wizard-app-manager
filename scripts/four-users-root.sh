@@ -255,12 +255,19 @@ case "$ACTION" in
   finish)
     accounts; sudoers
     moved=$(hermes_home)
-    if [ "$moved" = 1 ] && docker ps --format '{{.Names}}' | grep -q '^hermes-agent_wizardapps-hermes-agent-engine-1$'; then
-      say "Hermes home moved under $PRIV: restarting the Hermes app as its uid"
-      as_apps wam agent-user sync >/dev/null
+    # the agent's uid as wam's own override block (wam agent-user; an older wam without it keeps a hand edit)
+    if as_apps wam agent-user status >/dev/null 2>&1; then
+      as_apps wam agent-user sync | python3 -c 'import json,sys; d=json.load(sys.stdin); print("[four-users] agent user:", d["uid"], "override changed:", d.get("changed"))'
+    fi
+    E=hermes-agent_wizardapps-hermes-agent-engine-1
+    if docker ps --format '{{.Names}}' | grep -qx "$E" &&
+       { [ "$moved" = 1 ] || [ "$(docker exec "$E" id -u hermes 2>/dev/null)" != "$(id -u "$PRIV")" ]; }; then
+      say "restarting the Hermes app as $PRIV ($(id -u "$PRIV"))"
       as_apps wam app stop "hermes-agent:$STORE" >/dev/null; as_apps wam network reconcile >/dev/null
       as_apps wam app start "hermes-agent:$STORE" >/dev/null
+      for _ in $(seq 1 60); do [ "$(docker exec "$E" id -u hermes 2>/dev/null)" = "$(id -u "$PRIV")" ] && break; sleep 2; done
     fi
+    docker ps --format '{{.Names}}' | grep -qx "$E" && say "Hermes engine uid: $(docker exec "$E" id -u hermes 2>/dev/null)"
     files_acl; firewall_unit; proc_and_tailscale; maint_helper
     say "finished" ;;
   *) echo "usage: four-users-root.sh prepare|finish <apps-user>" >&2; exit 2 ;;
