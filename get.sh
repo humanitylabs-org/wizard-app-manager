@@ -57,7 +57,11 @@ fi
 REPO="${WAM_REPO:-https://github.com/humanitylabs-org/wizard-app-manager}"
 # Release metadata is mirrored publicly; the canonical OS/spec repository stays private.
 RELEASE_BASE="${WIZARD_RELEASE_BASE:-https://raw.githubusercontent.com/humanitylabs-org/wizard-app-manager/main/releases}"
-WUSER="${WIZARD_USER:-wizard}"
+# Four users: the apps account is wizard-apps on a new box or a migrated one; an existing single-user box keeps
+# `wizard` (a root rerun must never create a second WizardOS account next to it).
+if [ -n "${WIZARD_USER:-}" ]; then WUSER="$WIZARD_USER"
+elif [ -f /etc/wizard-users/agents ] || { [ "${WIZARD_FOUR_USERS:-1}" = 1 ] && ! id wizard >/dev/null 2>&1; }; then WUSER=wizard-apps
+else WUSER=wizard; fi
 say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 tty_ok() { [ -r /dev/tty ] && [ -w /dev/tty ] && (: </dev/tty) 2>/dev/null; }
 MODE="${WIZARD_MODE:-auto}"
@@ -131,6 +135,9 @@ _root_of() {  # a profile home (<root>/profiles/<name>) belongs to its root Herm
 # One line per Hermes home: user|hermes home|how it was found. Duplicates are merged by hermes_scan.
 _hermes_sightings() {
   local name uid home f u hh line pid
+  # Four-user boxes: the box's own agent accounts (root-owned list) each have a ~/.hermes; they are WizardOS's agents,
+  # not an existing host Hermes. Without this every rerun/update stops at "several Hermes installs, none picked".
+  local agents=" $(tr '\n' ' ' < /etc/wizard-users/agents 2>/dev/null) "
   if [ -n "${HERMES_HOME:-}" ]; then
     u="$(stat -c %U "$HERMES_HOME" 2>/dev/null || id -un)"
     echo "$u|$HERMES_HOME|HERMES_HOME"
@@ -139,6 +146,7 @@ _hermes_sightings() {
     case "$uid" in ''|*[!0-9]*) continue ;; esac
     { [ "$uid" -eq 0 ] || { [ "$uid" -ge 1000 ] && [ "$uid" -lt 65534 ]; }; } || continue
     [ -n "$home" ] && [ -d "$home" ] || continue
+    case "$agents" in *" $name "*) continue ;; esac
     [ -f "$home/.hermes/config.yaml" ] && echo "$name|$home/.hermes|home"
     for f in "$home"/.config/systemd/user/hermes-gateway*.service; do
       [ -f "$f" ] || continue
@@ -154,6 +162,7 @@ _hermes_sightings() {
   done
   # Running gateways on the host (not in a container). Root sees everyone's HERMES_HOME; others their own only.
   while read -r u pid _; do
+    case "$agents" in *" $u "*) continue ;; esac
     is_gateway_pid "$pid" || continue
     hh="$(_penv "$pid" | sed -n 's/^HERMES_HOME=//p' | head -1)"
     echo "$u|${hh:-$(home_of "$u")/.hermes}|process:$pid"
@@ -420,6 +429,11 @@ as_user() {
     rm -f "$t"; echo "Could not download the installer ($(repo_raw get.sh)); run the same command again." >&2; exit 1
   fi
   exec 3<"$t"; rm -f "$t"
+  if [ "${AS_USER_RETURN:-0}" = 1 ]; then   # four users: root finishes after the apps account's phase
+    sudo -iu "$u" env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+      "${env[@]}" WIZARD_GITHUB=0 WIZARD_MODE="$m" ${3:+HERMES_HOME="$3"} bash -c 'source <(cat)' <&3 3<&-
+    return
+  fi
   exec sudo -iu "$u" env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
     "${env[@]}" WIZARD_GITHUB=0 WIZARD_MODE="$m" ${3:+HERMES_HOME="$3"} bash -c 'source <(cat)' <&3 3<&-
 }
@@ -1094,12 +1108,29 @@ if [ "$(id -u)" -eq 0 ] && [ "$MODE" != alongside ]; then
     echo "created user $WUSER"
   fi
   usermod -aG docker "$WUSER"
-  echo "$WUSER ALL=(ALL) NOPASSWD:ALL" > "$SUDOERS_DIR/90-wizard-$WUSER"
-  chmod 0440 "$SUDOERS_DIR/90-wizard-$WUSER"
+  # Four users (proposal, rehearsed on a VM 23 Dec 2026): $WUSER (wizard-apps) owns Docker, Runtipi, wam and the app
+  # data and gets NO blanket sudo; the agents are separate accounts without docker/sudo. The root-only parts of
+  # install.sh (Runtipi setup, Tailscale operator) run here, in the root phase, instead of through `sudo` later.
+  # Only on a new box or one already migrated; a running single-user box is converted by migrate.sh, not here.
+  FOUR=0
+  if [ "${WIZARD_FOUR_USERS:-1}" = 1 ] && { [ -f /etc/wizard-users/agents ] || [ "$(wos_mode "$WUSER")" = none ]; }; then
+    FOUR=1
+    # scripts/four-users-root.sh: accounts, layout file, sudoers (no NOPASSWD:ALL; fixer wrapper), firewall, /proc
+    # hidepid and the Tailscale socket; `finish` (after the apps account's phase, below) the Hermes home and helper.
+    FOUR_HELPER="$(mktemp)"; wizard_fetch "$(repo_raw scripts/four-users-root.sh)" "$FOUR_HELPER"
+    bash "$FOUR_HELPER" prepare "$WUSER"
+    rm -f "$SUDOERS_DIR/90-wizard-$WUSER"
+    helper="$(mktemp)"; wizard_fetch "$(repo_raw scripts/prepare-named-user.sh)" "$helper"
+    WIZARD_RUNTIPI_VERSION="${WIZARD_RUNTIPI_VERSION:-v4.12.0}" bash "$helper" "$WUSER"; rm -f "$helper"   # Runtipi base, docker group, linger, TS operator
+  else
+    echo "$WUSER ALL=(ALL) NOPASSWD:ALL" > "$SUDOERS_DIR/90-wizard-$WUSER"
+    chmod 0440 "$SUDOERS_DIR/90-wizard-$WUSER"
+  fi
   # Root's SSH keys also let you in as the wizard user.
-  if [ -s /root/.ssh/authorized_keys ] && [ ! -s "/home/$WUSER/.ssh/authorized_keys" ]; then
-    install -d -m 700 -o "$WUSER" -g "$WUSER" "/home/$WUSER/.ssh"
-    install -m 600 -o "$WUSER" -g "$WUSER" /root/.ssh/authorized_keys "/home/$WUSER/.ssh/authorized_keys"
+  WHOME="$(home_of "$WUSER")"   # a migrated box keeps /home/wizard for wizard-apps
+  if [ -s /root/.ssh/authorized_keys ] && [ ! -s "$WHOME/.ssh/authorized_keys" ]; then
+    install -d -m 700 -o "$WUSER" -g "$WUSER" "$WHOME/.ssh"
+    install -m 600 -o "$WUSER" -g "$WUSER" /root/.ssh/authorized_keys "$WHOME/.ssh/authorized_keys"
   fi
   enable_linger "$WUSER"
   WUID="$(id -u "$WUSER")"
@@ -1120,6 +1151,16 @@ if [ "$(id -u)" -eq 0 ] && [ "$MODE" != alongside ]; then
   fi
 
   say "Installing WizardOS as $WUSER"
+  if [ "$FOUR" = 1 ]; then
+    # the apps account's phase returns here (no exec) so root can finish the agents' side afterwards
+    rc=0; AS_USER_RETURN=1 as_user "$WUSER" fresh || rc=$?
+    say "Four users: the agents' side (Hermes home under ${WIZARD_PRIVATE_USER:-wizard-private}, firewall, helper)"
+    frc=0; bash "$FOUR_HELPER" finish "$WUSER" || frc=$?
+    rm -f "$FOUR_HELPER"
+    [ "$frc" -eq 0 ] || echo "WizardOS four users: finishing the agents' side failed (exit $frc); run the same command again." >&2
+    [ "$rc" -ne 0 ] && exit "$rc"
+    exit "$frc"
+  fi
   as_user "$WUSER" fresh
 fi
 

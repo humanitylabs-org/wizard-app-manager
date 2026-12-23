@@ -281,6 +281,13 @@ class Box:
             urn = f"{MAIN_APP}:{STORE}"
             if installed is None or urn in installed:
                 home = self.runtipi_root / "app-data" / STORE / MAIN_APP / "data"
+                # Four users: the app's data folder is a symlink to the agent account's own home. The no-follow
+                # backup helper refuses to walk through it (ENOTDIR on .../data), so use the real folder.
+                try:
+                    if home.is_symlink():
+                        home = home.resolve(strict=True)
+                except OSError:
+                    pass
                 if installed is not None or home.is_dir():
                     out.append(Agent(MAIN_AGENT, True, home, "container", urn))
         root = self.agents_root()

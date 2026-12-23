@@ -33,6 +33,8 @@ from pathlib import Path
 
 import yaml
 
+from . import agent_user
+
 AGENT_APP = 'hermes-agent'
 SERVICE_APP = 'wizard-agent-service'
 GATEWAY_URL = 'http://wizard-agent-service:8787/wizard/mcp'
@@ -61,7 +63,7 @@ def plugin_ref() -> str:
 # Providers whose sign-ins the agent's account broker may add/reconnect/remove (wizard-os plugin 0.4.2+).
 ACCOUNT_CHANGES = 'chatgpt'
 
-# Runs inside the Hermes container as uid 1000. Installs (or refreshes) the plugin this link put there; a plugin it
+# Runs inside the Hermes container as the agent's own uid (wam/agent_user.py; 1000 on a single-user box). Installs (or refreshes) the plugin this link put there; a plugin it
 # did not install, or one changed since, is the owner's and is left alone. Every install/refresh is journalled in the
 # marker *before* Hermes runs: a failed or interrupted one is undone (its partial copy removed, the plugin it replaced
 # and Hermes' install metadata put back) on failure or on the next run, never left looking like an owner's plugin.
@@ -162,7 +164,7 @@ print(json.dumps({'plugin': state, 'changed': state in ('installed', 'refreshed'
                   'managed': state in ('installed', 'refreshed', 'current')}))
 '''
 
-# Runs inside the Hermes container as uid 1000. Token on stdin (first line); prints one JSON line.
+# Runs inside the Hermes container as the agent's own uid (wam/agent_user.py; 1000 on a single-user box). Token on stdin (first line); prints one JSON line.
 EDIT = r'''
 import io, json, os, sys, tempfile, urllib.request
 try:
@@ -401,9 +403,9 @@ def add_files_mount(c, store='wizardapps'):
 
 
 def ensure_plugin(docker, engine):
-    """Install the pinned wizard-os plugin into the agent's data (stock `hermes plugins install`, as uid 1000).
+    """Install the pinned wizard-os plugin into the agent's data (stock `hermes plugins install`, as the agent's uid).
     Returns {plugin: installed|refreshed|current|owner-managed|owner-modified, changed}. Raises ValueError."""
-    q = subprocess.run(docker + ['exec', '-u', '1000:1000', engine, HERMES_PY, '-c', PLUGIN,
+    q = subprocess.run(docker + ['exec', '-u', agent_user.user_arg(), engine, HERMES_PY, '-c', PLUGIN,
                                  HERMES_BIN, PLUGIN_SOURCE, plugin_ref(), PLUGIN_NAME],
                        capture_output=True, text=True, timeout=330)
     if q.returncode:
@@ -441,7 +443,7 @@ def link(c, store='wizardapps', restart=True):
         # Only a plugin this link installed is enabled: an owner's own copy stays as he left it (opt-in).
         env = ['-e', 'WIZARD_LINK_PLUGIN=' + PLUGIN_NAME, '-e', 'WIZARD_LINK_ACCOUNT_CHANGES=' + ACCOUNT_CHANGES] \
             if plugin.get('managed') else []
-        q = subprocess.run(docker + ['exec', '-i', '-u', '1000:1000', *env, eng, HERMES_PY, '-c', EDIT,
+        q = subprocess.run(docker + ['exec', '-i', '-u', agent_user.user_arg(), *env, eng, HERMES_PY, '-c', EDIT,
                                      url, MCP_NAME, SKILLS_TARGET] + (['probe'] if probe else []),
                            input=token + '\n', capture_output=True, text=True, timeout=90)
         if q.returncode:

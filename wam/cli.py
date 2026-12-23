@@ -521,6 +521,8 @@ def install(c: Config, app_id: str, given: dict[str, str] | None = None, wait: b
         form["port"] = alongside.service_port(al) if role == "service" else int(al["shell"]["port"])
     from . import release_image as _ri   # #1665: a stock box runs the release's shell/Agent Service image
     _ri.sync_app(c.home, c.runtipi_root, STORE, app_id)
+    from . import agent_user as _au   # four users: the agent app runs as its own account (HERMES_UID block)
+    _au.sync_app(c.runtipi_root, STORE, app_id)
     if role and not al:   # wizard-os#133: the shell token block, only when the box switched the boundary on
         from . import browser_boundary as _bb
         _bb.sync_app(c.home, c.runtipi_root, STORE, app_id)
@@ -3933,6 +3935,8 @@ def _app_update(c: "Config", app_id: str, backup: bool = True, timeout: int | No
     if store == STORE:   # #1665: the release's image on a stock box (an installer run moves it, others keep it)
         from . import release_image
         release_image.sync_app(c.home, c.runtipi_root, store, app)
+        from . import agent_user
+        agent_user.sync_app(c.runtipi_root, store, app)
     if store == STORE:
         # Same owner gate as install: an update must not bring in host access (or networks the app does not own)
         # that the installed recipe didn't have, unless the owner allowed this app.
@@ -4237,6 +4241,9 @@ def main(argv: list[str] | None = None) -> int:
     if argv and argv[0] == "maintain":
         from .maintain import main as maintain_main
         return maintain_main(argv[1:])
+    if argv and argv[0] == "agent-user":
+        from .agent_user import main as agent_user_main
+        return agent_user_main(argv[1:])
     if argv and argv[0] == "agent-link":
         from .agent_link import main as agent_link_main
         return agent_link_main(argv[1:])
