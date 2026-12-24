@@ -48,7 +48,11 @@ def collect(root, catalog, defaults_path=None, host_only=None):
             mirrors.source_ref(row["repo"], row["commit"])
             pins.add((row["repo"], row["commit"]))
             if row.get("app"):
-                pinned_repos.setdefault(row["app"], set()).add(row["repo"])
+                # A row that moves an app to another repo names the old one in `replaces` (repo_moves):
+                # latest may already have moved while stable still pins the old repo (#1803).
+                moved = {str(r).casefold() for r in row.get("replaces") or []}
+                kept = {r for r in pinned_repos.get(row["app"], ()) if r.casefold() not in moved}
+                pinned_repos[row["app"]] = kept | {row["repo"]}
         for row in release.get("components", {}).values():
             if isinstance(row, dict) and row.get("repo") and row.get("commit"):
                 components.add((row["repo"], row["commit"]))

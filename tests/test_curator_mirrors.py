@@ -214,6 +214,29 @@ def test_collect_still_refuses_two_listings_nothing_disambiguates(tmp_path):
         mirror_defaults.collect(tmp_path, catalog)
 
 
+def _moved_on_latest(tmp_path, **row):
+    """stable still pins owner/browser, latest pins fork/browser; the index lists both."""
+    catalog = _two_listed(tmp_path, 'owner/browser')
+    (tmp_path / 'releases/latest').write_text('2.0')
+    (tmp_path / 'releases/2.0.json').write_text(json.dumps({'default_apps': {
+        'browser': {'app': 'browser', 'repo': 'fork/browser', 'commit': 'd'*40, **row}}}))
+    return catalog
+
+
+def test_collect_follows_a_default_that_latest_moved_to_another_repo(tmp_path):
+    """#1803: Browser moved repos on latest (`replaces`) before stable; both release pins stay in custody."""
+    catalog = _moved_on_latest(tmp_path, replaces=['Owner/browser'])
+    pins, images, unpublished = mirror_defaults.collect(tmp_path, catalog)
+    assert pins == [('fork/browser', 'c'*40), ('fork/browser', 'd'*40), ('owner/browser', 'a'*40)]
+    assert unpublished == []
+
+
+def test_collect_still_refuses_two_pinned_repos_without_a_declared_move(tmp_path):
+    catalog = _moved_on_latest(tmp_path)
+    with pytest.raises(ValueError, match='ambiguous default browser'):
+        mirror_defaults.collect(tmp_path, catalog)
+
+
 def test_collect_still_refuses_an_unpinned_default(tmp_path):
     (tmp_path / 'releases').mkdir()
     (tmp_path / 'wam').mkdir()
