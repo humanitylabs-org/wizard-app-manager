@@ -1025,6 +1025,19 @@ class HermesRunner:
                 os.chmod(out_zip.parent, 0o700)
         if not out_zip.is_file():
             raise HermesError(f"hermes backup wrote no archive for agent {agent.id}")
+        self._take_over(out_zip)
+
+    def _take_over(self, out_zip: Path) -> None:
+        """Hermes writes its archive 0600, and a restricted agent's home (and so the one-off container) belongs to
+        its own uid (10000), so this process could not open it (wizard-backup#7). Make it the box user's; its mode
+        stays as it is."""
+        me = (os.getuid(), os.getgid())
+        if datafs.lstat(out_zip).st_uid == me[0]:
+            return
+        try:
+            datafs.chown(out_zip, *self.container_owner(*me))
+        except OSError as e:
+            raise HermesError(f"could not take over the archive hermes backup wrote ({e})") from None
 
     def stream_dbs(self, agent: Agent, dbs: list[tuple[str, str]], work: Path) -> "DbStream":
         """Read the databases a deferred backup named ([(path in the agent's runtime, name)]) straight into the

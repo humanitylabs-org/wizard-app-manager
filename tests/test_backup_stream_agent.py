@@ -179,9 +179,10 @@ def test_scheduled_stream_reads_each_agents_databases_straight_into_it(old, monk
     got.write_bytes(z.read("state.db"))
     assert sqlite3.connect(got).execute("select count(*) from sessions").fetchone()[0] == 3000
     # both agents' databases were read when their turn came, and the work folder never held a copy of one: only
-    # the small zips that name the agents' files (#1492)
-    assert sorted(s[0] for s in snaps) == ["hermes", "research"]
-    research = [s for s in snaps if s[0] == "research"][0]
+    # the small zips that name the agents' files (#1492). Each is opened once before too, while an agent whose
+    # databases cannot be read can still be left out (wizard-backup#7)
+    assert [s[0] for s in snaps] == ["hermes", "research"] * 2
+    research = [s for s in snaps if s[0] == "research"][-1]
     assert research[1] >= db_size and research[2] < 1 << 20
     assert stream.peak < 1 << 20, (stream.peak, db_size)
     # the container agents ran the patched backup with the databases deferred

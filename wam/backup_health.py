@@ -66,7 +66,7 @@ def _clip(s, n: int = 300) -> str:
 def main_agent(st: dict | None) -> dict | None:
     """The main agent the last backup left out, from its warnings (#885 / #960), else None."""
     from .backup.box import MAIN_AGENT_LEFT_OUT
-    from .backup.capture import MAIN_AGENT_NO_ROOM
+    from .backup.capture import MAIN_AGENT_FAILED, MAIN_AGENT_NO_ROOM
     for w in (st or {}).get("warnings") or []:
         w = str(w)
         if w.startswith(MAIN_AGENT_LEFT_OUT):
@@ -74,18 +74,23 @@ def main_agent(st: dict | None) -> dict | None:
         if w.startswith(MAIN_AGENT_NO_ROOM):
             return {"state": "no_room", "path": w[len(MAIN_AGENT_NO_ROOM):].split(" needs about", 1)[0].strip(),
                     "detail": w[len(MAIN_AGENT_NO_ROOM):]}
+        if w.startswith(MAIN_AGENT_FAILED):
+            path, _, why = w[len(MAIN_AGENT_FAILED):].partition(": ")
+            return {"state": "failed", "path": path, "detail": why}
     return None
 
 
 def plain_warning(w) -> str:
     """One backup warning in plain words."""
     from .backup.box import MAIN_AGENT_LEFT_OUT
-    from .backup.capture import MAIN_AGENT_NO_ROOM
+    from .backup.capture import MAIN_AGENT_FAILED, MAIN_AGENT_NO_ROOM
     w = str(w)
     if w.startswith(MAIN_AGENT_LEFT_OUT):
         return "Your main agent (its memory, skills and chats) isn't in this backup."
     if w.startswith(MAIN_AGENT_NO_ROOM):
         return "Your main agent was left out of this backup: not enough free disk."
+    if w.startswith(MAIN_AGENT_FAILED):
+        return "Your main agent was left out of this backup: it could not be saved."
     return _clip(w, 200)
 
 
@@ -154,6 +159,9 @@ def main_agent_row(home: Path) -> dict | None:
     if ma["state"] == "no_room":
         return {**row, "status": "warn", "value": "not in backup",
                 "detail": "Your main agent was left out of the last backup: " + _clip(ma.get("detail"), 240)}
+    if ma["state"] == "failed":
+        return {**row, "status": "warn", "value": "not in backup",
+                "detail": "Your main agent could not be saved in the last backup: " + _clip(ma.get("detail"), 240)}
     if alongside.load(Path(home)):
         return {**row, "status": "ok", "value": "in the next backup",
                 "detail": "Turned on. Your next nightly backup includes your main agent."}
@@ -255,7 +263,8 @@ def after_run(home: Path, st: dict | None, notify=None) -> str:
         return "already told"
     msg = ("Last night's backup left out your main agent (its memory, skills and every chat). "
            + ("There wasn't enough free disk for it. " if ma["state"] == "no_room" else "")
-           + "Open Home › Resources › Health to include it.")
+           + ("It could not be saved; the rest of the backup went on. Open Home › Resources › Health to see why."
+              if ma["state"] == "failed" else "Open Home › Resources › Health to include it."))
     base = _base_url(home)
     if not (notify or _notify)(home, NOTE_TITLE, msg, base + VIEW if base else ""):
         return "not delivered"                # tried again after the next run

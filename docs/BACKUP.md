@@ -248,7 +248,10 @@ file export and its manifest carry the same list, and `wam doctor` shows it as a
 that Hermes the box's main agent, and the next backup includes it. A scheduled run that has no room for the host
 Hermes (alongside) leaves it out of that run and keeps everything else, with `main agent not in this backup (not
 enough disk): <path> needs about … and … is free …` (#960); with nightly backups on, `wam alongside` prints the same
-estimate as `backup` (`need_bytes`, `free_bytes`, `fits`, `main_agent_left_out`, a plain `note`). A low-disk stop records
+estimate as `backup` (`need_bytes`, `free_bytes`, `fits`, `main_agent_left_out`, a plain `note`). A scheduled run
+also leaves out any one agent whose export fails (its Hermes cannot run, a database cannot be read) and keeps the
+rest, with `agent <name> (<id>) not in this backup: …`, or `main agent not in this backup (it could not be saved):
+<path>: …` for the main agent (wizard-backup#7); `wam backup export` still stops on it. A low-disk stop records
 `ok: false`, `verified: false`, `error: "stopped: free disk below floor"`, `stopped_low_disk: true`, `free_bytes`
 (the free space when stopped), `min_free_bytes` (the floor on that filesystem), and a plain `message` saying how to
 retry. `last_success_at` still refers to the previous successful run.

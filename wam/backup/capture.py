@@ -259,24 +259,43 @@ def _emit_app_archive(box: Box, bw, app_id: str, urn: str, info: dict, vols: lis
     skipped += [f"{app_id}: {x}" for x in rep["skipped"]]
 
 
+def _deferred_dbs(a: Agent, infos: list) -> dict[str, tuple[str, str]]:
+    """{member: (its path in the agent's runtime, stream name)} for the databases `hermes backup` only named."""
+    deferred: dict[str, tuple[str, str]] = {}
+    for i in infos:
+        if i.comment.startswith(DEFER_DB_MARK) and not i.is_dir():
+            src = i.comment[len(DEFER_DB_MARK):].decode("utf-8", "surrogateescape")
+            if not src.endswith(".db"):
+                raise ExportError(f"agent {a.id}: unexpected database entry {i.filename[:120]}")
+            deferred[i.filename] = (src, f"db{len(deferred)}")
+    return deferred
+
+
+def _kept_infos(z: Path, zin: zipfile.ZipFile) -> list:
+    drop = agentlib.export_drop(z)
+    return [i for i in zin.infolist() if not (drop and drop(i.filename))]
+
+
+def _check_agent_zip(box: Box, a: Agent, z: Path, work: Path) -> None:
+    """Open what `_stream_agent_zip` will read later (the archive, each database) while the manifest can still leave
+    this agent out: once its entries are in the stream, a failure costs the whole backup (wizard-backup#7)."""
+    with zipfile.ZipFile(z) as zin:
+        dbs = _deferred_dbs(a, _kept_infos(z, zin))
+    if dbs:
+        box.runner.stream_dbs(a, list(dbs.values()), work).close()
+
+
 def _stream_agent_zip(box: Box, bw, a: Agent, z: Path, work: Path) -> None:
     """Stream one agent's archive into the bundle as a stored zip, without its per-machine entries, built while it
     streams (#771). `hermes backup` only named its files and databases (#960, #1492): each file is read from the
     agent's home and each database straight from the agent's own Hermes Python (one read transaction each, no copy
     on disk) when the stream reaches it. Order: rollback-journal databases first (their writers wait for the read
     lock), then the small files (read soon after their size is taken), the WAL databases, the big files."""
-    drop = agentlib.export_drop(z)
     zin = zipfile.ZipFile(z)
     dbs = None
     try:
-        infos = [i for i in zin.infolist() if not (drop and drop(i.filename))]
-        deferred = {}
-        for i in infos:
-            if i.comment.startswith(DEFER_DB_MARK) and not i.is_dir():
-                src = i.comment[len(DEFER_DB_MARK):].decode("utf-8", "surrogateescape")
-                if not src.endswith(".db"):
-                    raise ExportError(f"agent {a.id}: unexpected database entry {i.filename[:120]}")
-                deferred[i.filename] = (src, f"db{len(deferred)}")
+        infos = _kept_infos(z, zin)
+        deferred = _deferred_dbs(a, infos)
         if deferred:
             log(f"agent {a.id}: reading {len(deferred)} database(s) straight into the backup")
             try:
@@ -520,19 +539,26 @@ def export(box: Box, out: Path | None = None, *, keys: fmt.Keys | None = None, p
     part = out.with_name(out.name + ".part") if plain_stream is None else None
     try:
         # 1) agents: stock `hermes backup` into the work folder (the manifest needs their active record)
-        agent_rows, agent_zips = [], {}
+        agent_rows, agent_zips, agents_failed = [], {}, {}
         for a in agents:
             z = work / f"agent-{a.id}.zip"
             log(f"agent {a.id}: hermes backup")
+            temps.append(z)
             try:
                 # a stream names the databases and files here and reads them when the agent streams (#771, #1492)
                 if plain_stream is not None:
                     box.runner.backup(a, z, defer_dbs=True, defer_files=0)   # every file named, none copied
+                    _check_agent_zip(box, a, z, work)
                 else:
                     box.runner.backup(a, z)
-            except HermesError as e:
-                raise ExportError(f"agent {a.id}: {e}") from None
-            temps.append(z)
+            except (HermesError, ExportError, PermissionError, zipfile.BadZipFile) as e:
+                if plain_stream is None:
+                    raise ExportError(f"agent {a.id}: {e}") from None
+                # one agent never costs a scheduled run everything else (wizard-backup#7)
+                warnings.append(agent_failed_warning(a, e))
+                agents_failed[a.urn] = warnings[-1]
+                log("warning: " + warnings[-1])
+                continue
             # stock Hermes also archives per-machine entries (logs/, bin/, *.lock, ...); the size check counted the
             # agent without them and an import leaves them out, so the backup never carries them. A stream gets
             # every member stored (dedupe-friendly) as it streams, with no rewritten copy on disk (#771).
@@ -550,6 +576,8 @@ def export(box: Box, out: Path | None = None, *, keys: fmt.Keys | None = None, p
             agent_zips[a.id] = z
             agent_rows.append({**a.describe(), "bytes": z.stat().st_size, "active": agentlib.active_from_zip(z)})
 
+        agents = [a for a in agents if a.id in agent_zips]
+
         # 2) apps: each app's folders and volumes (agent apps carry no data here: their home is the agent above)
         app_rows, app_files, app_skipped, volumes_taken, apps_without_data = [], {}, [], set(), []
         timed_out: list[dict] = []
@@ -566,6 +594,8 @@ def export(box: Box, out: Path | None = None, *, keys: fmt.Keys | None = None, p
                    "tipi_version": info.get("version"), "status": info.get("status"),
                    "provides": (row or {}).get("provides") or [], "package": pkg.is_dir(),
                    "data": "agent" if is_agent else "archive"}
+            if urn in agents_failed:       # a restore never presents this agent's app as restored
+                rec["data"], rec["data_missing"] = "missing", agents_failed[urn]
             try:
                 full = box.rt.app(urn) or {}
             except RuntipiError:
@@ -746,6 +776,16 @@ def stream_room(box: Box, host_home: Path | None = None) -> dict:
 
 
 MAIN_AGENT_NO_ROOM = "main agent not in this backup (not enough disk): "
+MAIN_AGENT_FAILED = "main agent not in this backup (it could not be saved): "
+
+
+def agent_failed_warning(a: Agent, e: Exception) -> str:
+    """The warning a streamed backup carries when one agent could not be exported (wizard-backup#7)."""
+    why = " ".join(str(e).split())[:200]
+    if a.main:
+        return f"{MAIN_AGENT_FAILED}{a.home}: {why}"
+    name = (a.meta or {}).get("label") or a.id
+    return f"agent {name} ({a.id}) not in this backup: it could not be saved; the rest of the backup went on. {why}"
 
 
 def no_room_warning(path: str, need: int, free: int) -> str:
