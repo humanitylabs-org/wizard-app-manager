@@ -2353,7 +2353,7 @@ def release_updates(c: Config, rt: Runtipi, failed: dict, only: set[str] | None 
         fetch_from = None
         if source != row["repo"]:
             from . import repo_moves
-            if repo_moves.follow(c, app_id, want=row["repo"]):
+            if repo_moves.follow(c, app_id, want=row["repo"], release_default=True):
                 pass   # the release pins the repo's new name after a GitHub move (#578)
             elif repo_moves.pinned_old_name(src, row["repo"]):
                 fetch_from = source   # the box already follows the move, the release pins the old name (#1047)

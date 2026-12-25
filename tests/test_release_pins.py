@@ -433,6 +433,31 @@ def test_a_frozen_lock_keeps_hermes_and_the_update_reads_back_as_drift(box):
     assert f"DRIFT  default app source agent: {old}" in p.stdout
 
 
+def _files_pinned(box, repo, commit, slot="files"):
+    release = json.loads((box["rel"] / "9.9.9.json").read_text())
+    release["default_apps"][slot].update(repo="humanitylabs-org/" + release["default_apps"][slot]["app"], commit="b" * 40)
+    (box["rel"] / "9.9.9.json").write_text(json.dumps(release))
+    apps = json.loads(json.dumps(box["apps"]))
+    row = next(a for a in apps["apps"] if a["id"] == release["default_apps"][slot]["app"])
+    row.update(repo=repo, commit=commit)
+    return json.dumps(apps)
+
+
+def test_a_default_installed_from_another_repo_is_drift_not_a_failed_update(box):
+    """wizard-os#1851: the update leaves such an app alone on purpose, so failing on it stopped every later update."""
+    p, rec = box["run"](APPS_JSON=_files_pinned(box, "someone/files", "a" * 40))
+    assert p.returncode == 0 and rec["status"] == "drift", p.stdout + p.stderr
+    src = next(c for c in rec["checks"] if c["name"] == "default app source files")
+    assert not src["ok"] and not src["core"] and "someone/files" in src["remedy"]
+
+
+@pytest.mark.parametrize("slot, repo", [("files", "HumanityLabs-org/files"), ("files", None), ("shell", "someone/wizard-shell")])
+def test_a_default_the_update_should_have_moved_still_fails(box, slot, repo):
+    p, rec = box["run"](APPS_JSON=_files_pinned(box, repo, "a" * 40, slot))
+    assert p.returncode == 1 and rec["status"] == "mismatch", p.stdout + p.stderr
+    assert f"FAIL  default app source {slot}: {'a' * 40}" in p.stdout
+
+
 def test_a_missing_hermes_still_fails(box):
     apps = json.loads(json.dumps(box["apps"]))
     del apps["apps"][2]

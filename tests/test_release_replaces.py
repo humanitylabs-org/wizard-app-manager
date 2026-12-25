@@ -67,6 +67,25 @@ def test_a_record_from_the_stock_store_moves_too(box):
     assert json.loads((box.live / ".wizard-source").read_text())["source"] == "stock-store"
 
 
+def test_a_record_from_before_sources_were_recorded_moves_too(box):
+    """wizard-os#1851: releases before 25 Oct 2026 recorded their defaults as `private: true` without a source. Browser's
+    pin never moved after that, so the box kept that record and every update stopped at `default app source browser`."""
+    for d in (box.live, box.store):
+        (d / ".wizard-source").write_text(json.dumps({"repo": OLD, "git": f"https://github.com/{OLD}", "private": True}))
+    cli.release_updates(box.c, None, {})
+    assert box.seen == [("browser", {}, NEW)]
+
+
+def test_a_record_from_before_sources_follows_github_moves_of_a_release_default(box, monkeypatch):
+    src = {"repo": OLD, "git": f"https://github.com/{OLD}", "private": True}
+    monkeypatch.setattr(repo_moves, "current_name", lambda repo, get=None: OLD)
+    assert repo_moves.pinned_old_name(src, "oscarhenrycollins/older") is True
+    asked = []
+    monkeypatch.setattr(repo_moves, "follow", lambda *a, **k: asked.append(k))
+    cli.release_updates(box.c, None, {})
+    assert asked == [{"want": NEW, "release_default": True}]
+
+
 @pytest.mark.parametrize("why", ["not-listed", "no-replaces", "third-party", "owner-private", "local"])
 def test_anything_else_keeps_the_record_and_names_the_app(box, monkeypatch, capsys, why):
     src = json.loads((box.live / ".wizard-source").read_text())

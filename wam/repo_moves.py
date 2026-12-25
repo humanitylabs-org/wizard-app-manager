@@ -227,17 +227,28 @@ def rewrite(root: Path, store: str, app_id: str, old: str, rec: dict, *, read=_r
     return [rel for rel, _ in done]
 
 
+def _release_record(src, *also: str) -> bool:
+    """True when the install record `src` can be a release default's own: no source recorded, or `standard` (or `also`).
+
+    WizardOS releases before 25 Oct 2026 (#232) wrote every default they installed as `{"repo", "git", "private": true}`
+    with no `source`. A default whose pin never moved since still has that record, so `private` alone says nothing here
+    (wizard-os#1851: such a box could not follow Browser to its new repo). The owner's own installs name their source
+    (`owner-private`, `link`, ...) or are `local`."""
+    return isinstance(src, dict) and not src.get("local") and src.get("source") in (*FOLLOWED_SOURCES, *also)
+
+
 def follow(c, app_id: str, *, want: str | None = None, read=_read, write=_write, unchecked: list | None = None,
-           **lookups) -> dict | None:
+           release_default: bool = False, **lookups) -> dict | None:
     """If `app_id`'s recorded repo moved on GitHub to a repo that publishes the same app, record the new name.
+    `release_default`: the caller moves the app to the release's pin, see `_release_record`.
     Returns {"id", "from", "to", "changed"} when it moved, else None. Never raises."""
     from . import cli
     try:
         raw = read(c.runtipi_root, f"apps/{cli.STORE}/{app_id}/.wizard-source")
         src = json.loads(raw) if raw else None
-        if not isinstance(src, dict) or src.get("local") or src.get("source") not in FOLLOWED_SOURCES:
+        if not _release_record(src):
             return None
-        if src.get("private") and src.get("source") != "standard":
+        if src.get("private") and src.get("source") != "standard" and not release_default:
             return None   # owner-private test builds keep their repo (they move via a Store release change)
         old = src.get("repo")
         if not isinstance(old, str):
@@ -262,9 +273,7 @@ def pinned_old_name(src, pinned: str, *, github=None) -> bool:
     when the recorded repo is a public Standard source, GitHub serves `pinned` under the recorded name now, and both
     owners are first-party. The fetch of the pinned commit still refuses a recipe with another app id."""
     from . import index
-    if not isinstance(src, dict) or src.get("local") or src.get("source") not in FOLLOWED_SOURCES:
-        return False
-    if src.get("private") and src.get("source") != "standard":
+    if not _release_record(src):
         return False
     recorded = src.get("repo")
     if not (isinstance(recorded, str) and REPO.fullmatch(recorded) and isinstance(pinned, str)
@@ -286,9 +295,7 @@ def replaced_by_release(src, row) -> bool:
     with another app id."""
     from . import index
     # "stock-store": installed from the generated stock store; a box moved back to the App Manager keeps that record.
-    if not isinstance(src, dict) or src.get("local") or src.get("source") not in (*FOLLOWED_SOURCES, "stock-store"):
-        return False
-    if src.get("private") and src.get("source") != "standard":
+    if not _release_record(src, "stock-store"):
         return False
     recorded, pinned = src.get("repo"), (row or {}).get("repo")
     replaces = (row or {}).get("replaces")

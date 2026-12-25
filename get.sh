@@ -1657,7 +1657,17 @@ try:
       if d.get("commit"):   # stock: the store's commit may differ from the release's; shown as drift, not a failure
           have = (a or {}).get("commit")
           kept = app_id == "hermes-agent" and bool(have) and have != d["commit"] and not hermes_moves
-          check(f"default app source {slot}", d["commit"], have or "not installed", not stock and not kept)
+          # wizard-os#1851: an update leaves a default the box installed from another repo alone on purpose ("not moved
+          # to the release's source", cli.release_updates). Failing the update on it could never be fixed by a retry,
+          # so it is drift. The shell, Agent Service and Hermes stay strict: the release needs exactly those.
+          own = (a or {}).get("repo")
+          other = slot not in ("shell", "agent-service", "agent") and bool(have) and have != d["commit"] \
+              and isinstance(own, str) and bool(d.get("repo")) and own.lower() != d["repo"].lower()
+          check(f"default app source {slot}", d["commit"], have or "not installed", not stock and not kept and not other)
+          if other:
+              checks[-1]["remedy"] = (f"this box installed {app_id} from {own}, so the update left it alone; the release's "
+                                      f"copy is {d['repo']} (`wam uninstall {app_id}` keeps its data, the next update "
+                                      "puts the release's copy in)")
           if kept:
               checks[-1]["remedy"] = ("kept on purpose: an update leaves an installed Hermes alone (shared Hermes lock)"
                                       + (f"; WIZARD_HERMES_PROMOTION={promo['id']} moves it" if promo.get("id")
