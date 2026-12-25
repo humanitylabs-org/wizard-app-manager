@@ -1659,10 +1659,14 @@ try:
           kept = app_id == "hermes-agent" and bool(have) and have != d["commit"] and not hermes_moves
           # wizard-os#1851: an update leaves a default the box installed from another repo alone on purpose ("not moved
           # to the release's source", cli.release_updates). Failing the update on it could never be fixed by a retry,
-          # so it is drift. The shell, Agent Service and Hermes stay strict: the release needs exactly those.
+          # so it is drift. The shell, Agent Service and Hermes stay strict: the release needs exactly those. So does a
+          # WizardOS install from a repo the release `replaces`: the update should have moved it, so that move failed.
           own = (a or {}).get("repo")
+          replaced = isinstance(d.get("replaces"), list) and str(own).lower() in [str(r).lower() for r in d["replaces"]] \
+              and (a or {}).get("source") in (None, "standard", "stock-store")
           other = slot not in ("shell", "agent-service", "agent") and bool(have) and have != d["commit"] \
-              and isinstance(own, str) and bool(d.get("repo")) and own.lower() != d["repo"].lower()
+              and isinstance(own, str) and bool(d.get("repo")) and own.lower() != d["repo"].lower() \
+              and not replaced
           check(f"default app source {slot}", d["commit"], have or "not installed", not stock and not kept and not other)
           if other:
               checks[-1]["remedy"] = (f"this box installed {app_id} from {own}, so the update left it alone; the release's "

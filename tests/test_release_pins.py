@@ -451,6 +451,18 @@ def test_a_default_installed_from_another_repo_is_drift_not_a_failed_update(box)
     assert not src["ok"] and not src["core"] and "someone/files" in src["remedy"]
 
 
+@pytest.mark.parametrize("source, status", [("standard", "mismatch"), ("owner-private", "drift")])
+def test_a_replaced_repo_the_update_did_not_move_fails_unless_the_owner_installed_it(box, source, status):
+    """The release `replaces` that repo: a WizardOS install still on it is a failed move, the owner's own copy is not."""
+    apps = json.loads(_files_pinned(box, "someone/files", "a" * 40))
+    release = json.loads((box["rel"] / "9.9.9.json").read_text())
+    release["default_apps"]["files"]["replaces"] = ["Someone/files"]
+    (box["rel"] / "9.9.9.json").write_text(json.dumps(release))
+    next(a for a in apps["apps"] if a["id"] == "files")["source"] = source
+    p, rec = box["run"](APPS_JSON=json.dumps(apps))
+    assert rec["status"] == status and p.returncode == (status == "mismatch"), p.stdout + p.stderr
+
+
 @pytest.mark.parametrize("slot, repo", [("files", "HumanityLabs-org/files"), ("files", None), ("shell", "someone/wizard-shell")])
 def test_a_default_the_update_should_have_moved_still_fails(box, slot, repo):
     p, rec = box["run"](APPS_JSON=_files_pinned(box, repo, "a" * 40, slot))
