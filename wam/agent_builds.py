@@ -398,10 +398,21 @@ def _own_services(compose: dict, old: str, new: str) -> dict:
             return [follow(x) for x in v]
         return {k: follow(x) for k, x in v.items()} if isinstance(v, dict) else v
 
+    def setting(k, v):   # DB_HOST: calc-db; the app's own bare name is its identity unless the setting names a host
+        if v in names and (v != old or re.search(r"HOST|ADDR|UPSTREAM|SERVER", str(k).upper())):
+            return names[v]
+        return follow(v)
+
     out = {}
     for key, svc in services.items():
-        svc = {k: follow(v) if k in ("environment", "command", "entrypoint") else v
+        svc = {k: follow(v) if k in ("command", "entrypoint") else v
                for k, v in (svc or {}).items() if k != "container_name"}
+        env = svc.get("environment")
+        if isinstance(env, dict):
+            svc["environment"] = {k: setting(k, v) for k, v in env.items()}
+        elif isinstance(env, list):
+            pairs = [str(e).partition("=") for e in env]
+            svc["environment"] = [f"{k}={setting(k, v)}" if eq else k for k, eq, v in pairs]
         dep = svc.get("depends_on")
         if isinstance(dep, list):
             svc["depends_on"] = [names.get(x, x) for x in dep]

@@ -109,15 +109,19 @@ def test_a_failed_copy_leaves_no_recipe(box, monkeypatch):  # noqa: F811
 def test_services_named_after_the_app_follow_the_copy():
     doc = {"services": {
         "calc": {"image": "x/calc:1", "container_name": "calc", "depends_on": ["calc-db", "redis"],
-                 "environment": {"DB": "postgres://u:p@calc-db:5432/calc", "SELF": "http://calc/x", "NAME": "calc"}},
-        "calc-db": {"image": "pg", "network_mode": "service:calc"}, "redis": {"image": "redis"}},
+                 "environment": {"DB": "postgres://u:p@calc-db:5432/calc", "SELF": "http://calc/x", "NAME": "calc",
+                                 "DB_HOST": "calc-db", "UPSTREAM_HOST": "calc", "N": 3}},
+        "calc-db": {"image": "pg", "network_mode": "service:calc"},
+        "redis": {"image": "redis", "environment": ["DB_HOST=calc-db", "A"]}},
         "volumes": {"db": {"name": "calc-data"}}}
     got = ab._own_services(doc, "calc", "calc-preview")
     main = got["services"]["calc-preview"]
     assert set(got["services"]) == {"calc-preview", "calc-preview-db", "redis"}
     assert main["environment"] == {"DB": "postgres://u:p@calc-preview-db:5432/calc", "SELF": "http://calc-preview/x",
-                                   "NAME": "calc"}
+                                   "NAME": "calc", "DB_HOST": "calc-preview-db", "UPSTREAM_HOST": "calc-preview",
+                                   "N": 3}
     assert main["image"] == "x/calc:1" and main["depends_on"] == ["calc-preview-db", "redis"]
+    assert got["services"]["redis"]["environment"] == ["DB_HOST=calc-preview-db", "A"]
     assert "container_name" not in main and got["volumes"] == {"db": {}}
     assert got["services"]["calc-preview-db"]["network_mode"] == "service:calc-preview"
 
