@@ -45,7 +45,13 @@ def test_missing_api_is_proposal_warning_without_approved_drift(tmp_path):
 
 def test_prepare_publish_binds_payload_and_performs_no_network(tmp_path):
     root = builder.new_app('sample-app', tmp_path, 'Hello')
-    with patch('subprocess.run', side_effect=AssertionError('public command')):
+    real_run = subprocess.run
+
+    def local_reads_only(cmd, *args, **kwargs):   # the style check looks for a published version in the checkout
+        assert cmd[:4] == ['git', '-C', str(root), 'rev-parse'], f'public command: {cmd}'
+        return real_run(cmd, *args, **kwargs)
+
+    with patch('subprocess.run', side_effect=local_reads_only):
         plan = builder.prepare_publish(root, 'example-org/sample-app')
     assert plan['state'] == 'prepared_requires_human_approval'
     assert plan['github']['visibility'] == 'public'
