@@ -24,7 +24,7 @@ from pathlib import Path
 
 import yaml
 
-from . import dirswap, registry, wizardmd
+from . import registry, wizardmd
 
 CATEGORIES = ("agent", "interface", "app", "system")
 IMAGE_VAR = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*(?::?-([^}]*))?\}")
@@ -381,11 +381,13 @@ def prepare(runtipi_root: Path, store: str, repo: str, tok: str | None = None, *
 
 
 def write_recipe(runtipi_root: Path, store: str, src: Path, d: dict, wtext: str, cfg_p: Path, compose: dict,
-                 commit: str, *, source_url: str, source_doc: dict, selection: dict | None) -> None:
+                 commit: str, *, source_url: str, source_doc: dict, selection: dict | None,
+                 stock: bool = False) -> None:
     """Write the checked app `src` (manifest `d`, text `wtext`) into the Wizard store folder
     `repos/<store>/apps/<id>`: config, compose, description, wizard.md, skill, logo, `.wizard-commit`,
     `.wizard-source` = `source_doc` and, when given, the `.wizard-selection` pin. Shared by prepare (a GitHub fetch)
-    and agent_builds (a snapshot of what the owner's agent built on this box)."""
+    and agent_builds (a snapshot of what the owner's agent built on this box). `stock`: in the shape stock Runtipi runs
+    (stock_recipe; the App Manager finishes a recipe itself)."""
     app_id = str(d["id"])
     dst = runtipi_root / "repos" / store / "apps" / app_id
     old_tipi = 0
@@ -411,14 +413,19 @@ def write_recipe(runtipi_root: Path, store: str, src: Path, d: dict, wtext: str,
         if xr.get("is_main") and xr.get("internal_port") and not svc.get("ports"):
             svc["ports"] = [f"127.0.0.1:${{APP_PORT}}:{xr['internal_port']}"]
 
+    if stock:
+        from . import packaging, stock_recipe
+        compose = stock_recipe.compose(compose, runtipi_root, packaging.source_dir(
+            packaging.app_data_root(runtipi_root), store, app_id, commit))
+        cfg = stock_recipe.config(cfg, d)
     # Runtipi otherwise adds its public shared network to every is_main service.
     # Preserve the declared internal bootstrap through a final Compose override.
     if (d.get('private_inference') or {}).get('provisioning_service'):
         write_sealed_bootstrap(runtipi_root, store, app_id, compose)
 
 
-    tmp = dst.with_name(f"{app_id}.tmp-{os.getpid()}")
-    shutil.rmtree(tmp, ignore_errors=True)
+    from . import recipe_dir
+    tmp = recipe_dir.staging(dst)
     (tmp / "metadata").mkdir(parents=True)
     (tmp / "config.json").write_text(json.dumps(cfg, indent=2) + "\n")
     (tmp / "docker-compose.yml").write_text(yaml.safe_dump(compose, sort_keys=False))
@@ -440,4 +447,4 @@ def write_recipe(runtipi_root: Path, store: str, src: Path, d: dict, wtext: str,
     if selection:
         (tmp / ".wizard-selection").write_text(json.dumps(selection) + "\n")
     # Never rmtree-then-rename: Runtipi (root) rewrites this folder, so rmtree can silently leave files.
-    dirswap.replace_dir(tmp, dst)
+    recipe_dir.replace(tmp, dst)

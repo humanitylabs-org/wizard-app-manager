@@ -19,6 +19,9 @@ On an alongside box (WizardOS next to a host Hermes, #1507) the agent is that ho
 The installed record `.wizard-source` says `{"source": "agent-build", "agent": <agent app>, "sha256": ...}`; it also
 carries `repo: local/<id>` + `local: true`, the identity Remove app already knows for apps with no GitHub repo.
 
+
+An app that is already installed from the App Store is never touched by a build of the same id: the build runs beside
+it as its own copy `<id>-preview`, with its own address, port and data (wizard-health#42; see target_of / as_copy).
 """
 from __future__ import annotations
 
@@ -329,15 +332,107 @@ def describe(c, build: str) -> dict:
         snap, digest = snapshot(folder, Path(tmp))
         d, _, _, _, problems = check(snap, build)
     have = installed(c, build)
-    is_installed = build in cli.installed_ids(c.runtipi())
+    ids = cli.installed_ids(c.runtipi())
+    is_installed = build in ids
+    runs = previews(c)
     return {"id": build, "agent": agent, "name": str(d.get("name") or build), "summary": str(d.get("summary") or ""),
             "version": str(d.get("version") or ""), "sha256": digest, "check": "failed" if problems else "ok",
             **({"problems": problems[:5]} if problems else {}),
             "installed": ({"sha256": have.get("sha256"), "version": _version(c, build)} if have and is_installed
                           else False),
-            **({"preview": previews(c)[build]} if build in previews(c) else {}),
-            # an app with this id that is NOT an agent build (from the Store): the sheet can't replace it
-            **({"other_install": True} if is_installed and not have else {})}
+            **({"preview": runs[build]} if build in runs else {}),
+            # an app with this id that is NOT an agent build (from the Store): the sheet can't replace it, the build
+            # runs beside it as `copy` (absent when it can't: a system app, an agent, or the copy's id is taken)
+            **({"other_install": True} if is_installed and not have else {}),
+            **({"copy": _copy_row(c, target, str(d.get("name") or build), ids, runs)}
+               if (target := target_of(c, build, ids)) != build else {})}
+
+
+# --- a build of an app that is already here from the App Store: its own copy ----------------------------------
+# wizard-health#42: a preview used the app's own id, so a changed Health on a box with the Store's Health could only be
+# refused, and "Open" showed the installed app. The Store app keeps its files, data and updates; nothing replaces it.
+COPY = "-preview"
+_ONE_ONLY = ("provides", "renamed_from", "replaces", "replaces_view", "system")   # what only the installed app may claim
+
+
+def target_of(c, build: str, ids: set[str]) -> str:
+    """The app id a build is installed as: its own, or `<id>-preview` while an app from the Store holds that id. Its
+    own id again when a copy can't run (system apps, agents, the copy's id belongs to another app): refused then."""
+    if build not in ids or installed(c, build):
+        return build
+    copy = build + COPY
+    from . import cli, registry
+    w = (registry.app_meta(Path(c.runtipi_root), cli.STORE, build) or {}).get("w") or {}
+    if w.get("system") is True or w.get("type") == "agent" or not ID.fullmatch(copy):
+        return build
+    if copy in ids and (installed(c, copy) or {}).get("copy_of") != build:
+        return build
+    return copy
+
+
+def copy_name(name: str) -> str:
+    return f"{name} (your build)"
+
+
+def _copy_row(c, copy: str, name: str, ids: set[str], runs: dict) -> dict:
+    have = installed(c, copy) if copy in ids else None
+    return {"id": copy, "name": copy_name(name),
+            "installed": {"sha256": have.get("sha256"), "version": _version(c, copy)} if have else False,
+            **({"preview": runs[copy]} if copy in runs else {})}
+
+
+def _own_services(compose: dict, old: str, new: str) -> dict:
+    """The compose file with the services named after the app following its new id. Other apps reach the installed app
+    by that service name, so the copy must never answer to it. Fixed container and volume names, which the two would
+    share, are dropped (Docker then names them per app)."""
+    services = compose.get("services") or {}
+    names = {s: new + s[len(old):] for s in services if s == old or s.startswith(old + "-")}
+    if names:
+        one = "|".join(sorted(map(re.escape, names), key=len, reverse=True))
+        host = re.compile(rf"(?<![\w.-])({one})(?=:\d)|(?<=//)({one})(?=/|$)")
+
+    def follow(v):   # http://<service>:<port> in a setting or command
+        if isinstance(v, str) and names:
+            return host.sub(lambda m: names[m.group(0)], v)
+        if isinstance(v, list):
+            return [follow(x) for x in v]
+        return {k: follow(x) for k, x in v.items()} if isinstance(v, dict) else v
+
+    out = {}
+    for key, svc in services.items():
+        svc = {k: follow(v) if k in ("environment", "command", "entrypoint") else v
+               for k, v in (svc or {}).items() if k != "container_name"}
+        dep = svc.get("depends_on")
+        if isinstance(dep, list):
+            svc["depends_on"] = [names.get(x, x) for x in dep]
+        elif isinstance(dep, dict):
+            svc["depends_on"] = {names.get(k, k): v for k, v in dep.items()}
+        mode = svc.get("network_mode")
+        if isinstance(mode, str) and mode.startswith("service:"):
+            svc["network_mode"] = "service:" + names.get(mode[8:], mode[8:])
+        out[names.get(key, key)] = svc
+    vols = {k: {a: b for a, b in v.items() if a != "name"} if isinstance(v, dict) else v
+            for k, v in (compose.get("volumes") or {}).items()}
+    return {**compose, "services": out, **({"volumes": vols} if vols else {})}
+
+
+def as_copy(snap: Path, d: dict, wtext: str, cfg_p: Path, compose: dict, copy: str) -> tuple[dict, str, dict]:
+    """(manifest, wizard.md text, compose) of the checked snapshot as the app `copy`; its config.json and skill are
+    rewritten in the snapshot. The copy fills no spot and takes over no other app: those stay with the installed one."""
+    import yaml
+    from . import wizardmd
+    old = str(d["id"])
+    name = copy_name(str(d.get("name") or old))
+    d = {**{k: v for k, v in d.items() if k not in _ONE_ONLY}, "id": copy, "name": name}
+    cfg = json.loads(cfg_p.read_text())
+    cfg_p.write_text(json.dumps({**cfg, "id": copy, "name": d["name"]}, indent=2) + "\n")
+    skill = snap / str(d.get("skill") or "")
+    if d.get("skill") and skill.is_file() and skill.resolve().is_relative_to(snap.resolve()):
+        head, sep, rest = skill.read_text().partition("\n---\n")   # two skills never share one name
+        skill.write_text(re.sub(
+            rf"(?m)^name:[ \t]*['\x22]?{re.escape(old)}['\x22]?[ \t]*$", f"name: {copy}", head) + sep + rest)
+    text = "---\n" + yaml.safe_dump(d, sort_keys=False, allow_unicode=True) + "---\n\n" + wizardmd.body(wtext) + "\n"
+    return d, text, _own_services(compose, old, copy)
 
 
 # --- previews: an agent build running for one chat, not in the owner's Apps until he saves it -----------------
@@ -399,9 +494,11 @@ def _write_previews(c, data: dict) -> None:
     tmp.replace(p)
 
 
-def mark_preview(c, app_id: str, session: str, sha256: str, *, still_marked: bool = False) -> bool:
+def mark_preview(c, app_id: str, session: str, sha256: str, *, still_marked: bool = False,
+                 build: str | None = None) -> bool:
     """Mark the app as a preview of `session`. `still_marked`: only while its marker is still there, so an owner's Save
-    made while a preview update ran is never undone when that update finishes (wizard-ux#2310)."""
+    made while a preview update ran is never undone when that update finishes (wizard-ux#2310). `build`: what the
+    agent called it, recorded as `of` when it runs as a copy under another id (the shell finds its row by it)."""
     with _previews_lock:
         try:
             data = json.loads(_previews_path(c).read_text())
@@ -411,7 +508,8 @@ def mark_preview(c, app_id: str, session: str, sha256: str, *, still_marked: boo
             data = {}
         if still_marked and app_id not in data:
             return False
-        data[app_id] = {"session": session, "sha256": sha256, "at": int(time.time())}
+        data[app_id] = {"session": session, "sha256": sha256, "at": int(time.time()),
+                        **({"of": build} if build and build != app_id else {})}
         _write_previews(c, data)
     return True
 
@@ -455,13 +553,15 @@ def resolve(c, app_id: str, body: dict) -> dict:
 def current(c, selection: dict) -> bool:
     """An update to exactly the build that is installed: nothing to do (`already current`)."""
     from . import cli
-    have = installed(c, selection["build"])
+    ids = cli.installed_ids(c.runtipi())
+    app_id = target_of(c, selection["build"], ids)
+    have = installed(c, app_id)
     if selection["operation"] == "preview":   # only this chat's own running preview of exactly this build (wizard-ux#2310):
-        pv = previews(c).get(selection["build"])   # a saved app is refused and another chat's preview moves, in execute()
+        pv = previews(c).get(app_id)   # a saved app is refused and another chat's preview moves, in execute()
         if not pv or pv.get("session") != selection.get("session"):
             return False
     return bool(selection["operation"] in ("update", "preview") and have and have.get("sha256") == selection["sha256"]
-                and selection["build"] in cli.installed_ids(c.runtipi()))
+                and app_id in ids)
 
 
 def precheck(c, selection: dict) -> None:
@@ -479,10 +579,12 @@ def precheck(c, selection: dict) -> None:
 _prepare_lock = threading.Lock()
 
 
-def prepare(c, selection: dict) -> dict:
-    """Find, snapshot, check and write the build into the Wizard store folder. Returns the install record."""
-    from . import cli, packaging, private
+def prepare(c, selection: dict, app_id: str | None = None) -> dict:
+    """Find, snapshot, check and write the build into the Wizard store folder, as `app_id` (target_of; default its own
+    id). Returns the install record."""
+    from . import cli, packaging, private, stock_recipe, stock_runtipi
     build, sha = selection["build"], selection["sha256"]
+    app_id = app_id or build
     agent, folder = find(c, build)
     with _prepare_lock, tempfile.TemporaryDirectory(prefix=".agent-build-") as tmp:
         snap, digest = snapshot(folder, Path(tmp))
@@ -494,63 +596,75 @@ def prepare(c, selection: dict) -> dict:
         bad = _pullable(compose)
         if bad:
             raise BuildError("Not installed: these images can't be downloaded without a login: " + ", ".join(bad), 422)
+        if app_id != build:
+            d, wtext, compose = as_copy(snap, d, wtext, cfg_p, compose, app_id)
         commit = commit_of(sha)
         root = Path(c.runtipi_root)
         try:
             from .mirrors import resolve_images
             resolve_images(compose)
             rt = d.get("runtime") or {}
-            target = packaging.source_dir(packaging.app_data_root(root), cli.STORE, build, commit)
-            packaging.prepare_package(rt.get("package"), compose, snap, target, build, commit)
+            target = packaging.source_dir(packaging.app_data_root(root), cli.STORE, app_id, commit)
+            packaging.prepare_package(rt.get("package"), compose, snap, target, app_id, commit)
         except packaging.PackagingError as e:
             raise BuildError(f"Not installed: {e}", 422) from None
-        source_doc = {"source": SOURCE, "agent": agent, "sha256": sha, "repo": f"local/{build}", "local": True}
+        source_doc = {"source": SOURCE, "agent": agent, "sha256": sha, "repo": f"local/{app_id}", "local": True,
+                      **({"copy_of": build} if app_id != build else {})}
         src_url = str(d.get("source") or "")
-        private.write_recipe(root, cli.STORE, snap, d, wtext, cfg_p, compose, commit,
-                             source_url=src_url if src_url.startswith("https://") else "https://aiwizards.com/",
-                             source_doc=source_doc, selection={"repo": f"local/{build}", "commit": commit})
-    return {"id": build, "repo": f"local/{build}", "uses": d.get("uses") or [], "private": True,
+        try:
+            private.write_recipe(root, cli.STORE, snap, d, wtext, cfg_p, compose, commit,
+                                 source_url=src_url if src_url.startswith("https://") else "https://aiwizards.com/",
+                                 source_doc=source_doc, selection={"repo": f"local/{app_id}", "commit": commit},
+                                 stock=stock_runtipi.on(c.home))
+        except stock_recipe.StockRecipeError as e:
+            raise BuildError(f"Not installed: {e}", 422) from None
+    return {"id": app_id, "repo": f"local/{app_id}", "uses": d.get("uses") or [], "private": True,
             "install": {"commit": commit}, "agent": agent}
 
 
-def execute(c, app_id: str, selection: dict) -> dict:
-    """Install or update the build (store_install.start runs this in its job thread)."""
-    from . import app_updates, cli
+def execute(c, build: str, selection: dict) -> dict:
+    """Install or update the build (store_install.start runs this in its job thread), under its own id or as a copy
+    beside the Store's app of that id (target_of)."""
+    from . import app_updates, cli, recipe_dir
     ids = cli.installed_ids(c.runtipi())
+    app_id = target_of(c, build, ids)
     operation = selection["operation"]
     if operation == "preview":
         if app_id in ids and app_id not in previews(c):
             raise ValueError("this app is already in your Apps; ask your agent for a new link to update it")
         was_preview = app_id in ids
-        result = execute(c, app_id, {**selection, "operation": "update" if was_preview else "install"})
+        result = execute(c, build, {**selection, "operation": "update" if was_preview else "install"})
         if app_id in cli.installed_ids(c.runtipi()) and not (isinstance(result, dict) and result.get("error")):
-            mark_preview(c, app_id, selection["session"], selection["sha256"], still_marked=was_preview)
+            mark_preview(c, app_id, selection["session"], selection["sha256"], still_marked=was_preview, build=build)
         return result
     if operation == "install" and app_id in ids:
         raise ValueError("already installed; ask your agent for a new link to update it")
     if operation == "update":
-        if app_id not in ids:
+        if app_id not in ids and app_id == build:
             raise ValueError("not installed; ask your agent for a new link to install it")
         if installed(c, app_id) is None:
             raise ValueError("this app came from the Store, not from your agent; nothing changed")
         if current(c, selection):
             return {"status": "running", "note": CURRENT}
     folder = Path(c.runtipi_root) / "repos" / cli.STORE / "apps" / app_id
-    before = _keep(folder) if operation == "update" else None
+    before = _keep(folder)   # on stock Runtipi an app that is not installed still has the store's recipe here
     try:
-        record = prepare(c, selection)
+        record = prepare(c, selection, app_id)
     except BaseException:
         _put_back(folder, before)
         raise
     if operation == "install":
         try:
             result = cli.install(c, app_id, _record=record)
-            drop_preview(c, app_id)   # an ordinary install: a removed preview's old marker never claims it
-            return result
         except BaseException:
-            if app_id not in cli.installed_ids(c.runtipi()):
-                shutil.rmtree(folder, ignore_errors=True)   # nothing installed: leave no recipe behind
+            if app_id not in cli.installed_ids(c.runtipi()):   # nothing installed: leave no recipe of ours behind
+                if before is None:
+                    recipe_dir.remove(folder)
+                _put_back(folder, before)
             raise
+        drop_preview(c, app_id)   # an ordinary install: a removed preview's old marker never claims it
+        _forget(before)
+        return result
     # an app update: the installed data stays; a failed check rolls back from the update's own backup
     try:   # #1655: new required settings filled like the hourly run; owner-only ones refuse it, nothing changed
         result = app_updates.store_update(c, app_id, lambda: cli.app_update(
@@ -561,6 +675,8 @@ def execute(c, app_id: str, selection: dict) -> dict:
     cli.write_registry(c)
     if result.get("error"):
         _put_back(folder, before)   # the store recipe follows the version that runs again
+    else:
+        _forget(before)
     return result
 
 
@@ -572,19 +688,23 @@ def _keep(folder: Path) -> Path | None:
     return keep
 
 
+def _forget(keep: Path | None) -> None:
+    if keep is not None:
+        shutil.rmtree(keep, ignore_errors=True)
+
+
 def _put_back(folder: Path, keep: Path | None) -> None:
     if keep is None:
         return
     try:
-        from . import dirswap
-        tmp = folder.with_name(f"{folder.name}.back-{os.getpid()}")
-        shutil.rmtree(tmp, ignore_errors=True)
+        from . import recipe_dir
+        tmp = recipe_dir.staging(folder)
         shutil.copytree(keep / "recipe", tmp, symlinks=True)
-        dirswap.replace_dir(tmp, folder)
-    except OSError:
+        recipe_dir.replace(tmp, folder)
+    except (OSError, RuntimeError, subprocess.SubprocessError):
         pass
     finally:
-        shutil.rmtree(keep, ignore_errors=True)
+        _forget(keep)
 
 
 # --- what `wam build-link` reads inside the agent --------------------------------------------------------------
