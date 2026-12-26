@@ -250,26 +250,45 @@ def design_rows(root):
     return rows
 
 
+def _git_line(root, *args):
+    """One line of git output, or None when git is missing, this is no checkout or the ref does not exist."""
+    try:
+        return style_check.git(root, *args).strip() or None
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+def _published_base(root):
+    """The published commit this checkout started from (where it left origin's main or default branch), or None.
+
+    Only the app's own checkout counts: an app folder inside some other repository has no published version there.
+    """
+    if not (root / '.git').exists():
+        return None
+    for ref in ('origin/main', 'origin/HEAD'):
+        if _git_line(root, 'rev-parse', '--verify', ref + '^{commit}'):
+            return _git_line(root, 'merge-base', ref, 'HEAD') or ref
+    return None
+
+
 def style_rows(root):
     """Same canonical lexical gate as CI: no importing or running app code.
 
-    Generated hello apps are strict from day one. Tracked existing sources ratchet
-    against origin/main (or HEAD for a local dirty tree). Non-Git legacy imports
+    A checkout of a published app ratchets against the origin commit it started from: code that already
+    shipped only warns, changed lines fail (#1823). An unpublished app generated from a current template is
+    strict on every line. Other Git sources ratchet against HEAD (a local dirty tree). Non-Git legacy imports
     remain warnings; do not pretend an unavailable baseline is strict proof.
     """
     root = Path(root).resolve()
-    marker = root / '.builder.json'
     try:
-        strict = _strict(root)
-        base = None
-        if not strict:
-            for candidate in ('origin/main', 'HEAD'):
-                try:
-                    style_check.git(root, 'rev-parse', '--verify', candidate + '^{commit}')
-                    base = candidate
-                    break
-                except subprocess.CalledProcessError:
-                    continue
+        base = _published_base(root)
+        strict = base is None and _strict(root)
+        if base is None and not strict:
+            try:
+                style_check.git(root, 'rev-parse', '--verify', 'HEAD^{commit}')
+                base = 'HEAD'
+            except subprocess.CalledProcessError:
+                pass
         policy = json.loads((Path(__file__).with_name('style-policy.json')).read_text())
         findings = style_check.scan(root, policy, base=base, strict=strict)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
