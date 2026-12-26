@@ -50,10 +50,13 @@ PER_MACHINE = {"api-token", "mcp-token", "runtipi-operator.json", "agent-runtime
                # which Wizard release/pins were installed here (a restore must not replace them with another box's)
                "builder", "bin", "release.json", "release-pins.json", "install-outcome.json",
                # the agent's ssh key for a terminal on this box (Wizard for Mac), authorised only here
-               "agent-ssh",
-               # the private copy of this box's Runtipi CLI key (runtipi_key.py): re-read from the runtipi container,
-               # and rewritten by the running wam API while a restore is under way ("refusing to overwrite")
-               "runtipi-cli-key"}
+               "agent-ssh"}
+# Four users (opt-in, only with the root-owned layout file): the private copy of this box's Runtipi CLI key
+# (runtipi_key.py) is per machine too: re-read from the runtipi container, and rewritten by the running wam API while
+# a restore is under way ("refusing to overwrite"). Other boxes capture it as before.
+from ..agent_user import four_users_box as _four_users_box   # noqa: E402
+if _four_users_box():
+    PER_MACHINE = PER_MACHINE | {"runtipi-cli-key"}
 REGENERATED = {"apps.json", "skills", "system-skills", "cache", "dev", "staged-apps"}
 ENGINE = {"restores", "backup-work", "backup-status.json", "backup.lock", "agents"}
 NEVER_CAPTURE = PER_MACHINE | REGENERATED | ENGINE
@@ -284,10 +287,10 @@ class Box:
             urn = f"{MAIN_APP}:{STORE}"
             if installed is None or urn in installed:
                 home = self.runtipi_root / "app-data" / STORE / MAIN_APP / "data"
-                # Four users: the app's data folder is a symlink to the agent account's own home. The no-follow
-                # backup helper refuses to walk through it (ENOTDIR on .../data), so use the real folder.
+                # Four users (opt-in): the app's data folder is a symlink to the agent account's own home. The
+                # no-follow backup helper refuses to walk through it (ENOTDIR on .../data), so use the real folder.
                 try:
-                    if home.is_symlink():
+                    if _four_users_box() and home.is_symlink():
                         home = home.resolve(strict=True)
                 except OSError:
                     pass
@@ -1033,7 +1036,8 @@ class HermesRunner:
                                  [(out_zip.parent, "/work", False)])
             finally:
                 os.chmod(out_zip.parent, 0o700)
-            self._own(agent, out_zip)
+            if _four_users_box():
+                self._own(agent, out_zip)
         if not out_zip.is_file():
             raise HermesError(f"hermes backup wrote no archive for agent {agent.id}")
         self._take_over(out_zip)

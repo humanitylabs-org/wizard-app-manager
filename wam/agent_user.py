@@ -1,7 +1,9 @@
 """The host account the box's own agent (the `hermes-agent` app) runs as: a setting, not a hand edit.
 
-Single-user boxes: the stock image's uid 1000 (the Wizard user), nothing written. Four-user boxes (get.sh with
-WIZARD_FOUR_USERS, or ~/workspace/wizard-four-users/migrate.sh): the agent is its own Linux account
+Opt-in, off by default: everything here (and every four-user branch elsewhere in wam) acts only when the root-owned
+layout file exists. Single-user boxes (every box today): the stock image's uid 1000 (the Wizard user), nothing
+written, nothing changed. Four-user boxes (get.sh with WIZARD_FOUR_USERS=1, or scripts/four-users/migrate.sh): the
+agent is its own Linux account
 (`wizard-private`), named in the root-owned /etc/wizard-users/layout (KEY=value lines, written by root only):
 
     PRIVATE_USER=wizard-private
@@ -44,6 +46,12 @@ def _layout() -> dict:
 def configured() -> bool:
     """True on a box whose agent has its own account (layout file or explicit override)."""
     return bool(os.environ.get("WIZARD_AGENT_UID") or _layout().get("PRIVATE_USER"))
+
+
+def four_users_box() -> bool:
+    """The opt-in switch on the wam side: True only when root wrote the four-user layout file. Every four-user code
+    path in wam checks this first, so a box without the file behaves exactly as before."""
+    return LAYOUT.is_file() and bool(_layout().get("PRIVATE_USER"))
 
 
 def ids() -> tuple[int, int]:

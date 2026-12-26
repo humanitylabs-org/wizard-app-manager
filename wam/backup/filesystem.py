@@ -117,9 +117,10 @@ class Access:
         # (/home/wizard-private/.hermes). Restore and undo set its entries aside there, so it is a root
         # too, and the helper's one bind mount covers it (common ancestor, so renames stay in one mount).
         self.extra = []
+        from ..agent_user import four_users_box
         try:
             link = HostPath(box.runtipi_root) / 'app-data' / 'wizardapps' / 'hermes-agent' / 'data'
-            if link.is_symlink():
+            if four_users_box() and link.is_symlink():
                 self.extra.append(str(link.resolve(strict=True)))
         except OSError:
             pass

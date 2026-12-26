@@ -75,11 +75,13 @@ else
   bash "$HERE/scripts/setup-private-access.sh"
 fi
 
-# Four users (get.sh + scripts/four-users-root.sh): the apps account has Docker but no sudo, and root already did
-# what the sudo calls below are for (Runtipi base, python3-yaml, git). as_root: passwordless sudo where there is
-# one; else a one-off root container (the Docker group is root-equivalent already) for file ownership; never a prompt.
+# Four users (opt-in; get.sh + scripts/four-users-root.sh write /etc/wizard-users/layout): the apps account has Docker
+# but no sudo, and root already did what the sudo calls below are for (Runtipi base, python3-yaml, git). as_root:
+# passwordless sudo where there is one; else a one-off root container (the Docker group is root-equivalent already)
+# for file ownership; never a prompt. Without the layout file this is plain `sudo`, exactly as before.
+FOUR_USERS=0; [ -f "${WIZARD_USERS_DIR:-/etc/wizard-users}/layout" ] && FOUR_USERS=1
 as_root() {
-  if sudo -n true 2>/dev/null; then sudo "$@"; return; fi
+  if [ "$FOUR_USERS" != 1 ] || sudo -n true 2>/dev/null; then sudo "$@"; return; fi
   case "$1" in
     chown|find|mkdir)
       local img; img="$(docker ps --format '{{.Image}}' --filter name='^runtipi$' | head -1)"
@@ -89,7 +91,7 @@ as_root() {
        return 1 ;;
   esac
 }
-DOCKER0=(docker); docker info >/dev/null 2>&1 || DOCKER0=(sudo docker)
+DOCKER0=(sudo docker); [ "$FOUR_USERS" = 1 ] && { docker info >/dev/null 2>&1 && DOCKER0=(docker); }
 if [ ! -f "$RUNTIPI_ROOT/.env" ]; then
   echo "No install at $RUNTIPI_ROOT; installing the base (Runtipi) first, box-only"
   source "$HERE/scripts/ensure-base-docker.sh"
@@ -192,7 +194,8 @@ fi
 # An existing sudo user who isn't in the docker group yet (Runtipi's setup installs Docker but doesn't add
 # the user) gets "permission denied" from plain `docker`. Use sudo for Docker then.
 DOCKER=(docker)
-docker info >/dev/null 2>&1 || ! sudo -n true 2>/dev/null || DOCKER=(sudo docker)
+if [ "$FOUR_USERS" = 1 ]; then docker info >/dev/null 2>&1 || ! sudo -n true 2>/dev/null || DOCKER=(sudo docker)
+else docker info >/dev/null 2>&1 || DOCKER=(sudo docker); fi
 # Shared, read-only copy of apps.json for app containers (the Wizard shell mounts it).
 mkdir -p "$RUNTIPI_ROOT/app-data/wizard-os" 2>/dev/null || { as_root mkdir -p "$RUNTIPI_ROOT/app-data/wizard-os" && as_root chown "$(id -u):$(id -g)" "$RUNTIPI_ROOT/app-data/wizard-os"; }
 

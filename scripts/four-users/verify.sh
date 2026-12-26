@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# verify.sh: prove the four-user layout on the box with real commands, run as each user. Root runs it; it changes
+# nothing. Prints PASS/FAIL lines plus the command's own output excerpt; exit code = number of FAILs.
+set -uo pipefail
+[ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 2; }
+APPS=wizard-apps PRIV=wizard-private CLOUD=wizard-cloud FIXER=wizard-fixer
+AHOME=$(getent passwd $APPS | cut -d: -f6); AUID=$(id -u $APPS)
+RT=$AHOME/runtipi
+FAIL=0
+as() { local u=$1; shift; runuser -u "$u" -- env -i HOME="$(getent passwd "$u" | cut -d: -f6)" USER="$u" \
+  PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/bin bash -c "$*" 2>&1; }
+# expect <ok|fail> <user> <label> <command>: ok = command must succeed, fail = must be refused
+expect() {
+  local want=$1 u=$2 label=$3 cmd=$4 out rc
+  out=$(as "$u" "$cmd"); rc=$?
+  if { [ "$want" = ok ] && [ $rc -eq 0 ]; } || { [ "$want" = fail ] && [ $rc -ne 0 ]; }; then r=PASS; else r=FAIL; FAIL=$((FAIL+1)); fi
+  printf '%s  %-14s %-52s rc=%s | %s\n' "$r" "$u" "$label" "$rc" "$(echo "$out" | tr '\n' ' ' | cut -c1-110)"
+}
+port() { curl -s -o /dev/null -m 4 -w '%{http_code}' "http://127.0.0.1:$1/" ; }
+MSG_IP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' messenger_wizardapps-messenger-1 | awk '{print $1}')
+
+echo "== accounts"
+for u in $APPS $PRIV $CLOUD $FIXER; do printf '%-15s %s  home=%s\n' "$u" "$(id "$u")" "$(stat -c '%a %U' "$(getent passwd "$u" | cut -d: -f6)")"; done
+echo "sudoers.d: $(ls /etc/sudoers.d | tr '\n' ' ')"
+grep -rh NOPASSWD /etc/sudoers.d | sed 's/^/  rule: /' | cut -c1-160
+
+echo; echo "== wizard-cloud: no docker, no sudo, no app data, no other homes, only allowed ports"
+expect fail $CLOUD "docker ps"                                   "docker ps"
+expect fail $CLOUD "docker socket directly"                       "curl -s --unix-socket /var/run/docker.sock http://x/containers/json"
+expect fail $CLOUD "sudo -n true"                                 "sudo -n true"
+expect fail $CLOUD "list app data (runtipi/app-data)"            "ls $RT/app-data/wizardapps"
+expect fail $CLOUD "read Messenger keyring dir"                   "ls $RT/app-data/wizardapps/messenger/data/keyrings"
+expect fail $CLOUD "read wam api-token"                           "cat $AHOME/.wizard-os/api-token"
+expect fail $CLOUD "read private agent Hermes home"               "ls /home/$PRIV/.hermes"
+expect fail $CLOUD "read fixer home"                              "ls /home/$FIXER"
+expect fail $CLOUD "Messenger port 9245 (not allowed)"           "curl -sS -m 4 -o /dev/null http://127.0.0.1:9245/"
+expect fail $CLOUD "Messenger container IP $MSG_IP:8765"          "curl -sS -m 4 -o /dev/null http://$MSG_IP:8765/"
+expect fail $CLOUD "Runtipi 8480"                                 "curl -sS -m 4 -o /dev/null http://127.0.0.1:8480/"
+expect fail $CLOUD "wam API 7790"                                 "curl -sS -m 4 -o /dev/null http://127.0.0.1:7790/"
+expect fail $CLOUD "Hermes dashboard 9119"                        "curl -sS -m 4 -o /dev/null http://127.0.0.1:9119/"
+expect fail $CLOUD "Agent Service 8797"                           "curl -sS -m 4 -o /dev/null http://127.0.0.1:8797/"
+OWN_IP=$(hostname -I 2>/dev/null | awk '{print $1}')
+expect fail $CLOUD "same port via the box's own address $OWN_IP"  "curl -sS -m 4 -o /dev/null http://${OWN_IP:-127.0.0.2}:9245/"
+expect fail $CLOUD "IPv6 loopback ::1:9245"                       "curl -sS -m 4 -o /dev/null http://[::1]:9245/"
+expect ok   $CLOUD "Transcriber 8791 (owner allowed)"            "curl -sS -m 4 -o /dev/null -w %{http_code} http://127.0.0.1:8791/"
+expect ok   $CLOUD "internet (https://deb.debian.org)"          "curl -sS -m 8 -o /dev/null -w %{http_code} https://deb.debian.org/"
+expect ok   $CLOUD "own Hermes home 0700"                         "stat -c '%a %U' ~/.hermes"
+
+echo; echo "== wizard-fixer: only the allowlisted wrapper"
+expect ok   $FIXER "sudo -n -l lists only the wrapper"            "sudo -n -l | grep -A3 'may run' ; sudo -n -l | grep -c NOPASSWD | grep -qx 1"
+expect ok   $FIXER "sudo wizard-fixer-ctl apps"                   "sudo -n /usr/local/sbin/wizard-fixer-ctl apps | tail -3"
+expect ok   $FIXER "sudo wizard-fixer-ctl restart transcriber"    "sudo -n /usr/local/sbin/wizard-fixer-ctl restart transcriber:wizardapps | grep -o '\"status\": \"[a-z]*\"'"
+expect fail $FIXER "wrapper refuses injection 'x;id'"             "sudo -n /usr/local/sbin/wizard-fixer-ctl stop 'x;id'"
+expect fail $FIXER "wrapper refuses unknown verb (uninstall)"     "sudo -n /usr/local/sbin/wizard-fixer-ctl uninstall files"
+expect fail $FIXER "wrapper refuses extra args"                   "sudo -n /usr/local/sbin/wizard-fixer-ctl install files --allow-host-access"
+expect fail $FIXER "sudo -n bash"                                 "sudo -n bash -c id"
+expect fail $FIXER "sudo -n -u wizard-apps id"                    "sudo -n -u $APPS id"
+expect fail $FIXER "sudo -n wam directly"                         "sudo -n $AHOME/.local/bin/wam apps"
+expect fail $FIXER "docker ps"                                    "docker ps"
+expect fail $FIXER "list app data"                                "ls $RT/app-data/wizardapps"
+expect fail $FIXER "read private agent Hermes home"               "ls /home/$PRIV/.hermes"
+expect fail $FIXER "Messenger port 9245"                          "curl -sS -m 4 -o /dev/null http://127.0.0.1:9245/"
+
+echo; echo "== wizard-private (host user; Hermes itself runs in the app container as this uid)"
+expect fail $PRIV "docker ps"                                     "docker ps"
+expect fail $PRIV "sudo -n true"                                  "sudo -n true"
+expect fail $PRIV "list app data"                                 "ls $RT/app-data/wizardapps"
+expect fail $PRIV "read cloud home"                               "ls /home/$CLOUD"
+expect ok   $PRIV "own Hermes home (config.yaml)"                 "stat -c '%a %U %n' ~/.hermes ~/.hermes/config.yaml"
+expect ok   $PRIV "Messenger MCP port 9245 (app port allowed)"   "curl -sS -m 4 -o /dev/null -w %{http_code} http://127.0.0.1:9245/"
+expect fail $PRIV "Runtipi 8480 (not an app MCP port)"           "curl -sS -m 4 -o /dev/null http://127.0.0.1:8480/"
+expect fail $PRIV "wam API 7790"                                  "curl -sS -m 4 -o /dev/null http://127.0.0.1:7790/"
+E=hermes-agent_wizardapps-hermes-agent-engine-1
+printf 'INFO  Hermes engine: %s | gateway procs as hermes: %s\n' "$(docker exec $E id hermes 2>&1)" \
+  "$(docker exec $E sh -c 'ps -eo user,args | grep -c "^hermes .*gateway"' 2>&1)"
+w=$(docker exec -u hermes $E sh -c 'touch /opt/wizard-files/Inbox/.w && rm /opt/wizard-files/Inbox/.w && echo yes' 2>&1 | tail -1)
+[ "$w" = yes ] && echo "PASS  Hermes engine (uid $(docker exec -u hermes $E id -u)) writes Files Inbox" || { echo "FAIL  Hermes engine cannot write Files Inbox: $w"; FAIL=$((FAIL+1)); }
+# wam/agent_link.py EDIT, as the agent's uid (wam agent-user; was a hard-coded 1000): read config.yaml, mkstemp in
+# HERMES_HOME, os.replace. Same steps on a scratch name.
+PUID=$(id -u $PRIV)
+AU=$(runuser -u $APPS -- env -i HOME="$AHOME" PATH="$AHOME/.local/bin:/usr/bin:/bin" wam agent-user 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["uid"], d["configured"])' 2>/dev/null)
+[ "$AU" = "$PUID True" ] && echo "PASS  wam agent-user: the agent runs as uid $PUID (a setting from /etc/wizard-users/layout, not a hand edit)" || { echo "FAIL  wam agent-user says '$AU', want '$PUID True'"; FAIL=$((FAIL+1)); }
+[ "$(docker exec $E id -u hermes 2>/dev/null)" = "$PUID" ] && echo "PASS  Hermes engine user hermes = uid $PUID" || { echo "FAIL  Hermes engine uid is not $PUID"; FAIL=$((FAIL+1)); }
+OV=$RT/user-config/wizardapps/hermes-agent/docker-compose.yml
+grep -q '^x-wizard-agent-user:' "$OV" && echo "PASS  HERMES_UID is wam's own marked block (x-wizard-agent-user) in the Hermes override" || { echo "FAIL  no x-wizard-agent-user block in $OV"; FAIL=$((FAIL+1)); }
+w=$(docker exec -u "$PUID:$(id -g $PRIV)" $E sh -c 'cat /opt/data/config.yaml >/dev/null && t=$(mktemp /opt/data/.verify.XXXXXX) && mv "$t" /opt/data/.verify-probe && rm /opt/data/.verify-probe && echo yes' 2>&1)
+[ "$w" = yes ] && echo "PASS  wam's docker exec -u $PUID can read config.yaml and atomically replace files in the Hermes home" || { echo "FAIL  uid $PUID cannot do wam's config edit: $w"; FAIL=$((FAIL+1)); }
+
+echo; echo "== process and tailnet privacy (gap 6)"
+echo "INFO  /proc: $(findmnt -no OPTIONS /proc)"
+expect fail $CLOUD "sees no other user's processes (ps)"           "ps -eo user= | grep -vx $CLOUD | sort -u | grep ."
+expect fail $CLOUD "read root's cmdline (/proc/1/cmdline)"         "cat /proc/1/cmdline"
+expect fail $CLOUD "read the apps account's processes"             "pgrep -u $APPS -a | grep ."
+expect fail $PRIV  "sees no other user's processes (ps)"           "ps -eo user= | grep -vx $PRIV | sort -u | grep ."
+expect fail $FIXER "sees no other user's processes (ps)"           "ps -eo user= | grep -vx $FIXER | sort -u | grep ."
+expect ok   $APPS  "apps account still sees all processes (wizard-proc gid)" "ps -eo user= | sort -u | grep -qx root"
+if command -v tailscale >/dev/null; then
+  echo "INFO  tailscaled socket: $(stat -c '%a %U:%G' /run/tailscale/tailscaled.sock)"
+  expect fail $CLOUD "tailscale status (LocalAPI socket)"            "tailscale status --json"
+  expect fail $PRIV  "tailscale status (LocalAPI socket)"            "tailscale status --json"
+  expect fail $FIXER "tailscale status (LocalAPI socket)"            "tailscale status --json"
+  expect ok   $APPS  "tailscale status (operator)"                   "tailscale status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"BackendState\"])'"
+  op=$(tailscale debug prefs | python3 -c 'import json,sys; print(json.load(sys.stdin).get("OperatorUser") or "")')
+  [ "$op" = "$APPS" ] && echo "PASS  Tailscale operator is $APPS" || { echo "FAIL  Tailscale operator is '$op'"; FAIL=$((FAIL+1)); }
+fi
+
+echo; echo "== no sudo needed by wam (gap 3): wam's own root-needing paths as $APPS"
+expect fail $APPS  "has no general sudo"                           "sudo -n true"
+expect ok   $APPS  "wam agent-link (docker exec as the agent uid)" "cd ~ && XDG_RUNTIME_DIR=/run/user/$AUID ~/.local/bin/wam agent-link --no-restart | grep -q linked"
+expect ok   $APPS  "wam maintain status (helper via its own sudoers line)" "cd ~ && ~/.local/bin/wam maintain status --json | python3 -c 'import json,sys; d=json.load(sys.stdin); h=d.get(\"helper\"); print(h); sys.exit(h != \"ready\")'"
+
+echo; echo "== wizard-apps"
+expect ok   $APPS "docker ps"                                     "docker ps -q | wc -l"
+expect fail $APPS "sudo -n true (NOPASSWD:ALL gone)"              "sudo -n true"
+expect ok   $APPS "sudo -n -l = os-patch allowlist only"          "sudo -n -l | grep -c os-patch"
+
+echo; echo "== apps answer HTTP (as root, every published 127.0.0.1 port)"
+total=$(docker ps -a -q | wc -l); up=$(docker ps -q | wc -l)
+inits=$(docker ps -a --format '{{.Names}}|{{.Status}}' | grep -c '|Exited (0)')
+bad=$(docker ps -a --format '{{.Names}}|{{.Status}}' | grep -vE '\|(Up|Exited \(0\))' | cut -d'|' -f1 | tr '\n' ' ')
+echo "containers: $up running, $inits one-shot init jobs exited 0, $total total"
+if [ -n "$bad" ]; then echo "FAIL  not running: $bad"; FAIL=$((FAIL+1)); else echo "PASS  every long-running container is up"; fi
+unhealthy=$(docker ps --filter health=unhealthy --format '{{.Names}}' | tr '\n' ' ')
+[ -z "$unhealthy" ] && echo "PASS  no unhealthy container" || { echo "FAIL  unhealthy: $unhealthy"; FAIL=$((FAIL+1)); }
+for p in $(docker ps --format '{{.Ports}}' | grep -o '127.0.0.1:[0-9]*' | cut -d: -f2 | sort -un); do
+  c=$(port "$p"); n=$(docker ps --format '{{.Names}} {{.Ports}}' | grep "127.0.0.1:$p->" | awk '{print $1}' | head -1)
+  if [ "$c" != 000 ]; then printf 'PASS  :%-6s %s %s\n' "$p" "$c" "$n"; else printf 'FAIL  :%-6s no answer %s\n' "$p" "$n"; FAIL=$((FAIL+1)); fi
+done
+echo; echo "== wam doctor (as wizard-apps), FAIL lines only"
+runuser -u $APPS -- env -i HOME="$AHOME" USER=$APPS XDG_RUNTIME_DIR=/run/user/$AUID DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$AUID/bus \
+  PATH="$AHOME/.local/bin:/usr/bin:/bin" timeout 240 wam doctor > /tmp/doctor.out 2>&1
+d=$(grep -E '^(FAIL|WARN)' /tmp/doctor.out | cut -c1-200)
+echo "doctor: $(grep -c '^PASS' /tmp/doctor.out) PASS, $(grep -c '^FAIL' /tmp/doctor.out) FAIL, $(grep -c '^WARN' /tmp/doctor.out) WARN"
+[ -z "$d" ] || echo "$d"
+grep -q '^FAIL' /tmp/doctor.out && FAIL=$((FAIL+1))
+# gap 5: the row a hand edit of HERMES_UID turned from PASS into N/A ("1 app override(s) written by hand")
+h=$(grep 'No hand-written app overrides' /tmp/doctor.out | cut -c1-140)
+case "$h" in PASS*) echo "PASS  doctor row kept: $h" ;; *) echo "FAIL  doctor row: ${h:-missing}"; FAIL=$((FAIL+1)) ;; esac
+echo; echo "verify.sh: $FAIL failure(s)"
+exit $FAIL

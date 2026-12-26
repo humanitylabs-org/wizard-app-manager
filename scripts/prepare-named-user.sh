@@ -44,8 +44,9 @@ if [ ! -f "$base/.env" ]; then
   printf 'NGINX_PORT=8480\nNGINX_PORT_SSL=8443\nINTERNAL_IP=127.0.0.1\n' > "$work/base.env"
   wizard_fetch https://setup.runtipi.io "$work/setup.sh"
   retry_curlrc "$work"   # the setup script downloads runtipi-cli itself, with a plain curl
-  # A pinned base (wam#808/#867): no GitHub API call, and the CLI matches the App Manager image's Runtipi.
-  (cd "$home" && CURL_HOME="$work" bash "$work/setup.sh" ${WIZARD_RUNTIPI_VERSION:+--version "$WIZARD_RUNTIPI_VERSION"} --env-file "$work/base.env")
+  # Four users only (get.sh sets WIZARD_PREP_RUNTIPI_VERSION there): a pinned base, so the CLI matches the App
+  # Manager image's Runtipi. Unset (every other caller), the setup runs exactly as before.
+  (cd "$home" && CURL_HOME="$work" bash "$work/setup.sh" ${WIZARD_PREP_RUNTIPI_VERSION:+--version "$WIZARD_PREP_RUNTIPI_VERSION"} --env-file "$work/base.env")
   chown "$uid:$gid" "$base"
   find "$base" -mindepth 1 -maxdepth 1 ! -name data -exec chown -R "$uid:$gid" {} +
   rm -rf "$work"; trap - EXIT

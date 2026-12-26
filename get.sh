@@ -57,10 +57,12 @@ fi
 REPO="${WAM_REPO:-https://github.com/humanitylabs-org/wizard-app-manager}"
 # Release metadata is mirrored publicly; the canonical OS/spec repository stays private.
 RELEASE_BASE="${WIZARD_RELEASE_BASE:-https://raw.githubusercontent.com/humanitylabs-org/wizard-app-manager/main/releases}"
-# Four users: the apps account is wizard-apps on a new box or a migrated one; an existing single-user box keeps
-# `wizard` (a root rerun must never create a second WizardOS account next to it).
+# Four users (opt-in, off by default): WIZARD_FOUR_USERS=1 on a new box, or a box that already has the four-user
+# layout (WIZARD_USERS_DIR/agents, written by root), makes the apps account `wizard-apps`. Without either, nothing
+# below changes: the account is `wizard` as before. An existing single-user box keeps `wizard` even with the switch.
+USERS_DIR="${WIZARD_USERS_DIR:-/etc/wizard-users}"
 if [ -n "${WIZARD_USER:-}" ]; then WUSER="$WIZARD_USER"
-elif [ -f /etc/wizard-users/agents ] || { [ "${WIZARD_FOUR_USERS:-1}" = 1 ] && ! id wizard >/dev/null 2>&1; }; then WUSER=wizard-apps
+elif [ -f "$USERS_DIR/agents" ] || { [ "${WIZARD_FOUR_USERS:-0}" = 1 ] && ! id wizard >/dev/null 2>&1; }; then WUSER=wizard-apps
 else WUSER=wizard; fi
 say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 tty_ok() { [ -r /dev/tty ] && [ -w /dev/tty ] && (: </dev/tty) 2>/dev/null; }
@@ -137,7 +139,8 @@ _hermes_sightings() {
   local name uid home f u hh line pid
   # Four-user boxes: the box's own agent accounts (root-owned list) each have a ~/.hermes; they are WizardOS's agents,
   # not an existing host Hermes. Without this every rerun/update stops at "several Hermes installs, none picked".
-  local agents=" $(tr '\n' ' ' < /etc/wizard-users/agents 2>/dev/null) "
+  local agents=" " ud="${USERS_DIR:-${WIZARD_USERS_DIR:-/etc/wizard-users}}"
+  [ -f "$ud/agents" ] && agents=" $(tr '\n' ' ' < "$ud/agents" 2>/dev/null) "
   if [ -n "${HERMES_HOME:-}" ]; then
     u="$(stat -c %U "$HERMES_HOME" 2>/dev/null || id -un)"
     echo "$u|$HERMES_HOME|HERMES_HOME"
@@ -1108,12 +1111,13 @@ if [ "$(id -u)" -eq 0 ] && [ "$MODE" != alongside ]; then
     echo "created user $WUSER"
   fi
   usermod -aG docker "$WUSER"
-  # Four users (proposal, rehearsed on a VM 23 Dec 2026): $WUSER (wizard-apps) owns Docker, Runtipi, wam and the app
-  # data and gets NO blanket sudo; the agents are separate accounts without docker/sudo. The root-only parts of
-  # install.sh (Runtipi setup, Tailscale operator) run here, in the root phase, instead of through `sudo` later.
-  # Only on a new box or one already migrated; a running single-user box is converted by migrate.sh, not here.
+  # Four users (opt-in: WIZARD_FOUR_USERS=1, or a box already in that layout; rehearsed on a VM 23 Dec 2026):
+  # $WUSER (wizard-apps) owns Docker, Runtipi, wam and the app data and gets NO blanket sudo; the agents are separate
+  # accounts without docker/sudo. The root-only parts of install.sh (Runtipi setup, Tailscale operator) run here, in
+  # the root phase, instead of through `sudo` later. Only on a new box or one already in the layout; a running
+  # single-user box is converted by scripts/four-users/migrate.sh, not here. Switch off: the old path, unchanged.
   FOUR=0
-  if [ "${WIZARD_FOUR_USERS:-1}" = 1 ] && { [ -f /etc/wizard-users/agents ] || [ "$(wos_mode "$WUSER")" = none ]; }; then
+  if [ "$WUSER" = wizard-apps ] && { [ -f "$USERS_DIR/agents" ] || { [ "${WIZARD_FOUR_USERS:-0}" = 1 ] && [ "$(wos_mode "$WUSER")" = none ]; }; }; then
     FOUR=1
     # scripts/four-users-root.sh: accounts, layout file, sudoers (no NOPASSWD:ALL; fixer wrapper), firewall, /proc
     # hidepid and the Tailscale socket; `finish` (after the apps account's phase, below) the Hermes home and helper.
@@ -1121,13 +1125,14 @@ if [ "$(id -u)" -eq 0 ] && [ "$MODE" != alongside ]; then
     bash "$FOUR_HELPER" prepare "$WUSER"
     rm -f "$SUDOERS_DIR/90-wizard-$WUSER"
     helper="$(mktemp)"; wizard_fetch "$(repo_raw scripts/prepare-named-user.sh)" "$helper"
-    WIZARD_RUNTIPI_VERSION="${WIZARD_RUNTIPI_VERSION:-v4.12.0}" bash "$helper" "$WUSER"; rm -f "$helper"   # Runtipi base, docker group, linger, TS operator
+    WIZARD_PREP_RUNTIPI_VERSION="${WIZARD_RUNTIPI_VERSION:-v4.12.0}" bash "$helper" "$WUSER"; rm -f "$helper"   # Runtipi base, docker group, linger, TS operator
   else
     echo "$WUSER ALL=(ALL) NOPASSWD:ALL" > "$SUDOERS_DIR/90-wizard-$WUSER"
     chmod 0440 "$SUDOERS_DIR/90-wizard-$WUSER"
   fi
   # Root's SSH keys also let you in as the wizard user.
-  WHOME="$(home_of "$WUSER")"   # a migrated box keeps /home/wizard for wizard-apps
+  WHOME="/home/$WUSER"
+  [ "$FOUR" = 1 ] && WHOME="$(home_of "$WUSER")"   # a migrated box keeps /home/wizard for wizard-apps
   if [ -s /root/.ssh/authorized_keys ] && [ ! -s "$WHOME/.ssh/authorized_keys" ]; then
     install -d -m 700 -o "$WUSER" -g "$WUSER" "$WHOME/.ssh"
     install -m 600 -o "$WUSER" -g "$WUSER" /root/.ssh/authorized_keys "$WHOME/.ssh/authorized_keys"

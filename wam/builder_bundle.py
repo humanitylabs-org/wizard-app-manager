@@ -103,7 +103,9 @@ def _sudo(args, **kw):
     except (OSError, subprocess.SubprocessError) as e:
         detail = getattr(e, 'stderr', b'') or b''
         detail = detail.decode(errors='replace') if isinstance(detail, bytes) else str(detail)
-        from . import root_files
+        from . import agent_user, root_files
+        if not agent_user.four_users_box():
+            raise PermissionError(f'{args[-1]} belongs to another user and sudo -n is unavailable: {detail.strip()[-200:] or e}')
         try:
             return root_files.run(args, **kw)
         except (OSError, subprocess.SubprocessError) as e2:

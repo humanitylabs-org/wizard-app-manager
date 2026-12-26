@@ -1,0 +1,185 @@
+"""Four users is opt-in and off by default.
+
+get.sh changes only with WIZARD_FOUR_USERS=1 (or on a box root already put in the layout), install.sh and wam only
+when the root-owned layout file exists. Without them every path is the one it was before: user `wizard`,
+`NOPASSWD:ALL`, plain `sudo`, uid 1000 for the agent, the same backup set.
+"""
+from __future__ import annotations
+
+import importlib
+import os
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from tests.test_get_sh_any_user import Box, _env_of
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def box(tmp_path):
+    return Box(tmp_path)
+
+
+def _users_dir(tmp_path: Path, agents=("wizard-private", "wizard-cloud", "wizard-fixer")) -> Path:
+    d = tmp_path / "etc-wizard-users"
+    d.mkdir(exist_ok=True)
+    (d / "agents").write_text("".join(a + "\n" for a in agents))
+    (d / "layout").write_text("APPS_USER=wizard-apps\nPRIVATE_USER=wizard-private\n")
+    return d
+
+
+# ------------------------------------------------------------------ get.sh, switch off (default)
+
+def test_default_root_install_is_unchanged(box, tmp_path):
+    """No switch: user `wizard`, NOPASSWD:ALL sudoers, no four-user helper fetched."""
+    p = box.run("root", WIZARD_USERS_DIR=str(tmp_path / "absent"))
+    assert p.returncode == 0, p.stdout + p.stderr
+    log = box.log.read_text()
+    assert "useradd -m -s /bin/bash wizard" in log and "wizard-apps" not in log
+    assert "four-users-root" not in log + p.stdout + p.stderr
+    assert (box.sudoers / "90-wizard-wizard").read_text() == "wizard ALL=(ALL) NOPASSWD:ALL\n"
+    assert box.handoff().startswith("sudo -iu wizard ")
+
+
+@pytest.mark.parametrize("value", ["", "0", "no"])
+def test_switch_values_other_than_1_are_off(box, tmp_path, value):
+    p = box.run("root", WIZARD_CHECK="1", WIZARD_FOUR_USERS=value, WIZARD_USERS_DIR=str(tmp_path / "absent"))
+    assert "fresh, as the wizard user" in p.stdout, p.stdout
+
+
+def test_check_without_switch_matches_stock_get_sh(box, tmp_path):
+    """The preflight of the patched get.sh without the switch says exactly what stock main's get.sh says."""
+    q = subprocess.run(["git", "show", "origin/main:get.sh"], cwd=REPO, capture_output=True, text=True)
+    if q.returncode or not q.stdout:
+        pytest.skip("no origin/main in this checkout (shallow CI clone)")
+    stock = tmp_path / "stock-get.sh"
+    stock.write_text(q.stdout)
+    a = box.run("root", WIZARD_CHECK="1", WIZARD_USERS_DIR=str(tmp_path / "absent"))
+    b = box.run("root", WIZARD_CHECK="1", script=stock)
+    assert a.returncode == b.returncode == 0
+    assert a.stdout == b.stdout
+    assert a.stderr == b.stderr
+
+
+def test_switch_on_does_not_convert_an_existing_single_user_box(box, tmp_path):
+    """WIZARD_FOUR_USERS=1 on a box that already has `wizard`: stays `wizard`, sudoers as before (migrate.sh's job)."""
+    box.add_user("wizard", 1000)
+    box.wos("wizard", "fresh")
+    p = box.run("root", WIZARD_FOUR_USERS="1", WIZARD_USERS_DIR=str(tmp_path / "absent"))
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert box.handoff().startswith("sudo -iu wizard ")
+    assert (box.sudoers / "90-wizard-wizard").read_text() == "wizard ALL=(ALL) NOPASSWD:ALL\n"
+    assert "four-users-root" not in box.log.read_text()
+
+
+# ------------------------------------------------------------------ get.sh, switch on / layout present
+
+def test_switch_on_plans_the_apps_account(box, tmp_path):
+    p = box.run("root", WIZARD_CHECK="1", WIZARD_FOUR_USERS="1", WIZARD_USERS_DIR=str(tmp_path / "absent"))
+    assert "fresh, as the wizard-apps user" in p.stdout, p.stdout
+
+
+def test_agent_accounts_are_not_existing_hermes_installs(box, tmp_path):
+    """On a four-user box each agent account has a ~/.hermes; a rerun must not stop at 'several Hermes installs'."""
+    d = _users_dir(tmp_path)
+    for i, u in enumerate(("wizard-apps", "wizard-private", "wizard-cloud", "wizard-fixer")):
+        box.add_user(u, 1000 + i)
+    for u in ("wizard-private", "wizard-cloud", "wizard-fixer"):
+        box.hermes(u)
+    box.wos("wizard-apps", "fresh")
+    on = box.run("root", WIZARD_CHECK="1", WIZARD_USERS_DIR=str(d))
+    assert "Hermes found:      none" in on.stdout, on.stdout
+    off = box.run("root", WIZARD_CHECK="1", WIZARD_USERS_DIR=str(tmp_path / "absent"))
+    assert "SEVERAL" in off.stdout, "without the layout file those homes still count, exactly as before"
+
+
+# ------------------------------------------------------------------ install.sh
+
+def _as_root_snippet() -> str:
+    text = (REPO / "install.sh").read_text()
+    start = text.index("FOUR_USERS=0;")
+    end = text.index("\n}\n", start) + 3
+    return text[start:end]
+
+
+@pytest.mark.parametrize("layout", [False, True])
+def test_install_sh_as_root_is_plain_sudo_without_the_layout(tmp_path, layout):
+    bin_ = tmp_path / "bin"; bin_.mkdir()
+    log = tmp_path / "log"
+    (bin_ / "sudo").write_text(f"#!/bin/sh\n[ \"$1\" = -n ] && exit 1\necho \"sudo $*\" >> {log}\n")
+    (bin_ / "docker").write_text(f"#!/bin/sh\necho \"docker $*\" >> {log}\necho runtipi-image\n")
+    for f in bin_.iterdir():
+        f.chmod(0o755)
+    d = _users_dir(tmp_path) if layout else tmp_path / "absent"
+    script = _as_root_snippet() + "\nRUNTIPI_ROOT=/x\nas_root chown 1:1 /x\n"
+    subprocess.run(["bash", "-c", script], env={"PATH": f"{bin_}:/usr/bin:/bin", "WIZARD_USERS_DIR": str(d)},
+                   check=not layout, capture_output=True, text=True)
+    out = log.read_text()
+    if layout:
+        assert "sudo chown" not in out and "docker run" in out   # no sudo on a four-user box: a root container
+    else:
+        assert out == "sudo chown 1:1 /x\n"
+
+
+# ------------------------------------------------------------------ wam
+
+def _reload(monkeypatch, layout: Path):
+    monkeypatch.setenv("WIZARD_USERS_LAYOUT", str(layout))
+    monkeypatch.delenv("WIZARD_AGENT_UID", raising=False)
+    from wam import agent_user
+    return importlib.reload(agent_user)
+
+
+def test_agent_user_is_stock_without_the_layout(monkeypatch, tmp_path):
+    au = _reload(monkeypatch, tmp_path / "absent")
+    assert not au.four_users_box() and not au.configured()
+    assert au.ids() == (1000, 1000) and au.user_arg() == "1000:1000" and au.block() is None
+    ovr = tmp_path / "rt" / "user-config" / "wizardapps" / "hermes-agent" / "docker-compose.yml"
+    ovr.parent.mkdir(parents=True)
+    ovr.write_text("services:\n  hermes-agent-engine:\n    environment:\n      A: '1'\n")
+    before = ovr.read_bytes()
+    assert au.sync_app(tmp_path / "rt", "wizardapps", "hermes-agent") is False
+    assert ovr.read_bytes() == before
+
+
+def test_agent_user_with_the_layout_writes_the_marked_block(monkeypatch, tmp_path):
+    import pwd
+    me = pwd.getpwuid(os.getuid()).pw_name
+    layout = tmp_path / "layout"
+    layout.write_text(f"PRIVATE_USER={me}\n")
+    au = _reload(monkeypatch, layout)
+    assert au.four_users_box() and au.ids() == (os.getuid(), os.getgid())
+    ovr = tmp_path / "rt" / "user-config" / "wizardapps" / "hermes-agent" / "docker-compose.yml"
+    assert au.sync_app(tmp_path / "rt", "wizardapps", "hermes-agent") is True
+    text = ovr.read_text()
+    assert au.MARK in text and f"HERMES_UID: '{os.getuid()}'" in text.replace('"', "'")
+    _reload(monkeypatch, tmp_path / "absent")
+
+
+def test_backup_set_is_unchanged_without_the_layout(monkeypatch, tmp_path):
+    _reload(monkeypatch, tmp_path / "absent")
+    from wam.backup import box
+    box = importlib.reload(box)
+    assert "runtipi-cli-key" not in box.PER_MACHINE
+
+
+def test_builder_bundle_keeps_its_old_error_without_the_layout(monkeypatch, tmp_path):
+    _reload(monkeypatch, tmp_path / "absent")
+    from wam import builder_bundle, root_files
+    called = []
+    monkeypatch.setattr(root_files, "run", lambda *a, **k: called.append(a))
+    monkeypatch.setattr(builder_bundle.subprocess, "run",
+                        lambda *a, **k: (_ for _ in ()).throw(subprocess.CalledProcessError(1, a[0], b"", b"no sudo")))
+    with pytest.raises(PermissionError, match=r"belongs to another user and sudo -n is unavailable"):
+        builder_bundle._sudo(["cat", "/nope/config.yaml"])
+    assert not called
+
+
+def test_no_four_user_default_on_anywhere():
+    """Guard: the switch must never default to on."""
+    for f in ("get.sh", "install.sh"):
+        assert not re.search(r"WIZARD_FOUR_USERS:-1", (REPO / f).read_text()), f
