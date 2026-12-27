@@ -132,6 +132,36 @@ def test_activate_waits_for_the_host_gateway_and_resumes_what_ran(box, monkeypat
     assert jobs(box.agent) == {"j1": "scheduled", "j2": "paused"}
 
 
+def _crashed_agent(box) -> None:
+    """The container agent's database as a killed engine leaves it: its last rows only in the -wal beside it."""
+    db = sqlite3.connect(box.agent / "state.db")
+    db.execute("pragma journal_mode=wal")
+    db.execute("pragma wal_autocheckpoint=0")
+    db.execute("create table only_here(x)")
+    db.executemany("insert into only_here values (?)", [("y" * 3000,)] * 50)
+    db.commit()
+    kept = {n: (box.agent / n).read_bytes() for n in ("state.db", "state.db-wal", "state.db-shm")}
+    db.close()
+    for n, b in kept.items():
+        (box.agent / n).write_bytes(b)
+
+
+def _healthy(home: Path) -> list:
+    with contextlib.closing(sqlite3.connect(home / "state.db")) as db:
+        assert db.execute("pragma integrity_check").fetchone()[0] == "ok"
+        return sorted(r[0] for r in db.execute("select name from sqlite_master where type='table'"))
+
+
+def test_a_database_never_meets_the_write_ahead_log_of_the_other_agent(box):
+    """Left beside the moved state.db, the old agent's log was replayed into it: "malformed database schema"."""
+    _crashed_agent(box)
+    assert run(box, "move-agent", "--yes")[0] == 0
+    assert _healthy(box.agent) == ["sessions"] and sessions(box.agent) == "sessions of host"
+    _crashed_agent(box)                                   # now the moved agent dies the same way
+    assert run(box, "undo")[0] == 0
+    assert _healthy(box.agent) == ["only_here", "sessions"] and sessions(box.agent) == "sessions of newmain"
+
+
 def _big(p: Path, size: int) -> None:
     p.parent.mkdir(parents=True, exist_ok=True)
     with open(p, "wb") as f:

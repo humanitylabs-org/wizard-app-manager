@@ -54,7 +54,8 @@ def test_movable_entries_keep_machine_parts_in_place(tmp_path):
                 "memories/M.md", "state.db-shm"):
         (h / rel).parent.mkdir(parents=True, exist_ok=True)
         (h / rel).write_text("x")
-    assert agents.movable_entries(h) == ["config.yaml", "memories", "plugins/mine"]
+    # a database's -shm/-wal moves with its database, never stays for the next one (#1853)
+    assert agents.movable_entries(h) == ["config.yaml", "memories", "plugins/mine", "state.db-shm"]
 
 
 def test_active_record_reads_only_what_was_on():

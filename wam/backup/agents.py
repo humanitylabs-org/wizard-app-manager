@@ -32,6 +32,7 @@ KEEP_DIRS = ("bin", "logs", "runtime", "cache", "audio_cache", "image_cache", ".
              "plugins/wizard-product", "backups", "node_modules", "node", "hermes-agent", ".venv", "venv")
 KEEP_RE = re.compile(r"(\.lock$|\.pid$|-wal$|-shm$|\.bak$|^state\.db\.|^\.update_check$|^models_dev_cache"
                      r"|^\.skills_prompt_snapshot\.json$|^gateway_state\.json$|(^|/)\.DS_Store$)")
+SQLITE_SIDECAR = re.compile(r"\.db-(wal|shm)$")
 WIZARD_ENV = re.compile(r"^\s*(export\s+)?(API_SERVER_[A-Z_]*|WIZARD_[A-Z0-9_]*|HERMES_DASHBOARD[A-Z_]*)\s*=")
 WIZARD_PLUGINS = ("wizard-os", "wizard-product")
 
@@ -114,7 +115,9 @@ def movable_entries(home: Path) -> list[str]:
             return
         for n in names:
             rel = f"{prefix}{n}"
-            if keep_in_place(rel):
+            # A database's -wal/-shm is per-machine for a backup, but it goes wherever its database goes: left behind,
+            # it is replayed into the database put there next and destroys it (#1853).
+            if keep_in_place(rel) and not SQLITE_SIDECAR.search(rel):
                 continue
             if _keep_parent(rel) and (d / n).is_dir() and not (d / n).is_symlink():
                 walk(d / n, rel + "/")
