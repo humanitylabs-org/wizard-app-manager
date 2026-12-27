@@ -20,6 +20,7 @@ import json
 import os
 import re
 import secrets
+from contextlib import contextmanager
 from pathlib import Path
 
 NAME = "agent connections: gateway holds a key for every app with tools"
@@ -253,12 +254,19 @@ def _save_state(home: Path, managed: set[str]) -> None:
 def sync(reg: dict, home: Path, runtipi_root: Path, files=None, mint=lambda: secrets.token_hex(32)) -> dict:
     """One sync at a time per box: registry writers run concurrently (installer, API, network watcher), and two
     first-time syncs must not mint different keys for one app (Codex on #546). See `_sync`."""
+    with locked(home):
+        return _sync(reg, home, runtipi_root, files, mint)
+
+
+@contextmanager
+def locked(home: Path):
+    """One writer of the gateway file at a time (sync, and the owner door's key in app_checks.py)."""
     import fcntl
     Path(home).mkdir(parents=True, exist_ok=True)
     fd = os.open(Path(home) / (STATE + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
-        return _sync(reg, home, runtipi_root, files, mint)
+        yield
     finally:
         os.close(fd)
 
