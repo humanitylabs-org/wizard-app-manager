@@ -174,6 +174,35 @@ def test_undo_puts_back_the_wiring_of_an_app_outside_the_backup(world):
     assert code == 0 and rep["digest_match"], rep
 
 
+def _override(root, app_id, link):
+    path = root / "user-config" / "wizardapps" / app_id / "docker-compose.yml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("# mine\nservices:\n  web:\n    environment:\n      A: '1'\n")
+    network.write_overlay(path, {"services": {"web": {link: None}},
+                                 "networks": {link: {"name": link, "external": True}}})
+    return path
+
+
+def test_an_app_the_import_installs_does_not_ask_for_the_old_boxs_networks(world, monkeypatch):
+    """They don't exist here, and the watch that would make them waits for the import: the install would fail."""
+    old, new = world["old"].box().runtipi_root, world["new"].box().runtipi_root
+    _override(old, "notes-app", "wizard-link-notes-app--old")
+    _override(old, "files-app", "wizard-link-files-app--old")
+    here = _override(new, "files-app", "wizard-link-files-app--here")
+    before, installed, install = here.read_text(), {}, type(world["new"].rt).install
+
+    def look(rt, urn, form=None):
+        path = new / "user-config" / "wizardapps" / urn.split(":")[0] / "docker-compose.yml"
+        installed[urn] = path.read_text() if path.is_file() else None
+        return install(rt, urn, form)
+    monkeypatch.setattr(type(world["new"].rt), "install", look)
+    _import(world)
+    want = "# mine\nservices:\n  web:\n    environment:\n      A: '1'\n"
+    assert installed["notes-app:wizardapps"] == want
+    assert (new / "user-config/wizardapps/notes-app/docker-compose.yml").read_text() == want
+    assert here.read_text() == before       # an app this box had keeps its own wiring
+
+
 def test_a_real_mismatch_names_the_apps(world, monkeypatch, capsys):
     from wam.backup import cli as bcli
     _import(world)

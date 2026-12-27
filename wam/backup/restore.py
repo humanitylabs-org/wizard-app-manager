@@ -723,10 +723,12 @@ def _path_rewrite(box: Box, m: dict) -> list[tuple[str, str]]:
     return sorted(pairs, key=lambda p: -len(p[0]))
 
 
-def _put_back(box: Box, urn: str, archive: Path, parts=APP_ROOTS, rewrite=(), *, data_only=False) -> dict:
+def _put_back(box: Box, urn: str, archive: Path, parts=APP_ROOTS, rewrite=(), *, data_only=False,
+              keep_networks=True) -> dict:
     store, app_id = urn.split(":")[1], urn.split(":")[0]
     try:
-        return box.appdata.restore(store, app_id, archive, parts=parts, rewrite=rewrite, data_only=data_only)
+        return box.appdata.restore(store, app_id, archive, parts=parts, rewrite=rewrite, data_only=data_only,
+                                   keep_networks=keep_networks)
     except AppDataError as e:
         raise RestoreError(str(e)) from None
 
@@ -806,7 +808,7 @@ def _install_app(box: Box, r: _Restore, rec: dict) -> str:
     if arch.is_file():
         # the bundle's user-config/ goes in first: Runtipi's install starts the app with its compose override (an
         # extra agent's home mount, say); without it the first start creates folders at the package's defaults
-        _put_back(box, urn, arch, ("user-config",), _path_rewrite(box, r.journal["manifest"]))
+        _put_back(box, urn, arch, ("user-config",), _path_rewrite(box, r.journal["manifest"]), keep_networks=False)
     rt = box.runtipi_root
     fresh = not any((rt / part / store / app_id).exists() for part in ("app-data", "apps"))
     try:
@@ -1025,7 +1027,7 @@ def _apply(box: Box, r: _Restore, p: dict, current_agents: list[Agent], hold: re
             parts = [x for x in APP_ROOTS if x != "app" and not (x == "user-config" and a["urn"] in installed)]
             _stop_app(box, a["urn"])
             log(f"app {a['id']}: putting its data back")
-            got = _put_back(box, a["urn"], arch, parts, _path_rewrite(box, m))
+            got = _put_back(box, a["urn"], arch, parts, _path_rewrite(box, m), keep_networks=False)
             r.step(kind="app_restored", urn=a["urn"], entries=got["entries"], volumes=got["volumes"])
             arch.unlink(missing_ok=True)
 
