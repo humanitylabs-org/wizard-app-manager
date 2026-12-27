@@ -250,7 +250,9 @@ def test_activate_refuses_while_the_original_host_gateway_runs_on_this_box(tmp_p
     (hermes / "config.yaml").write_text("{}")
     b = SimpleNamespace(home=home, env={"HOME": str(tmp_path)}, mode=lambda: "full")
     manifest = {"name": capture.box_name(b), "source": {"mode": "alongside", "paths": {"wizard_home": str(home)}}}
-    gateway = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "hermes", "gateway", "run"])
+    gateway = subprocess.Popen([sys.executable, "-c", "import time; print(flush=True); time.sleep(60)",
+                                "hermes", "gateway", "run"], stdout=subprocess.PIPE)
+    gateway.stdout.readline()   # it runs: right after the exec its command line can still read as empty
     try:
         (hermes / "gateway.pid").write_text(json.dumps({"pid": gateway.pid}))
         assert restore._original_gateway(b, manifest) == str(hermes)
@@ -263,7 +265,7 @@ def test_activate_refuses_while_the_original_host_gateway_runs_on_this_box(tmp_p
             restore.activate.__wrapped__(b, True)
     finally:
         gateway.kill()
-        gateway.wait()
+        gateway.communicate()
     assert restore._original_gateway(b, manifest) is None   # stopped: the pid file alone doesn't block
 
 
