@@ -1494,6 +1494,27 @@ def _walk_back(held: Path) -> list[str]:
 
 # ---------------------------------------------------------------- activate
 
+def _original_gateway(box: Box, manifest: dict) -> str | None:
+    """The host Hermes home this restore's main agent came from, when it is on this very box (alongside -> standard,
+    #1839) and its gateway still runs. A Hermes that has nothing to do with the restore is never named."""
+    from .box import host_main_agent_home
+    from .capture import box_name
+    src = manifest.get("source") or {}
+    if src.get("mode") != "alongside" or box.mode() == "alongside" or manifest.get("name") != box_name(box) \
+            or (src.get("paths") or {}).get("wizard_home") != str(box.home):
+        return None
+    home = host_main_agent_home(box.env)
+    if not home:
+        return None
+    try:
+        raw = Path(home, "gateway.pid").read_text().strip()
+        pid = int(json.loads(raw)["pid"]) if raw.startswith("{") else int(raw)
+        cmd = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except (OSError, ValueError, KeyError, TypeError):
+        return None   # no pid file, or a process that is gone
+    return home if b"hermes" in cmd and b"gateway" in cmd else None
+
+
 @datafs.with_access
 def activate(box: Box, old_is_off: bool) -> dict:
     if not old_is_off:
@@ -1504,6 +1525,12 @@ def activate(box: Box, old_is_off: bool) -> dict:
         raise RestoreError(f"the last restore is {j.get('status')}; nothing to activate")
     if j.get("activated_at"):
         raise RestoreError("this restore was already activated")
+    original = _original_gateway(box, j.get("manifest") or {})
+    if original:
+        raise RestoreError(f"the Hermes this Wizard was moved from still runs on this same server ({original}): two "
+                           "gateways would answer and run every job twice. Run `wizard unlink`, `hermes gateway stop` "
+                           "and `hermes gateway uninstall` (so it stays off after a reboot; its files are kept), then "
+                           "`wam backup activate --old-is-off` again")
     _one_agent_service(_here_apps(box, box.installed(), (j.get("manifest") or {}).get("apps", [])))
     active = (j.get("manifest") or {}).get("active") or {}
     out = {"ok": True, "stamp": j["stamp"], "agents": {}, "schedule": False, "notes": []}

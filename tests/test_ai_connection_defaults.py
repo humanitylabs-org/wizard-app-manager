@@ -220,7 +220,7 @@ def test_alongside_cmd_schedules_the_claude_app_update(alongside_box, monkeypatc
     assert restarted == [("restart", "wizard-claude:wizardapps")] and out["recreated"] == {"wizard-claude": "recreated"}
     assert "wizard-claude" not in out.get("next", "")
     off = cli.alongside_cmd(c, False, True, None, None)
-    assert "wizard-claude" in off["overrides_removed"] and "wam app update wizard-claude" in off["next"]
+    assert "wizard-claude" in off["overrides_removed"] and off["restarted"] == ["wizard-claude"]   # back on its volume
 
 
 # ---------------------------------------------------------------- #1645: every app on the shared login follows it

@@ -478,7 +478,9 @@ fi
 # 3) Fill every empty parking spot (shell, agent service, agent, files, ...) with its default app from the index.
 #    Spots with no published default yet are skipped. WAM_NO_BOOTSTRAP=1 installs the App Manager only.
 if [ "${WAM_NO_BOOTSTRAP:-0}" != "1" ] && [ "$healthy" = 1 ]; then
-  if boot="$("$HOME/.local/bin/wam" bootstrap)"; then
+  # It exits 1 when an app in its result failed (#1839); the result then says which, so only no result is a failed run.
+  boot="$("$HOME/.local/bin/wam" bootstrap)" || true
+  if [ -n "$boot" ]; then
     # The apps in the shell / agent-service spots are the only way to use WizardOS: if one of them failed the
     # install failed. Any other default app that failed leaves a usable box (degraded). Line 1 = failed core apps,
     # line 2 = the rest; bootstrap only installs the defaults named in wam/defaults.json.
