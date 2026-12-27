@@ -73,7 +73,7 @@ def _files(home: Path, root: Path):
 
 
 def door_key(home: Path, root: Path, mint: bool = False, files=None) -> str:
-    """The door key, or "" when there is none (or its file can't be used). `mint` makes it when missing."""
+    """The door key, or "" when there is none (or its file can't be used). `mint` makes it when missing, or puts the file's mode right."""
     os_home, reach = _files(home, root)
     if os_home is None:
         return ""
@@ -88,17 +88,16 @@ def door_key(home: Path, root: Path, mint: bool = False, files=None) -> str:
         key = doc.get(FIELD)
         return doc, key if isinstance(key, str) and KEY.fullmatch(key) else ""
     try:
-        doc, key = read()
-        if key or not mint:
-            return key
+        if not mint:
+            return read()[1]
         with gateway_keys.locked(home):     # gateway_keys.sync rewrites the same file
             doc, key = read()
-            if key:
+            st, had = reach.stat(os_home), reach.stat(gw)
+            if st is None or (key and had == (0o600, st[1], had[2])):
                 return key
-            st = reach.stat(os_home)
-            if st is None:
-                return ""
-            key = secrets.token_hex(32)
+            # No key yet, or the Agent Service ignores the file: Runtipi opens up the modes in an app's data folder
+            # when it restarts the app, and the Service reads this file only as its own and 0600.
+            key = key or secrets.token_hex(32)
             reach.write(gw, gateway_keys._dump({"outgoing": {}, **doc, FIELD: key}), 0o600, st[1], st[2])
             return key
     except (OSError, ValueError, RuntimeError):
@@ -116,7 +115,7 @@ def forward(c, body: bytes, origin: str | None = None, post=_post, files=None) -
         return 503, {"error": "service_unreachable", "message": "Wizard's Agent Service isn't answering"}
     code, out = post(origin, body, door_key(home, root, files=files), home)
     if code == 403 and out.get("error") == "owner_door_required":
-        # No key yet: only a Service with the owner's switch on answers this (404 with it off).
+        # No key yet, or one the Service can't use: only a Service with the owner's switch on answers this (404 off).
         key = door_key(home, root, mint=True, files=files)
         if not key:
             return 503, {"error": "no_owner_door", "message": "App checks can't be approved on this Wizard yet"}

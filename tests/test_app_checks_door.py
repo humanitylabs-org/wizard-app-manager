@@ -1,6 +1,7 @@
 """wizard-agent-service#1035: scheduled app checks are approved only by the owner's own device, through the Store
 listener, which adds a key the Agent Service checks. Real HTTP on both sides."""
 import json
+import stat
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -23,7 +24,8 @@ class Service:
 
             def do_POST(self):  # noqa: N802
                 body = self.rfile.read(int(self.headers["Content-Length"]))
-                key = json.loads(gw.read_text()).get("owner_door") if gw.is_file() else None
+                usable = gw.is_file() and stat.S_IMODE(gw.stat().st_mode) == 0o600   # agent-bridge.mjs createGatewayGrants
+                key = json.loads(gw.read_text()).get("owner_door") if usable else None
                 outer.seen.append((self.path, self.headers.get(app_checks.HEADER), self.headers.get("Origin"), body))
                 code, out = (404, {"error": "not_found"}) if not outer.on else \
                     (200, {"checks": []}) if key and self.headers.get(app_checks.HEADER) == key else (403, {"error": "owner_door_required"})
@@ -100,6 +102,18 @@ def test_the_gateway_key_sync_keeps_the_door_key(monkeypatch, tmp_path):
         reg = {"apps": [{"id": "wizard-agent-service", "urn": "wizard-agent-service:wizardapps"}]}
         gateway_keys.sync(reg, tmp_path, cli.GatewayStoreHandler.cfg.runtipi_root, files=files)
         assert json.loads(gw.read_text())["owner_door"] == key
+    finally:
+        srv.shutdown()
+
+
+def test_a_key_file_opened_up_by_a_restart_is_put_right_with_the_same_key(monkeypatch, tmp_path):
+    srv, service, gw, files = _box(monkeypatch, tmp_path)
+    try:
+        assert _post(srv, "/_app-checks", GW, {"op": "list"})[0] == 200
+        key = json.loads(gw.read_text())["owner_door"]
+        gw.chmod(0o777)
+        assert _post(srv, "/_app-checks", GW, {"op": "list"})[0] == 200
+        assert json.loads(gw.read_text())["owner_door"] == key and stat.S_IMODE(gw.stat().st_mode) == 0o600
     finally:
         srv.shutdown()
 
