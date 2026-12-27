@@ -53,6 +53,7 @@ ROLES = ("service", "bundle")   # the apps that run an Agent Service (alongside.
 SOCKET_MOUNT = "/run/wizard-agent-runtime"
 TOKEN_MOUNT = "/run/wizard-agent-runtime-token"
 KEEP_RELEASES = 3
+UNIT_PATH = ("/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin")   # systemd's own default
 _SAFE = re.compile(r"^/[A-Za-z0-9._/@+-]+$")
 AGENT_APP = "hermes-agent"       # the main agent's app; its home folder is mounted at /opt/data in its container
 AGENT_HOME_MOUNT = "/opt/data"
@@ -255,10 +256,19 @@ def agents_dir(runtipi_root: Path, store: str, app_id: str) -> Path:
     return Path(runtipi_root) / "app-data" / store / app_id / "data" / "wizard-os" / "agents"
 
 
+def docker_dir() -> str | None:
+    """The folder of the docker CLI this install uses. Rootless Docker's own installer (get.docker.com/rootless) puts it
+    only in ~/bin, which is on the owner's shell PATH but never on a systemd user unit's."""
+    found = shutil.which("docker")
+    if not found and os.access(own := Path.home() / "bin/docker", os.X_OK):
+        found = str(own)
+    return os.path.dirname(os.path.abspath(found)) if found else None
+
+
 def unit_text(p: dict, python: str, wam_dir: Path, agents: Path, runtipi_root: Path, tinfoil_volume: str = "",
-              tinfoil_file: Path | None = None, rootless: bool = False) -> str:
+              tinfoil_file: Path | None = None, rootless: bool = False, docker_bin: str | None = None) -> str:
     for v in (python, str(wam_dir), str(agents), str(runtipi_root), str(p["token"]), str(p["socket"]), str(p["current"]),
-              *([str(tinfoil_file)] if tinfoil_file else [])):
+              *([str(tinfoil_file)] if tinfoil_file else []), *([docker_bin] if docker_bin else [])):
         if not _SAFE.fullmatch(v):
             raise ValueError(f"path {v!r} has characters a unit file can't carry safely")
     current, token, sock = p["current"], p["token"], p["socket"]
@@ -272,6 +282,8 @@ def unit_text(p: dict, python: str, wam_dir: Path, agents: Path, runtipi_root: P
         enter = " ".join(userns_exec('"$$(cat %t/docker.pid)"'))
         start = f"/bin/sh -c 'exec {enter} {start}'"
         env = "Environment=DOCKER_HOST=unix://%t/docker.sock\n"
+    if docker_bin and docker_bin not in UNIT_PATH:   # the helper runs plain `docker` (#1866)
+        env += f"Environment=PATH={':'.join((docker_bin, *UNIT_PATH))}\n"
     return f"""{MARKER}
 # The agent runtime helper (wizard-agent-service ops/agent-runtime): creates and runs agent containers for the
 # Agent Service, which reaches it only through the Unix socket below (mounted into its container).
@@ -498,7 +510,7 @@ def install(wizard_home: Path, runtipi_root: Path, app_ids, store: str = "wizard
         text = unit_text(p, sys.executable, Path(__file__).resolve().parents[1], agents_dir(runtipi_root, store, app_id), Path(runtipi_root),
                          TINFOIL_VOLUME if supports_tinfoil_volume(p["current"]) else "",
                          tinfoil_key_file(runtipi_root, store) if supports_tinfoil_json(p["current"]) else None,
-                         rootless=rootless)
+                         rootless=rootless, docker_bin=docker_dir())
     except (ValueError, OSError) as e:
         return done("failed", app=app_id, commit=commit, reason=str(e)[:300])
     p["units"].mkdir(parents=True, exist_ok=True)
