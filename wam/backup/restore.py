@@ -284,6 +284,18 @@ def _data_missing(a: dict, stage: Path | None) -> dict:
     return {**a, "data": "missing", "data_missing": reason or "its backup ran out of time"}
 
 
+def _active_from_archives(m: dict, stage: Path) -> dict:
+    """The manifest's `active` record. Scheduled backups made before #1854 say nothing was on in any agent: an agent
+    with an empty record gets the one its staged archive shows (also empty when really nothing was on)."""
+    active = m.get("active") or {}
+    agents = dict(active.get("agents") or {})
+    for a in m.get("agents") or []:
+        got = agents.get(a["id"]) or {}
+        if not got.get("messaging") and not got.get("cron"):
+            agents[a["id"]] = agentlib.active_from_zip(stage / "agents" / a["id"] / "hermes-backup.zip")
+    return {**active, "agents": agents}
+
+
 def plan(box: Box, m: dict, probe: bool = True, stage: Path | None = None) -> dict:
     """What a restore of manifest `m` does on this box. An app whose backup is newer than this box's release is
     `refused` (wizard-os#91): not installed, its data not put back, this box's copy left as it is."""
@@ -572,7 +584,8 @@ def import_bundle(box: Box, path: Path, keys: fmt.Keys | None, *, yes: bool = Fa
     # every later step (plan, apply, provider mappings) reads the journal's manifest: an app whose archive ran out of
     # time during the backup (#1567) is "missing" there too, never an archive that isn't in the bundle
     m = r.journal["manifest"] = {**r.journal["manifest"], "apps": [
-        _data_missing(a, r.root / "stage") for a in r.journal["manifest"].get("apps") or []]}
+        _data_missing(a, r.root / "stage") for a in r.journal["manifest"].get("apps") or []],
+        "active": _active_from_archives(r.journal["manifest"], r.root / "stage")}
     try:
         p = plan(box, m, stage=r.root / "stage")
         _space_after_stage(box, r, p)
