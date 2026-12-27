@@ -126,6 +126,33 @@ def _can_clone(files: list[Path], folder: Path) -> bool:
         probe.unlink(missing_ok=True)
 
 
+def _sized(keep: list, left: list, named: dict, dbs) -> list:
+    """[(rel, member, its file | None, its database's stream name | None, bytes)] of what is still there to copy."""
+    out = []
+    for rel, i, path in keep:
+        db = named[i.filename][1] if i.filename in named else None
+        if db:
+            got = dbs.sizes.get(db)
+            if got == "gone":
+                continue                   # deleted since it was listed: nothing to keep
+            if not isinstance(got, dict):
+                raise RestoreError(f"no readable copy of the host Hermes' {rel}; nothing was changed")
+            size = int(got["size"])
+        elif path is not None:
+            try:
+                st = os.lstat(path)
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(st.st_mode):
+                left.append(rel)
+                continue
+            size = st.st_size
+        else:
+            size = i.file_size
+        out.append((rel, i, path, db, size))
+    return out
+
+
 def _copy_in(box: Box, src: Agent, stage: Path, work: Path) -> dict:
     """List the host Hermes with its own `hermes backup`, check the room its copy really takes, then copy."""
     archive = work / "agent.zip"
@@ -143,28 +170,7 @@ def _copy_in(box: Box, src: Agent, stage: Path, work: Path) -> dict:
             named = capture._deferred_dbs(src, [i for _, i, _ in keep])
             if named:
                 dbs = box.runner.stream_dbs(src, list(named.values()), work)
-            sized = []                     # (rel, member, file | None, database name | None, bytes)
-            for rel, i, path in keep:
-                db = named[i.filename][1] if i.filename in named else None
-                if db:
-                    got = dbs.sizes.get(db)
-                    if got == "gone":
-                        continue           # deleted since it was listed: nothing to keep
-                    if not isinstance(got, dict):
-                        raise RestoreError(f"no readable copy of the host Hermes' {rel}; nothing was changed")
-                    size = int(got["size"])
-                elif path is not None:
-                    try:
-                        st = os.lstat(path)
-                    except FileNotFoundError:
-                        continue
-                    if not stat.S_ISREG(st.st_mode):
-                        left.append(rel)
-                        continue
-                    size = st.st_size
-                else:
-                    size = i.file_size
-                sized.append((rel, i, path, db, size))
+            sized = _sized(keep, left, named, dbs)
             shared = _can_clone([p for _, _, p, _, n in sized if p is not None and n], stage)
             total = sum(n for *_, n in sized)
             writes = sum(n for _, _, p, _, n in sized if p is None or not shared) + 4096 * len(sized)
