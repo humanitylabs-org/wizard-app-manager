@@ -428,17 +428,25 @@ def test_a_repair_that_fails_never_fails_the_restart(box, monkeypatch, capsys):
     assert "not private yet" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("stock,busy,after", [
-    ("1", False, (0o700, 0o600)),
-    ("0", False, (0o777, 0o777)),    # the App Manager fork keeps the folder private itself
-    ("1", True, (0o777, 0o777)),     # hands off while the way back from stock swaps folders
-])
-def test_the_connections_poll_repairs_a_restart_wam_did_not_run(box, monkeypatch, stock, busy, after):
-    from wam import connections, stock_grants, stock_move
+def test_the_serve_watch_repairs_a_restart_wam_did_not_run(box, monkeypatch):
+    from wam import stock_move
     files = opened(box)
-    monkeypatch.setenv("WIZARD_STOCK_RUNTIPI", stock)
     monkeypatch.setattr(gateway_keys, "RuntipiFiles", lambda root: files)
-    monkeypatch.setattr(stock_grants, "tick", lambda *a: None)
-    monkeypatch.setattr(stock_move, "busy", lambda home: busy)
-    connections.stock_tick(SimpleNamespace(home=box.home, runtipi_root=box.runtipi_root), None)
-    assert modes(box) == after
+    c = SimpleNamespace(home=box.home, runtipi_root=box.runtipi_root)
+    monkeypatch.setattr(stock_move, "busy", lambda home: True)     # the way back from stock swaps folders: hands off
+    assert gateway_keys.watch_step(c) == gateway_keys.WATCH_EVERY_S and modes(box) == (0o777, 0o777)
+    monkeypatch.setattr(stock_move, "busy", lambda home: False)
+    assert gateway_keys.watch_step(c) == gateway_keys.WATCH_EVERY_S and modes(box) == (0o700, 0o600)
+
+
+def test_the_serve_watch_survives_a_failed_repair_and_waits_longer(box, capsys):
+    opened(box)   # conftest's RuntipiFiles raises
+    c = SimpleNamespace(home=box.home, runtipi_root=box.runtipi_root)
+    assert gateway_keys.watch_step(c) == gateway_keys.WATCH_RETRY_S
+    assert "still open" in capsys.readouterr().err
+
+
+def test_wam_serve_starts_the_watch():
+    src = open(cli.__file__).read()
+    serve = src[src.index('elif args.cmd == "serve":'):]
+    assert "gateway_keys.start_watch(c)" in serve[:serve.index("srv.serve_forever()")]

@@ -132,17 +132,11 @@ def deliver(c, rt, state: dict | None, send=None, now=None) -> list[str]:
 
 def stock_tick(c, rt) -> None:
     """Stock Runtipi (wizard-os#822): no App Manager reconciles the grants when an app is installed, removed or asks
-    for a connection at runtime, so this poll does (cheap file stamps; a full reconcile only on a change). It also
-    makes the gateway's key file private again after Runtipi opened it, whoever restarted the Agent Service (#1832)."""
+    for a connection at runtime, so this poll does (cheap file stamps; a full reconcile only on a change)."""
     from . import stock_runtipi
     if not stock_runtipi.on(getattr(c, "home", None)):
         return
-    from . import gateway_keys, stock_grants, stock_move
-    try:
-        if not stock_move.busy(c.home) and gateway_keys.keep_private(c.home, c.runtipi_root):
-            print("connections: the Agent Service's key file was open to everyone; private again", flush=True)
-    except Exception as e:  # noqa: BLE001 - tried again on the next poll
-        print(f"connections: the Agent Service's key file is still open ({str(e)[:160]})", file=sys.stderr, flush=True)
+    from . import stock_grants
     try:
         stock_grants.tick(c.runtipi_root, rt, c.home)
     except Exception as e:  # noqa: BLE001 - tried again on the next poll

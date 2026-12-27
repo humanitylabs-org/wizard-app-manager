@@ -21,6 +21,9 @@ import os
 import re
 import secrets
 import stat
+import sys
+import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -273,6 +276,30 @@ def keep_private(home: Path, runtipi_root: Path, files=None) -> bool:
                 files.write(gw, raw, 0o600, uid, gid)
             return True
     return False
+
+
+WATCH_EVERY_S = 0.5      # Runtipi opens the file, stops the Service, starts it: be done before it reads its keys again
+WATCH_RETRY_S = 5.0
+
+
+def watch_step(c) -> float:
+    """One look of the watch below. Returns the seconds until the next one."""
+    from . import stock_move
+    try:
+        if not stock_move.busy(c.home) and keep_private(c.home, c.runtipi_root):
+            print("gateway keys: the Agent Service's key file was open to everyone; private again", flush=True)
+        return WATCH_EVERY_S
+    except Exception as e:  # noqa: BLE001 - keep watching
+        print(f"gateway keys: the Agent Service's key file is still open ({str(e)[:160]})", file=sys.stderr, flush=True)
+        return WATCH_RETRY_S
+
+
+def start_watch(c) -> None:
+    """`wam serve`: the key file stays private whoever restarts the Agent Service (Runtipi's own page too, #1832)."""
+    def loop():
+        while True:
+            time.sleep(watch_step(c))
+    threading.Thread(target=loop, name="gateway-keys-watch", daemon=True).start()
 
 
 def _opened(gw: Path) -> bool:
