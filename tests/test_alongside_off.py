@@ -42,7 +42,8 @@ def box(tmp_path, monkeypatch):
             (root / d / STORE / app).mkdir(parents=True)
         (root / "apps" / STORE / app / "docker-compose.yml").write_text(
             f"services:\n  {app}:\n    image: {IMAGE}\n    user: 1000:1000\n")
-        (root / "user-config" / STORE / app / "docker-compose.yml").write_text(f"services:\n  {app}:\n    user: '0:1000'\n")
+        (root / "user-config" / STORE / app / "docker-compose.yml").write_text(
+            f"services:\n  {app}:\n    user: '0:1000'\n")
     (root / "app-data" / STORE / AS / "data" / "state").mkdir(parents=True)
     (root / "media" / "Inbox").mkdir(parents=True)
     alongside.save(home, {"mode": "alongside", "shell": {}, "agent": {
@@ -92,7 +93,8 @@ def test_rootless_state_goes_back_to_the_recipe_user_between_stop_and_start(box)
         assert argv[argv.index("--user") + 1] == "0:0" and IMAGE in argv
     assert out["restarted"] == [AS, UX] and "errors" not in out
     assert out["next"] == "wam bootstrap"
-    assert json.loads((box.home / "release.json").read_text()) == {"release": "0.3.1", "mode": "fresh", "status": "pinned"}
+    receipt = json.loads((box.home / "release.json").read_text())
+    assert receipt == {"release": "0.3.1", "mode": "fresh", "status": "pinned"}
     assert alongside.load(box.home) is None and record(box) == {"apps": {}, "media": None, "agent_key": True}
 
 

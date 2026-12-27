@@ -159,7 +159,7 @@ def _give(folders: list[Path], part: dict, images: list[str], what: str) -> bool
 
 def give_app(runtipi_root: Path, store: str, app_id: str, part: dict, images: list[str]) -> bool:
     base = Path(runtipi_root) / "app-data" / store / app_id
-    return bool(part) and _give([base / d for d in APP_DIRS], part, images, f"could not hand {app_id} its saved data back")
+    return _give([base / d for d in APP_DIRS], part, images, f"could not hand {app_id} its saved data back")
 
 
 def give_media(runtipi_root: Path, part: dict, images: list[str]) -> bool:
