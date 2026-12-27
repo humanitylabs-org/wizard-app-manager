@@ -7,7 +7,7 @@ import tarfile
 import pytest
 
 from test_backup_flow import _cli, _export, isolated, world  # noqa: F401 (fixtures)
-from wam.backup import restore
+from wam.backup import restore, undo_again
 from wam.backup.appdata import AppData, AppDataError
 
 FILES, NOTES = "files-app:wizardapps", "notes-app:wizardapps"
@@ -241,3 +241,27 @@ def test_an_app_installed_again_since_keeps_its_data(world, monkeypatch):
     res = box.finished()
     assert (data / "kept.txt").read_text() == "edited since" and NOTES in box.new.rt.apps
     assert any("left as they are" in n for n in res["notes"])
+
+
+def test_the_kept_copy_has_every_volume_the_undo_copy_brings_back(world, monkeypatch):
+    """Also one the app's compose file stopped naming since."""
+    box = Failed(world, monkeypatch, "files-app/stray.txt")
+    root, j = restore.last_restore(box.new.box())
+    next(s for s in j["steps"] if s["kind"] == "app_snapshot")["volumes"] = ["files-app_old", "files-app_gone"]
+    (root / "journal.json").write_text(json.dumps(j))
+    monkeypatch.setattr(AppData, "volume_exists", lambda self, name: name != "files-app_gone")
+    monkeypatch.setattr(AppData, "volume_bytes", lambda self, names: 0)
+    seen = []
+    monkeypatch.setattr(AppData, "archive", lambda self, *a, volumes=None, **k: seen.append(volumes))
+    box.finished()
+    assert seen == [["files-app_old"]]
+
+
+def test_steps_an_old_journal_says_failed_are_done_again():
+    """The notes are the only record of it in a journal written before steps carried `undone`."""
+    steps = [{"kind": "app_installed", "urn": f"{a}:s"} for a in ("up", "gone", "start")] \
+        + [{"kind": "app_snapshot", "urn": "back:s"}, {"kind": "wiring_kept"}]
+    undo_again.unfinished_from_notes(steps, [
+        "up:s: uninstall failed: timeout", "gone:s: missing from Runtipi; skipped uninstall, cleaning restore leftovers",
+        "start:s: start failed: 500", "back:s: putting back its undo copy failed: disk"])
+    assert [s.get("urn") for s in steps if not s.get("undone")] == ["up:s", "back:s"]

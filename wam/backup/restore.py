@@ -1532,8 +1532,10 @@ class _Again:
             return
         out = self.root / "since-undo" / f"{app_id}-{_now_stamp()}.tar.gz"
         try:
-            volumes = [v for v in s["volumes"] if data.volume_exists(v)] if only_volumes \
-                else data.volumes(store, app_id)
+            # also the volumes an undo copy brings back that the app's compose file no longer names
+            named = {v for x in self.j["steps"] if x.get("urn") == urn for v in x.get("volumes") or []}
+            volumes = sorted({v for v in named if data.volume_exists(v)}
+                             | set([] if only_volumes else data.volumes(store, app_id)))
             if only_volumes and not volumes:
                 return
             need = data.volume_bytes(volumes) + (0 if only_volumes else bundle.tree_size(
