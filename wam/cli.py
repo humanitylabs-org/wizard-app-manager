@@ -1054,6 +1054,7 @@ def app_lifecycle(c: "Config", verb: str, app_id: str, timeout: int = 300) -> di
 
 
 def _app_lifecycle(c: "Config", verb: str, app_id: str, urn: str, timeout: int = 300) -> dict:
+    from . import gateway_keys
     rt = c.runtipi()
     if not ((rt.app(urn) or {}).get("app") or {}):
         raise SystemExit(f"{app_id} is not installed")
@@ -1064,6 +1065,11 @@ def _app_lifecycle(c: "Config", verb: str, app_id: str, urn: str, timeout: int =
         from . import update_strand
         update_strand.clear(getattr(c, "home", None), urn)
     out = {"id": app_id, "urn": urn, "action": verb, "status": status}
+    if verb != "stop" and urn.partition(":")[0] in gateway_keys.AGENT_SERVICE_APPS:
+        try:   # stock Runtipi just opened its key file to everyone, and the gateway ignores it like that (#1832)
+            gateway_keys.keep_private(c.home, c.runtipi_root)
+        except Exception as e:  # noqa: BLE001 - `wam serve` keeps trying
+            print(f"note: the Agent Service's key file is not private yet ({str(e)[:160]})", file=sys.stderr)
     if status not in LIFECYCLE_WANT[verb]:
         out["error"] = f"{verb} did not finish (status {status}); see `docker logs runtipi`"
     return out
@@ -4778,6 +4784,8 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"note: gateway store install listener not started ({e})", file=sys.stderr)
             start_network_watch(c)
             start_connections_watch(c)
+            from . import gateway_keys   # #1832: stock Runtipi opens the gateway's key file on every restart
+            gateway_keys.start_watch(c)
             from . import agent_builds   # #997: tells the agents' `wam build-link` the shell origin
             agent_builds.start_watch(c)
             from . import runtipi_up   # WAM#1165: the App Manager container comes back when it went down by itself

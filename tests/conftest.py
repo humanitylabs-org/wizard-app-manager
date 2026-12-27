@@ -98,6 +98,7 @@ def _no_real_host_dashboard(request, tmp_path, monkeypatch):
             raise RuntimeError("the runtipi container is disabled in unit tests")
         read = stat = write = own_dir = _no
     monkeypatch.setattr(gateway_keys, "RuntipiFiles", _NoRuntipiFiles)
+    monkeypatch.setattr(gateway_keys, "start_watch", lambda c: None)
 
 
 @pytest.fixture(autouse=True)
