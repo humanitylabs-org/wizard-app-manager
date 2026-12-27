@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 from backup_fakes import _w, hermes_home, make_fresh, write_tools  # noqa: E402
-from wam import alongside_off  # noqa: E402
+from wam import alongside_off, restore_lock  # noqa: E402
 from wam.backup import cli as bcli, move_agent, restore  # noqa: E402
 
 GB = 1 << 30
@@ -167,6 +167,15 @@ def test_a_move_that_fails_while_copying_changes_nothing(box, monkeypatch):
     before = tree(box.agent)
     monkeypatch.setattr(move_agent, "_hand_over", lambda *a: (_ for _ in ()).throw(restore.RestoreError("no docker")))
     assert run(box, "move-agent", "--yes")[0] == 1
+    assert tree(box.agent) == before and not (box.home / "restores").exists() and box.rt.calls == []
+
+
+def test_it_waits_for_app_restarts_and_changes_nothing_when_they_go_on(box, monkeypatch):
+    before = tree(box.agent)
+    monkeypatch.setattr(restore_lock, "replacing", lambda *a, _r=restore_lock.replacing, **kw: _r(*a, timeout=0, **kw))
+    with restore_lock.no_restore(box.runtipi):
+        code, res = run(box, "move-agent", "--yes")
+    assert code == 1 and "still restarting or updating apps" in res["error"]
     assert tree(box.agent) == before and not (box.home / "restores").exists() and box.rt.calls == []
 
 

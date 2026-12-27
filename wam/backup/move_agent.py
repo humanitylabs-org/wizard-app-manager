@@ -24,6 +24,7 @@ import tempfile
 import time
 import zipfile
 
+from .. import restore_lock
 from . import agents as agentlib, capture, filesystem as datafs, restore
 from .box import (DEFER_FILE_MARK, MAIN_AGENT, MAIN_APP, STORE, Agent, Box, hermes_backup_argv, host_main_agent_home, human,
                   log)
@@ -202,7 +203,7 @@ def _active(stage: Path) -> dict:
     def read(rel: str) -> bytes | None:
         p = stage / rel
         return p.read_bytes() if p.is_file() else None
-    return agentlib.active_record(read("config.yaml"), read(".env"), read("cron/jobs.json"))
+    return agentlib.active_record(*(read(rel) for rel in agentlib.ACTIVE_FILES))
 
 
 def _hand_over(box: Box, target: Agent, stage: Path) -> None:
@@ -239,24 +240,12 @@ def move(box: Box, hermes_home: str | None = None, *, yes: bool = False, confirm
     except BaseException:
         restore.discard(r)
         raise
-    r.journal.update({
-        "kind": KIND, "status": "setting-aside", "started_at": int(t0), "move_journal_version": 1,
-        "installed_before": {target.urn: {"status": box.app_status(target.urn)}},
-        "agents": {MAIN_AGENT: {"home": str(target.home), "runtime": target.runtime, "urn": target.urn,
-                                "existed": True, "folder": None, "main": True}},
-        # what `activate` reads of an import's backup: made on this very box, by its host Hermes
-        "manifest": {"name": capture.box_name(box), "apps": [], "agents": [src.describe()],
-                     "source": {**box.source(), "mode": "alongside", "hermes_home": str(home)},
-                     "active": {"agents": {MAIN_AGENT: active}}}})
-    r.save()
-    restore._write_json(box.home / "restores" / "last.json", {"stamp": r.stamp})
     try:
-        rep = _swap(box, r, target, stage)
-    except BaseException as e:
-        r.journal.update({"status": "failed", "error": str(e)[:500]})
-        r.save()
-        raise RestoreError(f"the move stopped part way: {e}. The main agent's own data is kept in {r.root / 'before'}; "
-                           "run `wam backup undo` to put it back") from e
+        with restore._replacing(box) as hold:
+            rep = _replace(box, r, target, home, active, hold)
+    except restore_lock.RestoreBusy as e:
+        restore.discard(r)
+        raise RestoreError(str(e)) from None
     res = {"ok": True, "stamp": r.stamp, "from": str(home), "app": f"{MAIN_APP}:{STORE}", "copied": copied,
            "agent": rep, "active_before": active, "seconds": round(time.time() - t0, 1),
            "host_gateway_runs": bool(restore._original_gateway(box, r.journal["manifest"])),
@@ -267,7 +256,29 @@ def move(box: Box, hermes_home: str | None = None, *, yes: bool = False, confirm
     return res
 
 
-def _swap(box: Box, r, target: Agent, stage: Path) -> dict:
+def _replace(box: Box, r, target: Agent, home: Path, active: dict, hold) -> dict:
+    r.journal.update({
+        "kind": KIND, "status": "setting-aside", "started_at": int(time.time()), "move_journal_version": 1,
+        "installed_before": {target.urn: {"status": box.app_status(target.urn)}},
+        "agents": {MAIN_AGENT: {"home": str(target.home), "runtime": target.runtime, "urn": target.urn,
+                                "existed": True, "folder": None, "main": True}},
+        # what `activate` reads of an import's backup: made on this very box, by its host Hermes
+        "manifest": {"name": capture.box_name(box), "apps": [],
+                     "agents": [Agent(MAIN_AGENT, True, home, "host").describe()],
+                     "source": {**box.source(), "mode": "alongside", "hermes_home": str(home)},
+                     "active": {"agents": {MAIN_AGENT: active}}}})
+    r.save()
+    restore._write_json(box.home / "restores" / "last.json", {"stamp": r.stamp})
+    try:
+        return _swap(box, r, target, r.root / STAGE, hold)
+    except BaseException as e:
+        r.journal.update({"status": "failed", "error": str(e)[:500]})
+        r.save()
+        raise RestoreError(f"the move stopped part way: {e}. The main agent's own data is kept in {r.root / 'before'}; "
+                           "run `wam backup undo` to put it back") from e
+
+
+def _swap(box: Box, r, target: Agent, stage: Path, hold) -> dict:
     was = restore._stop_agent(box, target, box.installed())
     r.journal["stopped_agents"] = [MAIN_AGENT] if was else []
     detail: dict = {}
@@ -289,6 +300,7 @@ def _swap(box: Box, r, target: Agent, stage: Path) -> dict:
     wiring = agentlib.wizard_wiring(before)
     rep.update(agentlib.last_json_line(box.runner.python(target, agentlib.POST_IMPORT, json.dumps(wiring))))
     r.step(kind="agent_imported", agent=MAIN_AGENT)
+    hold.release()                         # the data is in place: the watches may give the agent its networks again
     restore._start_agent(box, target)
     rep["status"] = box.wait_status(target.urn, {"running"}, timeout=600)
     if rep["status"] != "running":

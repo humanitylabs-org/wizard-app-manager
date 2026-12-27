@@ -36,8 +36,8 @@ import zipfile
 from .filesystem import Path
 from . import filesystem as datafs
 
-from .. import slots
-from . import agents as agentlib, bundle, fmt, versions
+from .. import restore_lock, slots
+from . import agents as agentlib, bundle, fmt, versions, wiring
 from .appdata import ROOTS as APP_ROOTS, AppDataError
 from .box import (MAIN_AGENT, MAIN_APP, PER_MACHINE, RESTORE_DIR, STORE, Agent, Box, HermesError, RuntipiError, SpaceError,
                   box_digest, digest_differences, human, log, need_space, need_spaces, root_runtime_digest_path, skip_home_entry,
@@ -283,6 +283,18 @@ def _data_missing(a: dict, stage: Path | None) -> dict:
     except (OSError, ValueError, AttributeError):
         reason = ""
     return {**a, "data": "missing", "data_missing": reason or "its backup ran out of time"}
+
+
+def _active_from_archives(m: dict, stage: Path) -> dict:
+    """The manifest's `active` record. Scheduled backups made before #1854 say nothing was on in any agent: an agent
+    with an empty record gets the one its staged archive shows (also empty when really nothing was on)."""
+    active = m.get("active") or {}
+    agents = dict(active.get("agents") or {})
+    for a in m.get("agents") or []:
+        got = agents.get(a["id"]) or {}
+        if not got.get("messaging") and not got.get("cron"):
+            agents[a["id"]] = agentlib.active_from_zip(stage / "agents" / a["id"] / "hermes-backup.zip")
+    return {**active, "agents": agents}
 
 
 def plan(box: Box, m: dict, probe: bool = True, stage: Path | None = None) -> dict:
@@ -573,7 +585,8 @@ def import_bundle(box: Box, path: Path, keys: fmt.Keys | None, *, yes: bool = Fa
     # every later step (plan, apply, provider mappings) reads the journal's manifest: an app whose archive ran out of
     # time during the backup (#1567) is "missing" there too, never an archive that isn't in the bundle
     m = r.journal["manifest"] = {**r.journal["manifest"], "apps": [
-        _data_missing(a, r.root / "stage") for a in r.journal["manifest"].get("apps") or []]}
+        _data_missing(a, r.root / "stage") for a in r.journal["manifest"].get("apps") or []],
+        "active": _active_from_archives(r.journal["manifest"], r.root / "stage")}
     try:
         p = plan(box, m, stage=r.root / "stage")
         _space_after_stage(box, r, p)
@@ -586,13 +599,28 @@ def import_bundle(box: Box, path: Path, keys: fmt.Keys | None, *, yes: bool = Fa
             discard(r)
             return {"ok": False, "verified": True, "applied": False, "plan": p, "manifest": summary(m),
                     "error": "not confirmed: nothing was changed (pass --yes to restore without asking)"}
+    try:
+        with _replacing(box) as hold:
+            return _import_staged(box, r, p, m, path, t0, before_digest_agents, hold)
+    except restore_lock.RestoreBusy as e:
+        discard(r)
+        raise RestoreError(str(e)) from None
+
+
+def _replacing(box: Box):
+    """Nothing else restarts apps or rewrites their overrides and grants while their data is swapped (#1846)."""
+    return restore_lock.replacing(box.runtipi_root, log=log, sleep=box.sleep)
+
+
+def _import_staged(box: Box, r: "_Restore", p: dict, m: dict, path: Path, t0: float, before_digest_agents: list[Agent],
+                   hold: restore_lock.Hold) -> dict:
     r.journal.update({"status": "setting-aside", "file": str(path), "plan": p, "started_at": int(t0)})
     r.save()
     # Publish the recovery pointer BEFORE the first mutation, not only in an
     # exception handler (SIGKILL/power loss never runs that handler).
     _write_json(box.home / "restores" / "last.json", {"stamp": r.stamp})
     try:
-        _apply(box, r, p, before_digest_agents)
+        _apply(box, r, p, before_digest_agents, hold)
     except BaseException as e:
         r.journal["status"] = "failed"
         r.journal["error"] = str(e)[:500]
@@ -623,7 +651,7 @@ def _stop_agent(box: Box, a: Agent, installed: dict) -> bool:
         if not box.runner.gateway(a, "stop"):
             raise RestoreError(f"agent {a.id} did not stop; nothing of its home was replaced")
         return True
-    if a.urn in installed and installed[a.urn].get("status") in LIVE:
+    if a.urn in installed and _settled_status(box, a.urn) in LIVE:
         box.rt.stop(a.urn)
         st = box.wait_status(a.urn, {"stopped"}, timeout=300)
         if st != "stopped":
@@ -644,10 +672,21 @@ DATA_KINDS = ("archive", "runtipi-backup")     # "runtipi-backup": bundles made 
 
 # An app Runtipi reports in any of these states has containers up (it says "starting" until health checks pass).
 LIVE = ("running", "starting", "updating")
+# A restart or stop somebody asked for just before: it ends as running or stopped, so wait for that first. Taken for
+# stopped, its data would be replaced under containers that are still up (#1846).
+PASSING = ("restarting", "stopping")
+
+
+def _settled_status(box: Box, urn: str) -> str:
+    """The app's status once such a restart or stop is over; one that never ends counts as running (it is stopped)."""
+    st = box.app_status(urn)
+    if st in PASSING:
+        st = box.wait_status(urn, set(), timeout=600, not_in=set(PASSING))
+    return "running" if st in PASSING else st
 
 
 def _stop_app(box: Box, urn: str) -> str:
-    st = box.app_status(urn)
+    st = _settled_status(box, urn)
     if st in LIVE:
         box.rt.stop(urn)
         st = box.wait_status(urn, {"stopped"}, timeout=600)
@@ -698,10 +737,12 @@ def _path_rewrite(box: Box, m: dict) -> list[tuple[str, str]]:
     return sorted(pairs, key=lambda p: -len(p[0]))
 
 
-def _put_back(box: Box, urn: str, archive: Path, parts=APP_ROOTS, rewrite=(), *, data_only=False) -> dict:
+def _put_back(box: Box, urn: str, archive: Path, parts=APP_ROOTS, rewrite=(), *, data_only=False,
+              keep_networks=True) -> dict:
     store, app_id = urn.split(":")[1], urn.split(":")[0]
     try:
-        return box.appdata.restore(store, app_id, archive, parts=parts, rewrite=rewrite, data_only=data_only)
+        return box.appdata.restore(store, app_id, archive, parts=parts, rewrite=rewrite, data_only=data_only,
+                                   keep_networks=keep_networks)
     except AppDataError as e:
         raise RestoreError(str(e)) from None
 
@@ -781,7 +822,7 @@ def _install_app(box: Box, r: _Restore, rec: dict) -> str:
     if arch.is_file():
         # the bundle's user-config/ goes in first: Runtipi's install starts the app with its compose override (an
         # extra agent's home mount, say); without it the first start creates folders at the package's defaults
-        _put_back(box, urn, arch, ("user-config",), _path_rewrite(box, r.journal["manifest"]))
+        _put_back(box, urn, arch, ("user-config",), _path_rewrite(box, r.journal["manifest"]), keep_networks=False)
     rt = box.runtipi_root
     fresh = not any((rt / part / store / app_id).exists() for part in ("app-data", "apps"))
     try:
@@ -869,7 +910,7 @@ def _files_owner(box: Box, stage: Path) -> str | None:
     return None
 
 
-def _apply(box: Box, r: _Restore, p: dict, current_agents: list[Agent]) -> None:
+def _apply(box: Box, r: _Restore, p: dict, current_agents: list[Agent], hold: restore_lock.Hold) -> None:
     m = r.journal["manifest"]
     stage = r.root / "stage"
     before = r.root / "before"
@@ -924,6 +965,9 @@ def _apply(box: Box, r: _Restore, p: dict, current_agents: list[Agent]) -> None:
     r.journal["digest_before"] = box_digest(box, current_agents, entries=detail)
     _write_json(r.root / "digest-before.json", detail)
     r.save()
+    # an app it installs too: one removed earlier can still have its user-config folder here
+    alone = sorted({*installed, *(a["urn"] for a in apps)} - {a["urn"] for a in replaced})
+    r.step(kind="wiring_kept", files=wiring.keep(box.runtipi_root, alone, before / "wiring"))
     vols_taken: set[str] = set()
     for a in replaced:
         log(f"app {a['id']}: keeping an undo copy")
@@ -998,7 +1042,7 @@ def _apply(box: Box, r: _Restore, p: dict, current_agents: list[Agent]) -> None:
             parts = [x for x in APP_ROOTS if x != "app" and not (x == "user-config" and a["urn"] in installed)]
             _stop_app(box, a["urn"])
             log(f"app {a['id']}: putting its data back")
-            got = _put_back(box, a["urn"], arch, parts, _path_rewrite(box, m))
+            got = _put_back(box, a["urn"], arch, parts, _path_rewrite(box, m), keep_networks=False)
             r.step(kind="app_restored", urn=a["urn"], entries=got["entries"], volumes=got["volumes"])
             arch.unlink(missing_ok=True)
 
@@ -1053,6 +1097,7 @@ def _apply(box: Box, r: _Restore, p: dict, current_agents: list[Agent]) -> None:
         r.step(kind="placed", area="files")
 
     # 7) start and check -----------------------------------------------------
+    hold.release()      # the data is in place: the watches give the started apps their networks again
     _one_agent_service(_here_apps(box, box.installed(), [*here_apps, *apps]))
     if box.after_restore is not None:
         try:
@@ -1237,7 +1282,7 @@ def _import_agent(box: Box, r: _Restore, k: str, a: Agent, existing: dict, insta
                 _install_failed(r, r.journal["plan"], rec, e)
     if a.urn and a.urn in r.journal.get("install_failed", {}):
         rep["app_not_installed"] = r.journal["install_failed"][a.urn]
-    if a.runtime == "container" and box.app_status(a.urn) in LIVE:
+    if a.runtime == "container" and _settled_status(box, a.urn) in LIVE:
         box.rt.stop(a.urn)
         st = box.wait_status(a.urn, {"stopped"}, timeout=300)
         if st != "stopped":
@@ -1308,7 +1353,10 @@ def last_restore(box: Box) -> tuple[Path, dict]:
 @datafs.with_access
 def undo(box: Box) -> dict:
     try:
-        return _undo(box)
+        with _replacing(box) as hold:
+            return _undo(box, hold)
+    except restore_lock.RestoreBusy as e:
+        raise RestoreError(str(e)) from None
     except Exception as e:
         # Undo that stops part way leaves the box mixed: say why in the journal, which status shows.
         try:
@@ -1330,24 +1378,39 @@ def agent_digest(a: Agent, entries: dict) -> dict:
                              hide=agentlib._keep_parent)[0]}
 
 
-def _undo_comparison(box, want, after, before_detail, detail):
+def _left_running(j: dict, targets: dict[str, Agent]) -> set[str]:
+    """`<store>/<id>/` of the apps neither the import nor this undo stopped: they ran on and kept writing their own
+    data, which no step touched, so only their connection files are compared."""
+    ours = {s["urn"] for s in j.get("steps", []) if s.get("urn")} | {a.urn for a in targets.values()}
+    return {"{1}/{0}/".format(*urn.split(":")) for urn, info in (j.get("installed_before") or {}).items()
+            if info.get("status") in LIVE and urn not in ours}
+
+
+def _undo_comparison(box, want, after, before_detail, detail, left_running=frozenset()):
     mismatch = sorted(k for k in set(want) | set(after) if want.get(k) != after.get(k))
     if before_detail is None:
         return mismatch, None
     # Older restores fingerprinted Service lock databases. Preserve the original
     # evidence, but compare only the stable state if that is the ONLY difference.
     # No arbitrary SQLite journal or other tree is exempted.
-    stable_before = dict(before_detail)
+    # The data of an app that ran on through the import and the undo (_left_running) is left out on both sides.
+    def live(tree, p):
+        return tree == 'runtipi/app-data' and any(p.startswith(app) and p[len(app):] not in wiring.GRANTS
+                                                  for app in left_running)
+
+    stable_before, stable = dict(before_detail), dict(detail)
     for tree in ('wizard-os', 'runtipi/app-data'):
-        old = before_detail.get(tree, {})
-        ignored = {p for p in old if root_runtime_digest_path(box, p, tree)}
-        stable_before[tree] = {p: v for p, v in old.items() if p not in ignored}
-        if ignored and tree in mismatch and tree in detail and stable_before[tree] == detail[tree]:
+        old, new = before_detail.get(tree, {}), detail.get(tree, {})
+        stable_before[tree] = {p: v for p, v in old.items()
+                               if not root_runtime_digest_path(box, p, tree) and not live(tree, p)}
+        stable[tree] = {p: v for p, v in new.items() if not live(tree, p)}
+        ignored = len(stable_before[tree]) < len(old) or len(stable[tree]) < len(new)
+        if ignored and tree in mismatch and tree in detail and stable_before[tree] == stable[tree]:
             mismatch.remove(tree)
-    return mismatch, digest_differences(stable_before, detail)
+    return mismatch, digest_differences(stable_before, stable)
 
 
-def _undo(box: Box) -> dict:
+def _undo(box: Box, hold: restore_lock.Hold | None = None) -> dict:
     root, j = last_restore(box)
     if j.get("status") == "undone":
         raise RestoreError(f"the last restore ({j['stamp']}) was already undone")
@@ -1368,7 +1431,7 @@ def _undo(box: Box) -> dict:
             if a.runtime == "host":
                 if not box.runner.gateway(a, "stop"):
                     raise RestoreError(f"agent {k} did not stop; Undo has not moved any trees")
-            elif box.app_status(a.urn) in LIVE:
+            elif _settled_status(box, a.urn) in LIVE:
                 # a container agent left up keeps writing its home while it is put back, and its restart policy
                 # re-creates a removed home: every live state is stopped, "starting" included
                 box.rt.stop(a.urn)
@@ -1480,6 +1543,9 @@ def _undo(box: Box) -> dict:
                 box.rt.delete_backup(s["urn"], s["backup"])
             except RuntipiError as e:
                 notes.append(f"{s['urn']}: restore of the snapshot failed: {e}")
+    for s in steps:
+        if s["kind"] == "wiring_kept":
+            notes += wiring.put_back(box.runtipi_root, s["files"])
     # compare now, before anything starts again and rewrites its files (import digested at the same point)
     detail = {}
     if j.get("kind") == "agent-move":
@@ -1491,7 +1557,9 @@ def _undo(box: Box) -> dict:
     detail_before = root / "digest-before.json"
     mismatch, differences = _undo_comparison(box, j.get('digest_before') or {}, after,
                                              json.loads(detail_before.read_text()) if detail_before.is_file() else None,
-                                             detail)
+                                             detail, _left_running(j, targets))
+    if hold is not None:
+        hold.release()
     # start what ran before
     was = j.get("installed_before") or {}
     for urn, info in was.items():
@@ -1530,8 +1598,30 @@ def _undo(box: Box) -> dict:
                 p.rmdir()
             except OSError:
                 pass
-    return {"ok": not mismatch, "stamp": stamp, "digest_match": not mismatch, "mismatch": mismatch,
-            "differences": differences, "notes": notes, "kept": None if not mismatch else str(undone)}
+    out = {"ok": not mismatch, "stamp": stamp, "digest_match": not mismatch, "mismatch": mismatch,
+           "differences": differences, "notes": notes, "kept": None if not mismatch else str(undone)}
+    if mismatch:
+        out["error"] = _undo_error(box, mismatch, differences, notes, root)
+    return out
+
+
+def _undo_error(box: Box, mismatch: list[str], differences: dict | None, notes: list[str], root: Path) -> str:
+    """What `wam backup undo` says when the box is not exactly as before: which apps differ, and what to do."""
+    where = (differences or {}).get("where") or dict.fromkeys(mismatch, 0)     # no per-file record: tree names only
+    names = {k: v.get("name") or k for k, v in box.registry_rows().items()}
+    parts = {"wizard-os": "Wizard's settings", "files": "Files", "runtipi/app-data": "app data",
+             "runtipi/user-config": "app settings", "runtipi/apps": "installed apps"}
+
+    def label(key: str) -> str:
+        if key.startswith("app:"):
+            app_id = key[len("app:"):]
+            return f"{names[app_id]} ({app_id})" if names.get(app_id, app_id) != app_id else app_id
+        return f"agent {key[len('agent/'):]}" if key.startswith("agent/") else parts.get(key, key)
+    rows = [label(k) + (f": {n} changed" if n else "") for k, n in sorted(where.items(), key=lambda x: (-x[1], x[0]))]
+    return "\n".join([
+        "the previous Wizard was put back, but it is not exactly as it was before the import. Different in:",
+        *("  " + x for x in rows), *("note: " + x for x in notes),
+        f"The copies are kept, and {root / 'journal.json'} lists the files. Run `wam backup undo` to try again."])
 
 
 def _walk_back(held: Path) -> list[str]:

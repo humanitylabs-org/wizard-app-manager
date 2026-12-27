@@ -109,6 +109,14 @@ def dump_yaml(doc) -> str:
     return yaml.dump(doc, Dumper=_Dumper, sort_keys=False, default_flow_style=False)
 
 
+def same_override(before: str | None, doc) -> bool:
+    """Does an override already say exactly this, whatever the order of its blocks? Three writers share the file (the
+    networks here, the shares and one-shot jobs in stock_grants.py) and each puts its own block last. Compared as text,
+    each saw the other's order as a change and rewrote it, and an app with a one-shot job (Messenger, the ChatGPT
+    connection) was restarted for it every 10 minutes and whenever an app's folder changed (#1846)."""
+    return before is not None and load_yaml(before) == doc
+
+
 def _plain(v):
     return v.value if isinstance(v, _Tagged) else v
 
@@ -1124,7 +1132,7 @@ def write_overlay(path: Path, overlay: dict | None) -> bool:
             path.unlink()
             return True
         return False
-    if text == before:
+    if same_override(before, doc):
         return False
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".wam-tmp")

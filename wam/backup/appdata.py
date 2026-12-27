@@ -23,6 +23,7 @@ from __future__ import annotations
 from .dockercli import docker, verb
 
 import io
+import itertools
 import json
 import os
 import posixpath
@@ -684,11 +685,13 @@ done
         self._helper([f"{self.box.runtipi_root}:/rt"],
                      {"RT": "/rt", "STORE": store, "APP": app_id}, RECOVER_SH)
 
-    def restore(self, store: str, app_id: str, archive: Path, *, parts=ROOTS, rewrite=(), data_only=False) -> dict:
+    def restore(self, store: str, app_id: str, archive: Path, *, parts=ROOTS, rewrite=(), data_only=False,
+                keep_networks=True) -> dict:
         """Put an archive back (the app stopped by the caller). `parts` limits which roots are replaced. `rewrite`
         ((old, new) text pairs, most specific first) is applied to user-config/ files: compose overrides there name
         the source box's own paths (an extra agent's home mount). `data_only` maps only app-data/data into this
-        app's data folder, preserving its environment, package, user-config and volumes."""
+        app's data folder, preserving its environment, package, user-config and volumes. `keep_networks=False`
+        leaves wam's network block out of the compose override (without_networks)."""
         if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,62}", app_id) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}", store):
             raise UnsafeMember("bad app/store id for restore")
         parts = {"app-data"} if data_only else set(parts)
@@ -749,10 +752,13 @@ done
                         if m.issym():
                             links.append(f"{int(m.uid)}:{int(m.gid)}".encode() + b"\0" + name.encode(
                                 "utf-8", "surrogateescape") + b"\0")
-                        if m.isreg() and rewrite and top == "user-config" and m.size <= 1 << 20:
+                        foreign = not keep_networks and name == "user-config/docker-compose.yml"
+                        if m.isreg() and (rewrite or foreign) and top == "user-config" and m.size <= 1 << 20:
                             data = t.extractfile(m).read()
                             for a, b in rewrite:
                                 data = data.replace(a.encode(), b.encode())
+                            if foreign:
+                                data = without_networks(data)
                             m.size = len(data)
                             w.addfile(m, io.BytesIO(data))
                             continue
@@ -781,6 +787,24 @@ done
         if rc or failed or not done:
             raise AppDataError(f"putting back {app_id} failed: {msg[-300:] or failed or f'exit {rc}'}")
         return {"entries": g.entries, "bytes": g.bytes, "volumes": vols, "kept_in_place": keep}
+
+
+def without_networks(override: bytes) -> bytes:
+    """A compose override without the network block wam wrote on the backed-up box. It names Docker networks made for
+    that box's set of apps; where one is missing the app does not start. `wam serve` writes this box's own."""
+    import yaml
+    from .. import network
+    try:
+        text = override.decode()
+        doc = network.load_yaml(text)
+    except (UnicodeDecodeError, yaml.YAMLError):
+        return override
+    if not isinstance(doc, dict) or network.MARK not in doc:
+        return override
+    head = "".join(x for x in itertools.takewhile(lambda x: x.startswith("#"), text.splitlines(True))
+                   if x != network.HEADER)
+    doc = network.strip_overlay(doc)
+    return (head + (network.dump_yaml(doc) if doc else "services: {}\n")).encode()
 
 
 PLACE_SH = r'''

@@ -72,12 +72,13 @@ class Systemctl:
 
     def __init__(self, units: Path):
         self.units, self.proc, self.calls = units, None, []
+        self.runtime_dir = ""   # what systemd puts in place of %t
 
     def __call__(self, *a):
         self.calls.append(a)
         if a[0] in ("restart", "start") and (a[0] == "restart" or self.proc is None):
             self.stop()
-            text = (self.units / ar.UNIT).read_text()
+            text = (self.units / ar.UNIT).read_text().replace("%t", self.runtime_dir).replace("$$", "$")
             line = next(l for l in text.splitlines() if l.startswith("ExecStart="))
             env = dict(os.environ)
             for l in text.splitlines():
@@ -114,6 +115,7 @@ def box(monkeypatch):
 
 def _install(b, **kw):
     kw.setdefault("reads_unix", lambda store, app: True)
+    kw.setdefault("rootless", False)
     return ar.install(b["wiz"], b["rt"], [AS], STORE, home=b["home"], systemctl=b["sc"], **kw)
 
 
@@ -297,7 +299,7 @@ def test_the_image_check_reads_the_agent_service_code_from_its_container(tmp_pat
 
 
 def test_a_box_whose_agent_service_writes_as_another_uid_is_not_wired(box, source, monkeypatch):
-    """Owner not uid 1000 (or rootless Docker): the helper could never read the agent folders, so say so."""
+    """Owner not uid 1000 on rootful Docker: the helper could never read the agent folders, so say so."""
     agents = ar.agents_dir(box["rt"], STORE, AS)
     agents.mkdir(parents=True, exist_ok=True)
     (agents / ".main-agent.json").write_text("{}")
@@ -309,6 +311,56 @@ def test_a_box_whose_agent_service_writes_as_another_uid_is_not_wired(box, sourc
     assert res["state"] == "failed" and f"uid {real}" in res["reason"] and res["override_changed"] is True
     over = ar._bb.override_path(box["rt"], STORE, AS)
     assert not over.exists() or ar.MARK not in over.read_text()
+
+
+@pytest.fixture
+def rootless(box, tmp_path, monkeypatch):
+    """A rootless Docker daemon's pid file (this process stands in for the daemon) and an `nsenter` that notes the
+    namespace it was asked for and runs the program. Entering a real one needs a real rootless daemon."""
+    run, bin_, log = tmp_path / "run", tmp_path / "bin", tmp_path / "nsenter.log"
+    run.mkdir(), bin_.mkdir()
+    (run / "docker.pid").write_text(f"{os.getpid()}\n")
+    (bin_ / "nsenter").write_text(f'#!/bin/sh\necho "$*" >> {log}\nwhile [ "$1" != -- ]; do shift; done; shift\nexec "$@"\n')
+    (bin_ / "nsenter").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(run))
+    box["sc"].runtime_dir = str(run)
+    return log
+
+
+def test_on_rootless_docker_the_helper_runs_in_the_daemons_user_namespace(box, source, rootless, monkeypatch):
+    """#1852: the Agent Service's uid 1000 is a subordinate uid of the owner there, so its folders look foreign. The
+    helper used to be refused; it now starts inside the namespace where those files are readable."""
+    agents = ar.agents_dir(box["rt"], STORE, AS)
+    (agents / ".main-agent.json").write_text("{}")
+    real = os.getuid()
+    monkeypatch.setattr(ar.os, "getuid", lambda: real + 1)
+    res = _install(box, rootless=True)
+    assert res["state"] == "ready", res
+    assert ar.healthy(ar.paths(box["home"], box["wiz"]))
+    assert f"--user --preserve-credentials --target {os.getpid()} -- {sys.executable}" in rootless.read_text()
+    assert ar.MARK in bb.override_path(box["rt"], STORE, AS).read_text()
+    unit = (ar.paths(box["home"], box["wiz"])["units"] / ar.UNIT).read_text()
+    assert "Environment=DOCKER_HOST=unix://%t/docker.sock\n" in unit
+    assert _install(box, rootless=True)["override_changed"] is False
+    # Back on rootful Docker: the plain command again.
+    monkeypatch.setattr(ar.os, "getuid", lambda: real)
+    assert _install(box)["state"] == "ready"
+    unit = (ar.paths(box["home"], box["wiz"])["units"] / ar.UNIT).read_text()
+    assert "nsenter" not in unit and "DOCKER_HOST" not in unit
+
+
+def test_on_rootless_docker_the_agents_output_folders_are_made_in_the_namespace(box, rootless, monkeypatch):
+    home = _agent_home(box)
+    ran = []
+    real_run, real = ar._run, os.getuid()
+    # Only root of a user namespace may switch users; the folders are made by the same script without the switch.
+    monkeypatch.setattr(ar, "_MAKE_OUTPUTS", "\n".join(l for l in ar._MAKE_OUTPUTS.splitlines() if "setuid" not in l))
+    monkeypatch.setattr(ar, "_run", lambda args, *a, **k: ran.append(args) or real_run(args, *a, **k))
+    monkeypatch.setattr(ar.os, "getuid", lambda: real + 1)
+    outs = ar._agent_outputs(home)
+    assert outs == [(f"{home}/{rel}", f"/opt/data/{rel}") for rel in OUTPUTS] and ran[0][0] == "nsenter"
+    assert all((home / rel).is_dir() for rel in OUTPUTS)
 
 
 def test_a_release_whose_helper_cannot_read_the_tinfoil_volume_gets_no_flag(box, tmp_path, monkeypatch):

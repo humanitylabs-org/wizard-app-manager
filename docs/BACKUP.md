@@ -117,7 +117,7 @@ the old one. This is **not** an online clone or seamless scheduler/login failove
 
 | Entry | What |
 |---|---|
-| `manifest.json` (first) | format, created_at, source (`arch`, `os`, `mode`: `full` / `alongside`, Wizard versions: wam commit, Runtipi version, Agent Service/shell version), `agents[]`, `apps[]`, `files` totals, `active` (which cron jobs, messaging platforms and backup schedule were on). No secrets. |
+| `manifest.json` (first) | format, created_at, source (`arch`, `os`, `mode`: `full` / `alongside`, Wizard versions: wam commit, Runtipi version, Agent Service/shell version), `agents[]`, `apps[]`, `files` totals, `active` (which cron jobs, messaging platforms and backup schedule were on; an import fills an agent's empty record in from its archive, because scheduled backups made before #1854 recorded nothing). No secrets. |
 | `wizard-os/…` | The Wizard home (`~/.wizard-os`): settings, launcher, subjects, routes, app bindings, grants, devices, links/aliases, app secrets. Excluded: caches, `*.bak*`, regenerated `skills/` and `apps.json`, agent homes (captured below), and per-machine identity (`api-token`, `mcp-token`, `runtipi-operator.json`, `agent-runtime/`). |
 | `agents/<id>/agent.json`, `agents/<id>/hermes-backup.zip`, `agents/<id>/folder/…` | Every agent. The home is captured with stock `hermes backup` (SQLite backup API, Hermes' own excludes). The main agent is `hermes` whether it is the box's Runtipi `hermes-agent` app (full) or the host Hermes (alongside). Extra agents also carry their small Wizard files (`runtime.key`, `gateway.key`, `service-state.json`, `package/`; not `home/` or `upload-staging/`) so a new agent's keys match its imported `.env`. Credentials stay inside the encrypted file. |
 | `agents-root/…` | The Agent Service's own files beside the agent folders: agent-data grants (`.agent-grants.json`), the main agent's app choices (`.main-agent.json`), the apps already offered to agents (`.apps-seen.json`). Plain top-level files only; temporary and lock files stay. Import sets this box's aside and undo puts them back. |
@@ -173,7 +173,13 @@ refused.
    and agents, health-check. Write `restores/<stamp>/receipt.json`.
 
 **Undo** (`wam backup undo`): stop, move the restored data aside, move `before/` back, uninstall the apps the restore
-installed, start, and compare the digest with the one taken before the restore.
+installed, start, and compare the digest with the one taken before the restore. When the comparison fails, the
+command names the apps (or parts of the Wizard) that differ and keeps every copy.
+
+While an import or undo swaps app data, nothing else starts those apps: it holds a lock (`wam/restore_lock.py`, a
+`flock` on the Runtipi folder) that the network, connections and key-file watches of `wam serve` and the hourly app
+updates respect. The lock is let go once the data is in place, before the apps start again. An import or undo waits up to
+15 minutes for an app restart or update that is already going, then refuses without changing anything.
 
 The old machine is never changed by export: it stays the rollback copy. The new one runs nothing on its own until
 the owner switches over.
@@ -462,7 +468,8 @@ Choices the contract left open, as built in `wam/backup/`:
   agent. A new extra agent keeps its imported ones (they match its `runtime.key`).
 - **Undo diagnostics**: each new import keeps private `digest-before.json` / `digest-after.json` fingerprints
   at the stopped comparison points. `undo --json` reports `differences.paths` (first 50 relative paths with
-  `missing`, `extra`, `content`, `mode`, or `owner` kinds), `total` and `truncated`; never file bodies.
+  `missing`, `extra`, `content`, `mode`, or `owner` kinds), `total`, `truncated` and `where` (how many changed per
+  `app:<id>` or tree); never file bodies.
   New digests include uid/gid. Journals from older versions retain their original owner-insensitive comparison.
 - **What undo promises to keep**: everything the digest covers, which leaves out each agent home's per-machine
   entries (`logs/`, `backups/`, `runtime/`, caches, `*.pid`, SQLite `-wal`/`-shm`, `gateway_state.json`; the same
@@ -470,6 +477,9 @@ Choices the contract left open, as built in `wam/backup/`:
   rewrites them whenever it runs, the import's own run included. Undo stops every agent app in any live state
   (Runtipi says `starting` until a health check passes) and removes a new agent's folder only after its app is
   uninstalled, so a container's restart policy cannot re-create the home.
+- **Apps outside the backup** run on through an import and undo. Their connection files (`user-config/…/docker-compose.yml`,
+  `app-data/…/wizard/grants.json`) follow the installed set of apps, so import keeps copies in `before/wiring/` and undo
+  puts them back. Their own data is touched by neither and is not compared.
 - **Lock**: a `flock` on the Wizard home folder, so taking it creates nothing.
 - **Files root**: Runtipi's `media/` (or `RUNTIPI_MEDIA_PATH/media`; `WIZARD_FILES_ROOT` overrides).
 
