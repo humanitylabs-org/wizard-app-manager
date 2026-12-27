@@ -1433,8 +1433,9 @@ def finish_alongside_off(c: Config, rt: Runtipi | None = None, only: set[str] | 
     rec["apps"] = {a: p for a, p in rec["apps"].items() if a in have}
 
     def is_up(app_id: str) -> bool:
+        # The network watch of `wam serve` may be restarting it right now, because its override just changed.
         urn = f"{app_id}:{STORE}"
-        return ((rt.app(urn) or {}).get("app") or {}).get("status") == "running" or \
+        return rt.wait_status(urn, {"running", "stopped"}, 180) != "stopped" or \
             any(s in ("running", "restarting") for s in _app_container_states(urn))
 
     def run(verb: str, app_id: str) -> None:

@@ -25,6 +25,12 @@ class RT:
         a = self.apps.get(urn.split(":")[0])
         return {"app": a} if a else {}
 
+    def wait_status(self, urn, wanted, timeout):
+        a = self.apps[urn.split(":")[0]]
+        if a["status"] == "restarting":   # settles while the caller waits
+            a["status"] = "running"
+        return a["status"]
+
     def req(self, method, path, body=None, timeout=None):
         self.reqs.append((method, path, body))
 
@@ -159,6 +165,11 @@ def test_an_app_the_owner_stopped_is_handed_over_but_stays_stopped(box):
     box.rt.apps[AS]["status"] = "stopped"
     off(box)
     assert verbs(box)[:2] == ["give", "give"] and ("start", AS) not in verbs(box)
+
+
+def test_an_app_the_network_watch_is_restarting_counts_as_running(box):
+    box.rt.apps[UX]["status"] = "restarting"
+    assert off(box)["restarted"] == [AS, UX]
 
 
 def test_a_crash_looping_service_counts_as_running(box, monkeypatch):
