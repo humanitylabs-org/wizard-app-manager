@@ -826,6 +826,31 @@ def _install_failed(r: _Restore, p: dict, rec: dict, e: Exception) -> None:
     r.save()
 
 
+def _standard_owners(box: Box, r: _Restore, m: dict, apps: list[dict]) -> None:
+    """A backup made in alongside mode holds the Agent Service's data as the owner's: that is who it ran as there.
+    On a standard box it runs as its recipe's user, which can't use files it doesn't own (#1839): hand them over."""
+    from .. import alongside, alongside_off
+    if (m.get("source") or {}).get("mode") != "alongside" or box.mode() == "alongside":
+        return
+    for a in apps:
+        store = a["urn"].partition(":")[2]
+        if alongside.role_of(a["id"], list(_app_slots(a))) not in ("service", "bundle"):
+            continue
+        try:   # a folder only the service itself makes, so its owner is who the service ran as
+            st = datafs.stat(box.runtipi_root / "app-data" / store / a["id"] / "data" / "state")
+        except OSError:
+            continue
+        uid = str(box.runner.container_owner(st.st_uid, st.st_gid)[0])
+        part = {"from": uid, "to": alongside_off.recipe_user(box.runtipi_root, store, a["id"], a["id"])
+                or alongside_off.STOCK_USER}
+        try:
+            alongside_off.give_app(box.runtipi_root, store, a["id"], part,
+                                   alongside_off.recipe_images(box.runtipi_root, store, a["id"]))
+        except (SystemExit, OSError) as e:
+            raise RestoreError(str(e)) from None
+        r.step(kind="app_owner", urn=a["urn"])
+
+
 def _apply(box: Box, r: _Restore, p: dict, current_agents: list[Agent]) -> None:
     m = r.journal["manifest"]
     stage = r.root / "stage"
@@ -967,6 +992,8 @@ def _apply(box: Box, r: _Restore, p: dict, current_agents: list[Agent]) -> None:
         got = _put_back(box, dest["urn"], arch, ("app-data",), data_only=True)
         r.step(kind="app_data_mapped", urn=dest["urn"], source=source["id"], entries=got["entries"])
         arch.unlink(missing_ok=True)
+
+    _standard_owners(box, r, m, [*(a for a in data_apps if a["urn"] not in late_refused), *(d for _, d in mappings)])
 
     # Wizard home (identity entries never come from a bundle, and the box keeps its own)
     src = stage / "wizard-os"

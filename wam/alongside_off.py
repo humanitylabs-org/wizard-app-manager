@@ -69,6 +69,14 @@ def recipe_user(runtipi_root: Path, store: str, app_id: str, service: str) -> st
         return None
 
 
+def recipe_images(runtipi_root: Path, store: str, app_id: str) -> list[str]:
+    from .private import images
+    try:
+        return images(yaml.safe_load((Path(runtipi_root) / "apps" / store / app_id / "docker-compose.yml").read_text()) or {})
+    except (OSError, ValueError, yaml.YAMLError, AttributeError):
+        return []
+
+
 def _claude_apps(runtipi_root: Path, store: str) -> dict[str, dict]:
     """Apps claude_login bound to the owner's Claude sign-in: {id: {from, to} when it also made them run as the
     owner, else {}: only a restart}. Read before claude_login_off removes the mark."""
