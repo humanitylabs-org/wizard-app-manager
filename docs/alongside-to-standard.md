@@ -4,18 +4,33 @@ An alongside box runs WizardOS next to the owner's own Hermes. This moves such a
 agent is the `hermes-agent` app in a container. The host Hermes' files are never changed or deleted.
 
 ```sh
-wam backup export                    # 1. while still alongside: the host Hermes is the main agent in this file
-wam alongside --off                  # 2. apps get their data back under their own user and restart
-wam bootstrap                        # 3. installs the container main agent (exits 1 when any app failed)
-wam backup import FILE --yes         # 4. history, memory and schedules move into it; jobs stay paused
-wizard unlink                        # 5. the host Hermes lets go of the apps
+wam alongside --off                  # 1. apps get their data back under their own user and restart
+wam bootstrap                        # 2. installs the container main agent (exits 1 when any app failed)
+wam backup move-agent --yes          # 3. history, memory and schedules move into it; jobs stay paused
+wizard unlink                        # 4. the host Hermes lets go of the apps
 hermes gateway stop                  #    and stays off, also after a reboot
 hermes gateway uninstall             #    (`sudo hermes gateway uninstall --system` for a system service)
-wam backup activate --old-is-off     # 6. resumes what was active at export
+wam backup activate --old-is-off     # 5. resumes what was active on the host Hermes
 ```
 
-`wam backup undo` reverses step 4. `wam alongside`, then `hermes gateway install` and `wizard link`, goes back to the
+Apps, their data, the Wizard home and Files stay where they are: nothing of them is copied (#1853). What the host
+Hermes is told between steps 3 and 4 is not in the main agent, so do them one after the other.
+
+`wam backup undo` reverses step 3. `wam alongside`, then `hermes gateway install` and `wizard link`, goes back to the
 host Hermes.
+
+## What `move-agent` does
+
+It copies the host Hermes' home (the one `--off` noted, or `--hermes-home DIR`) into the main agent, once. What stock
+`hermes backup` leaves out (its code, caches, `node_modules`) and per-machine files such as logs stay behind. The space
+check asks for the size of what is copied plus 256 MB, whatever the apps and Files take; on a disk that can share blocks
+(btrfs, xfs) only the databases need room. With too little room it says how much it needs and changes nothing.
+
+The copy is never made of hard links: both agents would then write the same files. The host's files stay until you
+delete them, and what the new main agent held before is set aside until `wam backup undo`.
+
+Moving to another machine is `wam backup export` there and `wam backup import FILE` here ([BACKUP.md](BACKUP.md)).
+Those carry every app and Files, so they need room for several copies of them.
 
 ## What `--off` does
 

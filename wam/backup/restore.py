@@ -41,7 +41,8 @@ from .. import restore_lock, slots
 from . import agents as agentlib, bundle, fmt, undo_again, versions, wiring
 from .appdata import ROOTS as APP_ROOTS, AppDataError
 from .box import (MAIN_AGENT, MAIN_APP, PER_MACHINE, RESTORE_DIR, STORE, Agent, Box, HermesError, RuntipiError, SpaceError,
-                  box_digest, digest_differences, human, log, need_space, need_spaces, root_runtime_digest_path, skip_home_entry)
+                  box_digest, digest_differences, human, log, need_space, need_spaces, root_runtime_digest_path, skip_home_entry,
+                  tree_digest)
 
 MARGIN = 256 << 20
 
@@ -1416,6 +1417,16 @@ def undo(box: Box) -> dict:
         raise
 
 
+def agent_digest(a: Agent, entries: dict, only: undo_again.Scope | None = None) -> dict:
+    """What moving the host Hermes into the main agent (move_agent.py) may change: that agent's home, nothing else."""
+    key = f"agent/{a.id}"
+    entries[key] = {}
+
+    def skip(rel: str, is_dir: bool) -> bool:
+        return agentlib.keep_in_place(rel) or only is not None and only.skips(key, rel, is_dir)
+    return {key: tree_digest(a.home, skip, modes=False, entries=entries[key], hide=agentlib._keep_parent)[0]}
+
+
 def _left_running(j: dict, targets: dict[str, Agent]) -> set[str]:
     """`<store>/<id>/` of the apps neither the import nor this undo stopped: they ran on and kept writing their own
     data, which no step touched, so only their connection files are compared."""
@@ -1492,7 +1503,7 @@ class _Again:
 
     def _digest(self, scope: undo_again.Scope) -> dict:
         detail: dict = {}
-        box_digest(self.box, _compared_agents(self.box, self.targets), entries=detail, only=scope)
+        _undo_digest(self.box, self.j, self.targets, detail, only=scope)
         return detail
 
     def _stays(self, urn: str) -> list[str]:
@@ -1756,8 +1767,7 @@ def _undo(box: Box, hold: restore_lock.Hold | None = None) -> dict:
     want = j.get("digest_before") or {}
     if again is None:
         detail = {}
-        after = box_digest(box, _compared_agents(box, targets), entries=detail,
-                           owners=(root / "digest-before.json").is_file())
+        after = _undo_digest(box, j, targets, detail, owners=(root / "digest-before.json").is_file())
     else:
         detail = again.compare(notes)
         after = {**want, **{tree: "changed" for tree, _ in undo_again.changed(again.before, detail)}}
@@ -1813,8 +1823,12 @@ def _undo(box: Box, hold: restore_lock.Hold | None = None) -> dict:
     return out
 
 
-def _compared_agents(box: Box, targets: dict[str, Agent]) -> list[Agent]:
-    return [a for a in box.agents() if a.id in targets or a.runtime == "host"]
+def _undo_digest(box: Box, j: dict, targets: dict[str, Agent], entries: dict, *, owners=True, only=None) -> dict:
+    """The box as it is now, seen the way this restore's `digest_before` was taken."""
+    if j.get("kind") == "agent-move":
+        return agent_digest(targets[MAIN_AGENT], entries, only)
+    current = [a for a in box.agents() if a.id in targets or a.runtime == "host"]
+    return box_digest(box, current, entries=entries, owners=owners, only=only)
 
 
 def _undo_error(box: Box, mismatch: list[str], differences: dict | None, notes: list[str], root: Path) -> str:
@@ -1868,7 +1882,7 @@ def _original_gateway(box: Box, manifest: dict) -> str | None:
     if src.get("mode") != "alongside" or box.mode() == "alongside" or manifest.get("name") != box_name(box) \
             or (src.get("paths") or {}).get("wizard_home") != str(box.home):
         return None
-    home = host_main_agent_home(box.env)
+    home = src.get("hermes_home") or host_main_agent_home(box.env)
     if not home:
         return None
     try:

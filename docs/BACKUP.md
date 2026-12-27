@@ -425,6 +425,7 @@ wam backup verify   FILE                                        # decrypt + chec
 wam backup import   FILE [--yes]                                # restore / move here (verify first, undo kept)
 wam backup import   --from-repo [SNAPSHOT|latest] [--s3 URL | --path DIR | --sftp T] [--yes]   # same, from restic
 wam backup snapshots [--s3 URL | --path DIR | --sftp T]           # the repository's Wizard snapshots
+wam backup move-agent [--hermes-home DIR] [--yes]               # alongside -> standard here (alongside-to-standard.md)
 wam backup undo                                                 # put back what was here before the last import
 wam backup activate --old-is-off                                # resume what was active at export
 wam backup key      new|show-id|set [--out FILE] [--key-file F] # recovery key (shown once)
@@ -443,9 +444,9 @@ from `WIZARD_S3_ACCESS_KEY_ID` / `WIZARD_S3_SECRET_ACCESS_KEY`, `--s3-credential
 variables are read by the engine only: they are removed from the environment of every child process (stock `hermes`,
 `docker` helpers; restic gets its own minimal environment).
 
-`export`, `import`, `undo`, `activate`, `run` and `prune` take one engine lock per box; a second one exits 1 with
+`export`, `import`, `move-agent`, `undo`, `activate`, `run` and `prune` take one engine lock per box; a second one exits 1 with
 "another backup or restore is running" (a scheduled `run` exits 0 and records `last_skipped` in
-`backup-status.json`). `import` is refused (exit 1, nothing changed) while the last restore is unfinished (`failed`,
+`backup-status.json`). `import` (and `move-agent`) is refused (exit 1, nothing changed) while the last restore is unfinished (`failed`,
 `applying`, `setting-aside`, `undo-failed`, or an undo that stopped part way): run `wam backup undo` first, so the
 real previous Wizard is never replaced as the thing undo puts back.
 
