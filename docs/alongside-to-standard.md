@@ -31,4 +31,7 @@ such file: it is recognised by its Agent Service state still belonging to the ow
 
 `wam bootstrap` then saves the container agent's API key in the Agent Service, which until then holds the host Hermes'.
 
+A backup made alongside holds the Agent Service's data as the owner's. `wam backup import` hands it to the recipe's user
+when the box it restores onto is a standard one.
+
 `wam backup activate` refuses while the original gateway still runs on the same box, so one gateway owns the agent.

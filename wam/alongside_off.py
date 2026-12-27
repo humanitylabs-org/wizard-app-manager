@@ -71,8 +71,9 @@ def recipe_user(runtipi_root: Path, store: str, app_id: str, service: str) -> st
 
 def recipe_images(runtipi_root: Path, store: str, app_id: str) -> list[str]:
     from .private import images
+    recipe = Path(runtipi_root) / "apps" / store / app_id / "docker-compose.yml"
     try:
-        return images(yaml.safe_load((Path(runtipi_root) / "apps" / store / app_id / "docker-compose.yml").read_text()) or {})
+        return images(yaml.safe_load(recipe.read_text()) or {})
     except (OSError, ValueError, yaml.YAMLError, AttributeError):
         return []
 

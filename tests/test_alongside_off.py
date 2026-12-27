@@ -271,3 +271,34 @@ def test_a_moved_box_reads_as_fresh_to_the_installer(box):
     assert ask() == "alongside"
     off(box)
     assert ask() == "fresh"
+
+
+def _restore_box(box, mode, uid):
+    from wam.backup import restore
+    runner = SimpleNamespace(container_owner=lambda u, g: (uid, 1000))
+    r = SimpleNamespace(steps=[], step=lambda **kw: r.steps.append(kw))
+    b = SimpleNamespace(home=box.home, runtipi_root=box.root, runner=runner, mode=lambda: mode)
+    apps = [{"id": AS, "urn": f"{AS}:{STORE}", "provides": ["agent-service"]},
+            {"id": UX, "urn": f"{UX}:{STORE}", "provides": ["shell"]}]
+    return lambda source: restore._standard_owners(b, r, {"source": {"mode": source}}, apps), r
+
+
+def test_a_backup_made_alongside_is_handed_to_the_recipe_user_on_a_standard_box(box):
+    put_back, r = _restore_box(box, "full", 0)
+    put_back("alongside")   # the archive keeps the source's owners: the service ran as uid 0 there
+    assert [x[1][-1] for x in box.log] == ["find /give -mindepth 1 -user 0 -exec chown -h 1000:1000 {} +"]
+    assert r.steps == [{"kind": "app_owner", "urn": f"{AS}:{STORE}"}]
+
+
+@pytest.mark.parametrize("here, source, uid", [("alongside", "alongside", 0), ("full", "full", 0),
+                                               ("full", "alongside", 1000)])
+def test_any_other_restore_leaves_owners_alone(box, here, source, uid):
+    put_back, _ = _restore_box(box, here, uid)
+    put_back(source)
+    assert box.log == []
+
+
+def test_an_import_never_brings_or_replaces_this_boxs_runtipi_key():
+    """`wam serve` writes it again within a minute: set aside, it stopped the import with "refusing to overwrite"."""
+    from wam.backup.box import skip_home_entry
+    assert skip_home_entry("runtipi-cli-key", False) and skip_home_entry(alongside_off.FILE, False)
