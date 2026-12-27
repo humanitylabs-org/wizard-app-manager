@@ -1467,9 +1467,9 @@ def share_agent_key(c: Config, rt: Runtipi) -> bool:
         urn = f"{app_id}:{STORE}"
         app = (rt.app(urn) or {}).get("app") or {}
         current = app.get("config") or {}
-        if current.get("WIZARD_HERMES_API_KEY") == key:
-            continue
-        rt.req("PATCH", f"/app-lifecycle/{urn}/update-config", {**current, "WIZARD_HERMES_API_KEY": key}, timeout=120)
+        if current.get("WIZARD_HERMES_API_KEY") != key:
+            rt.req("PATCH", f"/app-lifecycle/{urn}/update-config", {**current, "WIZARD_HERMES_API_KEY": key}, timeout=120)
+        # Also when the saved key already matches: an earlier run may have saved it and failed to restart.
         if app.get("status") == "running":
             res = app_lifecycle(c, "restart", app_id)
             if res.get("error"):

@@ -198,7 +198,13 @@ def test_the_agent_service_gets_the_container_agents_key(box, monkeypatch):
     env.write_text("HERMES_API_KEY=container-key\n")
     box.rt.apps["hermes-agent"] = {"status": "running"}
     box.rt.apps[AS]["config"] = {"port": 8797, "WIZARD_HERMES_API_KEY": "host-key"}
-    assert cli.share_agent_key(box.c, box.rt) is True
+    works = cli.app_lifecycle
+    monkeypatch.setattr(cli, "app_lifecycle", lambda *a, **k: {"error": "restart did not finish"})
+    with pytest.raises(RuntimeError, match="did not finish"):
+        cli.share_agent_key(box.c, box.rt)
+    monkeypatch.setattr(cli, "app_lifecycle", works)
+    box.rt.apps[AS]["config"] = {**box.rt.apps[AS]["config"], "WIZARD_HERMES_API_KEY": "container-key"}   # saved by it
+    assert cli.share_agent_key(box.c, box.rt) is True   # the next run still restarts the service on the new key
     assert box.rt.reqs == [("PATCH", f"/app-lifecycle/{AS}:{STORE}/update-config",
                             {"port": 8797, "WIZARD_HERMES_API_KEY": "container-key"})]
     assert box.log == [("restart", AS)] and not (box.home / alongside_off.FILE).exists()
