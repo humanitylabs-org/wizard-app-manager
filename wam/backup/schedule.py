@@ -9,7 +9,7 @@ Config:
 `target.kind`: `s3` ({endpoint, bucket, prefix, region, path_style, object_lock}), `path` ({path}) or `sftp`
 ({url: "sftp:user@host:/path"}). The repository password is this box's recovery key (its WZRK-… text), given to
 restic only as a 0600 password file (wam/backup/restic.py). A systemd --user timer runs `wam backup run --scheduled`:
-  lock → restic present (installed and checksum-checked if missing) → repository opened (or created)
+  lock → restic present (installed and checksum-checked if missing) → repository opened (or created), without a lock
        → a crashed run's stale restic lock on this box removed (`restic unlock`; live/other-host locks left, #870)
        → capture streamed into `restic backup --stdin` (snapshot.py; only changed chunks upload)
        → retention: `forget --keep-daily D --keep-weekly W --keep-monthly M --prune` (defaults 7/4/6)
@@ -44,6 +44,13 @@ RETENTION = {"daily": 7, "weekly": 4, "monthly": 6}
 VERIFY = {"read_data_subset": "10%", "every_days": 7}
 PRUNE_BY = ("box", "owner")
 RESTIC_STALE_AFTER = 30 * 60      # restic refreshes a live lock every 5 min; older than this it calls it stale
+
+# Time budgets (#1828). Each phase ends by its own limit; the whole-run limit is their sum, so it only ends a run
+# that is truly stuck and never a healthy cleanup or check.
+CAPTURE_LIMIT = 24 * 3600         # a scheduled run's capture and upload (snapshot.CaptureTimeout)
+OVERHEAD_LIMIT = 4 * 3600         # opening the repository, its locks, stats, starting an app again
+RUN_LIMIT = CAPTURE_LIMIT + restic.FORGET_TIMEOUT + 2 * restic.CHECK_TIMEOUT + OVERHEAD_LIMIT
+STOP_LIMIT = 20 * 60              # after SIGTERM: start a stopped app again (at most 15 min), let restic unlock
 
 
 class ScheduleError(RuntimeError):
@@ -255,7 +262,8 @@ def public(cfg: dict | None) -> dict:
 def show(box: Box) -> dict:
     cfg = load(box)
     return {"ok": True, **public(cfg), "credentials_stored": bool(credentials(box)),
-            "key_stored": bool(keylib.stored_key(box.home)), "last": read_status(box)}
+            "key_stored": bool(keylib.stored_key(box.home)), "last": read_status(box),
+            "run_limit_seconds": RUN_LIMIT, "stop_limit_seconds": STOP_LIMIT}
 
 
 def off(box: Box) -> dict:
@@ -302,11 +310,16 @@ def unit_dir(box: Box) -> Path:
     return Path(box.env.get("HOME") or Path.home()) / ".config" / "systemd" / "user"
 
 
+UNIT_LIMITS = (f"TimeoutStartSec={RUN_LIMIT // 3600}h\nTimeoutStopSec={STOP_LIMIT // 60}min\n"
+               "KillMode=control-group\n")
+OLD_LIMIT = "TimeoutStartSec=6h"      # shipped by #1568: it covered the whole run and cut a long cleanup off
+
+
 def unit_texts(cfg: dict, wam: str) -> dict[str, str]:
     cal = EVERY[cfg.get("every") or "daily"].format(at=cfg.get("at") or "03:30")
     service = (f"[Unit]\nDescription=Wizard scheduled backup (restic)\nAfter=network-online.target\n"
                f"Wants=network-online.target\n\n"
-               f"[Service]\nType=oneshot\nNice=10\nIOSchedulingClass=idle\nTimeoutStartSec=6h\nKillMode=control-group\n"
+               f"[Service]\nType=oneshot\nNice=10\nIOSchedulingClass=idle\n{UNIT_LIMITS}"
                f"ExecStart={wam} backup run --scheduled\n")
     timer = (f"[Unit]\nDescription=Wizard scheduled backup timer\n\n[Timer]\nOnCalendar={cal}\nPersistent=true\n"
              f"RandomizedDelaySec=15min\n\n[Install]\nWantedBy=timers.target\n")
@@ -411,17 +424,13 @@ def run(box: Box, scheduled: bool = False, now: float | None = None) -> dict:
         return {"ok": True, "skipped": "scheduled backups are off"}
     if scheduled:
         refresh_units(box, cfg)
-    old_term = _stop_on_sigterm()
     try:
-        with lock(box):
-            st = _run(box, cfg, now)
+        with _stop_on_sigterm(), lock(box):
+            st = _run(box, cfg, now, max_capture=CAPTURE_LIMIT if scheduled else None)
     except Busy as e:
         if scheduled:
             _note_skipped(box, str(e))
         raise
-    finally:
-        if old_term is not None:
-            signal.signal(signal.SIGTERM, old_term)
     try:   # Home > Resources: tell the owner once when the main agent is left out (wizard-ux#1743)
         from .. import backup_health
         backup_health.after_run(box.home, st)
@@ -458,28 +467,60 @@ def tell_timeouts(box: Box, st: dict, notify=None) -> str:
     return "told" if notify(TIMEOUT_TITLE, msg) else "not delivered"
 
 
+@contextmanager
 def _stop_on_sigterm():
     """A SIGTERM (systemd's TimeoutStartSec, #1567) ends the run through Python's cleanup, so `finally` blocks start
-    an app that was stopped for its archive again. Returns the old handler (None: not the main thread)."""
+    an app that was stopped for its archive again and restic removes its lock. A second one never cuts that cleanup
+    short: it is bounded already, and SIGKILL still works."""
+    stopping = False
+
     def stop(signum, frame):
-        raise SystemExit(f"stopped by signal {signum}")
+        nonlocal stopping
+        if not stopping:
+            stopping = True
+            raise SystemExit(f"stopped by signal {signum}")
     try:
-        return signal.signal(signal.SIGTERM, stop)
+        old = signal.signal(signal.SIGTERM, stop)
     except ValueError:      # not the main thread
-        return None
+        yield
+        return
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, old)
+
+
+def _refreshed_service(have: str, want: str) -> str:
+    """What an existing service file becomes: this release's text when wam wrote it; in a file the owner changed only
+    the old 6 h line is corrected and everything else stays (#1828)."""
+    shipped = [want.replace(UNIT_LIMITS, old) for old in (
+        f"{OLD_LIMIT}\nKillMode=control-group\n", "TimeoutStartSec=infinity\n", "")]
+    shipped.append(shipped[-1].replace(" (restic)", "").replace("Wants=network-online.target\n", ""))
+    if have in shipped:
+        return want
+    limits = UNIT_LIMITS.splitlines()[:1 if "TimeoutStopSec=" in have else 2]
+    return re.sub(rf"(?m)^{OLD_LIMIT}$", "\n".join(limits), have)
 
 
 def refresh_units(box: Box, cfg: dict) -> bool:
-    """Rewrite this box's unit files when they differ from what this release writes (an older one had no time
-    limit, #1567). Only when the service file exists; takes effect from the next run. True when rewritten."""
+    """Bring this box's unit files up to this release (an older one had no time limit, #1567, or one shorter than
+    its own phases, #1828): on every WizardOS update and at the start of a scheduled run. Only when the service file
+    exists. Drop-ins (`wizard-backup.service.d/`) and an existing timer are never touched. systemd applies the new
+    limit to a run already going as well. True when rewritten."""
     d = unit_dir(box)
     wam = box.env.get("WAM_BIN") or "%h/.local/bin/wam"
     texts = unit_texts(cfg, wam)
     svc = d / f"{UNIT}.service"
     try:
-        if not svc.is_file() or all((d / n).is_file() and (d / n).read_text() == t for n, t in texts.items()):
+        if not svc.is_file():
             return False
-        write_units(box, cfg)
+        have, timer = svc.read_text(), d / f"{UNIT}.timer"
+        new = _refreshed_service(have, texts[svc.name])
+        if new == have and os.path.lexists(timer):
+            return False
+        svc.write_text(new)
+        if not os.path.lexists(timer):
+            timer.write_text(texts[timer.name])
     except OSError as e:
         log(f"note: could not refresh the backup unit files: {e}")
         return False
@@ -625,7 +666,7 @@ def _read_data_due(cfg: dict, prev: dict | None, now: float) -> bool:
     return not last.get("ok") or now - float(last.get("at") or 0) >= days * 86400 - 3600
 
 
-def _run(box: Box, cfg: dict, now: float | None = None) -> dict:
+def _run(box: Box, cfg: dict, now: float | None = None, max_capture: float | None = None) -> dict:
     t0 = time.time()
     now = now or t0
     t = cfg["target"]
@@ -641,8 +682,10 @@ def _run(box: Box, cfg: dict, now: float | None = None) -> dict:
         with open_repo(box, t, key) as repo:
             st["repository_created"] = repo.open_or_init()["initialized"]
             st["locks"] = clear_stale_locks(repo)     # a crashed run's lock would fail forget (#870)
+            if st["locks"]["left"]:
+                repo.require_free()     # another run's prune: stop here, before any app is stopped for its archive
             log("capturing into the repository (only changed data is uploaded)")
-            bk = snapshot.backup(box, repo, host, min_free_bytes=floor)
+            bk = snapshot.backup(box, repo, host, min_free_bytes=floor, max_seconds=max_capture)
             st.update({k: bk[k] for k in ("snapshot", "short_id", "data_added", "data_added_packed", "capture_bytes",
                                           "entries", "agents", "apps", "peak_extra_disk_bytes", "restic_cache_bytes")})
             st["backup_seconds"] = bk["seconds"]
@@ -672,8 +715,13 @@ def _run(box: Box, cfg: dict, now: float | None = None) -> dict:
         st.update({"ok": False, "verified": False, "error": "stopped: free disk below floor",
                    "stopped_low_disk": True, "free_bytes": e.free, "min_free_bytes": e.floor,
                    "message": str(e), "kind": "LowDiskStop"})
-    except Exception as e:  # noqa: BLE001 - every failure is reported in the status file
+    except (Exception, snapshot.CaptureTimeout) as e:  # noqa: BLE001 - every failure is reported in the status file
         st.update({"ok": False, "verified": False, "error": str(e)[:500], "kind": type(e).__name__})
+    except BaseException as e:      # stopped from outside (SIGTERM, Ctrl-C): say so, then end
+        saved = "; the snapshot was saved, the next run finishes the cleanup and checks" if st.get("snapshot") else ""
+        st.update({"ok": False, "verified": False, "kind": "Stopped",
+                   "error": f"the backup was stopped before it finished ({str(e) or type(e).__name__}){saved}"})
+        raise
     finally:
         st["finished_at"] = int(time.time())
         st["seconds"] = round(time.time() - t0, 1)
@@ -712,7 +760,7 @@ def prune_now(box: Box, *, creds_file: str | None = None) -> dict:
     key = keylib.stored_key(box.home)
     if not key:
         raise ScheduleError("this box has no stored recovery key")
-    with lock(box):
+    with _stop_on_sigterm(), lock(box):
         with repo_for(box, key=key, creds_file=creds_file) as repo:
             locks = clear_stale_locks(repo)
             res = apply_retention(repo, cfg, snapshot.host_name(cfg.get("box_id") or "box"), owner=True)

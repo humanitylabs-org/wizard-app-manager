@@ -40,6 +40,15 @@ class LowDiskStop(KeyboardInterrupt):
                          "Free some space; nothing was changed.")
 
 
+class CaptureTimeout(KeyboardInterrupt):
+    """The capture used up its share of a scheduled run's time. Unwinds like LowDiskStop, so an app stopped for its
+    archive is started again and no partial snapshot is saved (#1828)."""
+
+    def __init__(self, seconds: float) -> None:
+        super().__init__(f"saving this box's data took longer than {seconds / 3600:g} h, the most a scheduled backup "
+                         "allows; nothing was saved this time. `wam backup run` in a terminal has no such limit.")
+
+
 def validate_floor(value: int | None) -> int | None:
     if value is not None and (type(value) is not int or value <= 0):
         raise ValueError("min_free_bytes must be a positive integer number of bytes")
@@ -74,10 +83,11 @@ class PeakDisk:
     """
 
     def __init__(self, paths: list[Path], every: float = 0.25, *, disk_free=None,
-                 min_free_bytes: int | None = None) -> None:
+                 min_free_bytes: int | None = None, max_seconds: float | None = None) -> None:
         self.paths = [p for p in paths if p]
         self.disk_free = disk_free or (lambda p: shutil.disk_usage(p).free)
         self.min_free_bytes = validate_floor(min_free_bytes)
+        self.max_seconds, self._began = max_seconds, time.monotonic()
         self._armed = False
         self.base = {p: _tree_bytes(p) for p in self.paths}
         self.peak = 0
@@ -101,6 +111,8 @@ class PeakDisk:
     def _alarm(self, signum, frame) -> None:
         try:
             self.check_free()
+            if self.max_seconds is not None and time.monotonic() - self._began > self.max_seconds:
+                raise CaptureTimeout(self.max_seconds)
         except BaseException:
             signal.setitimer(signal.ITIMER_REAL, 0)
             raise
@@ -135,7 +147,8 @@ class PeakDisk:
 
 # ---------------------------------------------------------------- backup
 
-def backup(box: Box, repo: Repo, host: str, *, min_free_bytes: int | None = None) -> dict:
+def backup(box: Box, repo: Repo, host: str, *, min_free_bytes: int | None = None,
+           max_seconds: float | None = None) -> dict:
     t0 = time.time()
     got: dict = {}
 
@@ -143,7 +156,7 @@ def backup(box: Box, repo: Repo, host: str, *, min_free_bytes: int | None = None
         got.update(capture.export(box, plain_stream=stream))
         peak.check_free()  # Final admission before restic sees EOF and is allowed to publish a snapshot.
     with PeakDisk([box.work_dir(), box.runtipi_root / "backups"], disk_free=box.disk_free,
-                  min_free_bytes=min_free_bytes) as peak:
+                  min_free_bytes=min_free_bytes, max_seconds=max_seconds) as peak:
         summary = repo.backup_stream(write, filename=FILENAME, host=host, tags=TAGS)
         peak.sample()
     cache = repo.cache_dir()

@@ -225,7 +225,8 @@ both a repository and a `.wizardbackup` file. Nothing readable leaves the box: r
 pack, index and snapshot (AES-256-CTR + Poly1305) before upload.
 
 **One run** (`wam backup run`, what the systemd `--user` timer runs with `--scheduled`): lock → restic present →
-open (or create) the repository → **stale locks**: a restic lock made on this box by a process that no longer
+open (or create) the repository (read without a lock, so a dead prune's exclusive lock cannot stop the run before the
+next step) → **stale locks**: a restic lock made on this box by a process that no longer
 runs (a crashed earlier run) is removed with `restic unlock`, which only removes stale locks, when this box noted
 starting that restic (`~/.cache/wizard-backup/restic-started.jsonl`) or the lock is older than restic's 30-minute
 stale limit; a lock held by a live process, made on another machine, or young and not started here (a box with the
@@ -318,6 +319,23 @@ another restic there). A download whose sha256 differs is refused and nothing is
 **Timer.** `~/.config/systemd/user/wizard-backup.{service,timer}` (`Persistent=true`, a randomised delay). A user timer
 only fires while the user has a systemd instance, so `schedule set` runs `loginctl enable-linger` for the box user
 (skipped under tests).
+
+**Time limits (#1828).** Each phase has its own: capture and upload 24 h (scheduled runs only; none for a run started
+by hand), `forget --prune` 12 h, each `restic check` 24 h, everything around them 4 h. The service's
+`TimeoutStartSec` is their sum (88 h, `schedule.RUN_LIMIT`), so a phase always ends by its own limit first and systemd
+only ends a run that is truly stuck. A daily timer does not start a second run while one is going. No systemd override
+is needed on a large repository. `wam backup status --json` gives both limits (`run_limit_seconds`,
+`stop_limit_seconds`) to a program that starts `wam backup run` itself.
+
+**Stopping a run.** SIGTERM (systemd, or `kill`) or Ctrl-C on `wam backup run` / `prune` starts an app that was stopped
+for its archive again, asks restic to stop so it removes its own lock, and kills it after a minute if it has not
+(`TimeoutStopSec` is 20 min, mostly for that app start). The status then says `kind: "Stopped"` and whether the
+snapshot was already saved. Never SIGKILL only `wam`: restic would go on and keep the repository locked.
+
+**Existing units.** Every WizardOS update (`install.sh`) and the start of each scheduled run bring an older service file
+up to date, and systemd applies the new limit to a run already going. In a file the owner changed, only the old
+`TimeoutStartSec=6h` line is corrected; drop-ins (`wizard-backup.service.d/*.conf`) and an existing timer are never
+touched. The nightly maintenance catch-up starts this same service and waits for it at most 2 hours.
 
 **Restore from the repository.** `wam backup import --from-repo [SNAPSHOT|latest]` (target from `backup.json`, or
 `--s3/--path/--sftp` plus `--s3-credentials-file` / `WIZARD_S3_*` / a prompt on a new box; key by the usual rules)

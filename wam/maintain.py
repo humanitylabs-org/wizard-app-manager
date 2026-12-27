@@ -501,6 +501,31 @@ def backup_state(home: Path) -> dict:
     return {"state": "on", "status": st, "every": cfg.get("every")}
 
 
+BACKUP_WAIT = 2 * 3600    # how long the nightly run waits for a catch-up backup; the backup itself goes on past it
+
+
+def _start_backup(runner) -> int | None:
+    """Run the scheduled backup under its own systemd unit, so its own time limit applies and not this run's (#1828),
+    and wait a while for it. Its exit code, or None when it is still working. A box without the unit runs it here."""
+    from .backup import schedule
+    unit = f"{schedule.UNIT}.service"
+    try:
+        p = runner(["systemctl", "--user", "show", "-p", "LoadState", "--value", unit], capture_output=True, text=True,
+                   timeout=30)
+        loaded = p.returncode == 0 and p.stdout.strip() == "loaded"
+    except (OSError, subprocess.SubprocessError):
+        loaded = False
+    if not loaded:
+        wam = shutil.which("wam") or str(Path.home() / ".local/bin/wam")
+        return runner([wam, "backup", "run", "--scheduled", "--json"], capture_output=True, text=True,
+                      timeout=schedule.RUN_LIMIT).returncode
+    try:      # a backup already going is joined, not started twice; giving up the wait does not stop it
+        return runner(["systemctl", "--user", "start", unit], capture_output=True, text=True,
+                      timeout=BACKUP_WAIT).returncode
+    except subprocess.TimeoutExpired:
+        return None
+
+
 def backup_step(home: Path, runner=subprocess.run, now: float | None = None) -> dict:
     """Catch up a missed scheduled backup; never a second copy of the backup schedule. The backup engine keeps its
     own lock, so a backup already running makes this a no-op."""
@@ -513,13 +538,13 @@ def backup_step(home: Path, runner=subprocess.run, now: float | None = None) -> 
     due = BACKUP_DUE_HOURS * (7 if b.get("every") == "weekly" else 1)
     if age is not None and age < due:
         return {**b, "ran": False, "age_hours": round(age, 1)}
-    wam = shutil.which("wam") or str(Path.home() / ".local/bin/wam")
     try:
-        p = runner([wam, "backup", "run", "--scheduled", "--json"], capture_output=True, text=True, timeout=4 * 3600)
-        rc = p.returncode
+        rc = _start_backup(runner)
     except (OSError, subprocess.SubprocessError) as exc:
         return {**b, "ran": True, "state": "error", "reason": f"catch-up backup failed to start: {exc}"}
     b = backup_state(home)
+    if rc is None:
+        return {**b, "ran": True, "result": "running"}
     ok = rc == 0 and (b.get("status") or {}).get("ok") is not False
     return {**b, "ran": True, "exit_code": rc, "result": "ok" if ok else "failed"}
 
