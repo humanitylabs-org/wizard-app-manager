@@ -6,6 +6,8 @@ import shutil
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -139,7 +141,8 @@ def test_the_undo_copy_counts_in_the_space_check(realbox):
     assert (data / "notes.db").read_text() == KEPT and not (new.home / "restores").exists()
 
 
-def test_undo_waits_with_the_kept_data_until_the_app_is_uninstalled(realbox, monkeypatch):
+@pytest.mark.parametrize("api_down", [False, True])
+def test_undo_waits_with_the_kept_data_until_the_app_is_uninstalled(realbox, monkeypatch, api_down):
     """Runtipi's uninstall deletes the folder when it ends, so nothing goes back into it before that."""
     new = realbox["new"]
     out = _export(realbox)
@@ -153,10 +156,19 @@ def test_undo_waits_with_the_kept_data_until_the_app_is_uninstalled(realbox, mon
         if urn == NOTES:
             raise restore.RuntipiError("uninstall timed out")
         return real(self, urn, remove_backups)
+
+    real_app = FakeRuntipi.app
+
+    def app(self, urn):
+        if urn == NOTES and api_down:
+            raise restore.RuntipiError(f"GET /apps/{urn} -> 503")
+        return real_app(self, urn)
     monkeypatch.setattr(FakeRuntipi, "uninstall", stuck)
+    monkeypatch.setattr(FakeRuntipi, "app", app)
     code, res = _cli(new.box(), "undo")
     assert code != 0 and any("not uninstalled yet" in n for n in res["notes"]), res
     monkeypatch.setattr(FakeRuntipi, "uninstall", real)
+    monkeypatch.setattr(FakeRuntipi, "app", real_app)
     _undone(new, before)                                                # the copy was kept: a second try finishes it
     assert (data / "notes.db").read_text() == KEPT
 

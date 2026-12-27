@@ -690,11 +690,21 @@ def _snapshot_app(box: Box, r: "_Restore", a: dict, *, left_behind: bool = False
            **({"left_behind": True} if left_behind else {}))
 
 
+def _confirm_uninstalled(box: Box, urn: str) -> None:
+    """Runtipi's uninstall ends with deleting the app's folder, so what the app had left behind goes back only once
+    Runtipi itself says the app is gone (an API error says nothing)."""
+    st = _install_status(box, urn)
+    if st != "missing":
+        raise RestoreError(f"the app is not uninstalled yet (status {st}); the copy is kept, "
+                           "run `wam backup undo` again")
+
+
 def _put_left_behind_back(box: Box, r: "_Restore", urn: str) -> None:
     """The restore installed this app and took it off again, and Runtipi's uninstall deletes its folders: what the
     app had left behind before goes back."""
     for s in r.journal["steps"]:
         if s["kind"] == "app_snapshot" and s["urn"] == urn and s.get("left_behind"):
+            _confirm_uninstalled(box, urn)
             _put_back(box, urn, Path(s["archive"]), whole=True)
 
 
@@ -1016,8 +1026,8 @@ def _apply(box: Box, r: _Restore, p: dict, current_agents: list[Agent]) -> None:
                 r.step(kind="app_refused", urn=a["urn"], message=v["message"])
                 try:
                     box.rt.uninstall(a["urn"])
-                    if box.wait_status(a["urn"], {"missing"}, timeout=900) == "missing":
-                        _put_left_behind_back(box, r, a["urn"])
+                    box.wait_status(a["urn"], {"missing"}, timeout=900)
+                    _put_left_behind_back(box, r, a["urn"])
                 except RuntipiError as e:
                     p["warnings"].append(f"{a['id']}: could not uninstall the older release it got: {e}")
                 except RestoreError as e:
@@ -1497,12 +1507,10 @@ def _undo(box: Box) -> dict:
         if s["kind"] in ("app_snapshot", "volume_snapshot") and s.get("archive"):
             log(f"putting back {s['urn']}" + (" (its volumes)" if s["kind"] == "volume_snapshot" else ""))
             try:
-                if s["kind"] == "app_snapshot":
-                    st = _stop_app(box, s["urn"])
-                    if s.get("left_behind") and st != "missing":
-                        # Runtipi may still delete the app's folder: never put the only copy's content there yet
-                        raise RestoreError(f"the app is not uninstalled yet (status {st}); the copy is kept, run "
-                                           "`wam backup undo` again")
+                if s.get("left_behind"):
+                    _confirm_uninstalled(box, s["urn"])
+                elif s["kind"] == "app_snapshot":
+                    _stop_app(box, s["urn"])
                 _put_back(box, s["urn"], Path(s["archive"]),
                           APP_ROOTS if s["kind"] == "app_snapshot" else ("volumes",),
                           whole=bool(s.get("left_behind")))
