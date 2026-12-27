@@ -302,3 +302,26 @@ def test_an_import_never_brings_or_replaces_this_boxs_runtipi_key():
     """`wam serve` writes it again within a minute: set aside, it stopped the import with "refusing to overwrite"."""
     from wam.backup.box import skip_home_entry
     assert skip_home_entry("runtipi-cli-key", False) and skip_home_entry(alongside_off.FILE, False)
+
+
+def test_the_backup_file_helper_speaks_host_ids_on_rootless_docker(tmp_path):
+    """The import failed on `fchown ... invalid argument`: a host uid was handed to a container that can't map it."""
+    from wam.backup import filesystem
+    rows = [(0, 1000, 1), (1, 100000, 65536)]
+    b = SimpleNamespace(home=tmp_path, runtipi_root=tmp_path / "rt", files_root=lambda: tmp_path / "media",
+                        runner=SimpleNamespace(rootless=lambda: True, id_map=lambda kind: rows))
+    sent, answer = [], [0o100600, 1, 1, 1, 1000, 0, 5, 1, 1, 1]
+    access = filesystem.Access(b)
+    access.proc = SimpleNamespace(stdin=SimpleNamespace(write=lambda t: sent.append(json.loads(t)), flush=lambda: None),
+                                  stdout=SimpleNamespace(readline=lambda: json.dumps({"ok": True, "value": answer})))
+    access.call("chown", tmp_path / ".env", uid=100999, gid=1000)
+    assert (sent[0]["uid"], sent[0]["gid"]) == (1000, 0)
+    st = access.call("stat", tmp_path / ".env")
+    assert (st[4], st[5]) == (100999, 1000)
+    with pytest.raises(OSError, match="outside the Docker user namespace"):
+        access.call("chown", tmp_path / ".env", uid=500, gid=1000)
+    b.runner.rootless = lambda: False
+    plain = filesystem.Access(b)
+    plain.proc = access.proc
+    plain.call("chown", tmp_path / ".env", uid=100999, gid=1000)
+    assert (sent[-1]["uid"], sent[-1]["gid"]) == (100999, 1000)

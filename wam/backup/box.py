@@ -1038,7 +1038,7 @@ class HermesRunner:
         if datafs.lstat(out_zip).st_uid == me[0]:
             return
         try:
-            datafs.chown(out_zip, *self.container_owner(*me))
+            datafs.chown(out_zip, *me)
         except OSError as e:
             raise HermesError(f"could not take over the archive hermes backup wrote ({e})") from None
 
