@@ -285,17 +285,17 @@ def gateway_proof(home) -> str:
 
 
 GATEWAY_CONTROL = ("_updates", "_main-compare", "_connections", "_disk", "_feature-switches", "_app-updates",
-                   "_backup-health")   # owner gate unchanged
+                   "_backup-health", "_app-checks")   # owner gate unchanged
 
 
 def gateway_path_ok(path: str) -> bool:
     """The gateway listener answers a plain app id and the Settings/Tracker routes (Updates, About's main compare,
-    Connections, the disk encryption line, feature switches, app updates, Start of a stopped app, the agent build read
+    Connections, the disk encryption line, feature switches, app updates, scheduled app checks, Start of a stopped app, the agent build read
     and its previews' list and Save),
     nothing else: removal, host-access and view reverts stay on the root-peer :7791 listener."""
     p = path.strip("/")
     return (bool(ID.fullmatch(p)) or p in (*GATEWAY_CONTROL[:2], "_disk", "_feature-switches", "_withdrawn-switches", "_switch-feedback", "_app-updates",
-                                         "_backup-health")
+                                         "_backup-health", "_app-checks")
             or p == "_connections" or p.startswith("_connections/")
             or (p.startswith("_start/") and bool(ID.fullmatch(p.removeprefix("_start/"))))
             or (p.startswith("_builds/") and bool(ID.fullmatch(p.removeprefix("_builds/"))))   # #997, read-only
