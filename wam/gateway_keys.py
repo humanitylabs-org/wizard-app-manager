@@ -284,10 +284,12 @@ WATCH_RETRY_S = 5.0
 
 def watch_step(c) -> float:
     """One look of the watch below. Returns the seconds until the next one."""
-    from . import stock_move
+    from . import restore_lock, stock_move
     try:
-        if not stock_move.busy(c.home) and keep_private(c.home, c.runtipi_root):
-            print("gateway keys: the Agent Service's key file was open to everyone; private again", flush=True)
+        # never into data a backup import or undo is putting back (#1846)
+        with restore_lock.no_restore(getattr(c, "runtipi_root", None), wait=False) as free:
+            if free and not stock_move.busy(c.home) and keep_private(c.home, c.runtipi_root):
+                print("gateway keys: the Agent Service's key file was open to everyone; private again", flush=True)
         return WATCH_EVERY_S
     except Exception as e:  # noqa: BLE001 - keep watching
         print(f"gateway keys: the Agent Service's key file is still open ({str(e)[:160]})", file=sys.stderr, flush=True)

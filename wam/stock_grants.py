@@ -595,7 +595,7 @@ def write_share_overlay(files: Files, path: Path, mounts: dict[str, list[dict]])
     """Put (or with {}, remove) the share mounts in one app's user-config override; keep everything else in the file
     (wam's network block, the owner's own lines). Compose merges service volumes by target, so a share replaces the
     recipe's own placeholder at that path, and removing it brings the placeholder back. True when the file changed."""
-    from .network import dump_yaml, load_yaml
+    from .network import dump_yaml, load_yaml, same_override
     before = files.read(path)
     doc = (load_yaml(before) or {}) if before else {}
     if not isinstance(doc, dict):
@@ -641,7 +641,7 @@ def write_share_overlay(files: Files, path: Path, mounts: dict[str, list[dict]])
         text = "".join(head) + "services: {}\n"
     else:
         text = "".join(head) + (SHARES_HEADER if SHARES_MARK in doc else "") + dump_yaml(doc)
-    if text == (before or ""):
+    if same_override(before, doc or {"services": {}}):
         return False
     return files.write(path, text, 0o644)
 
@@ -692,7 +692,7 @@ def one_shot_jobs(compose: dict | None) -> list[str]:
 
 def write_jobs_overlay(files: Files, path: Path, jobs: list[str]) -> bool:
     """Put (or with [], remove) the jobs' `runtipi.managed: "false"` label in one app's override. True when changed."""
-    from .network import dump_yaml, load_yaml
+    from .network import dump_yaml, load_yaml, same_override
     before = files.read(path)
     doc = (load_yaml(before) or {}) if before else {}
     if not isinstance(doc, dict):
@@ -729,7 +729,7 @@ def write_jobs_overlay(files: Files, path: Path, jobs: list[str]) -> bool:
         if line + "\n" != JOBS_HEADER:
             head.append(line + "\n")
     text = "".join(head) + ((JOBS_HEADER if JOBS_MARK in doc else "") + dump_yaml(doc) if doc else "services: {}\n")
-    if text == (before or ""):
+    if same_override(before, doc or {"services": {}}):
         return False
     return files.write(path, text, 0o644)
 
