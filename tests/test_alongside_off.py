@@ -218,8 +218,10 @@ def test_the_hand_over_command_changes_only_the_named_owner(tmp_path):
     (tmp_path / "a b" / "x").write_text("1")
     (tmp_path / "link").symlink_to("/etc/passwd")
     me = f"{os.getuid()}:{os.getgid()}"
-    run = lambda uid: subprocess.run(["sh", "-c", f"find {tmp_path} -mindepth 1 -user {uid} -exec chown -h {me} {{}} +"],
-                                     capture_output=True, text=True)
+
+    def run(uid):
+        return subprocess.run(["sh", "-c", f"find {tmp_path} -mindepth 1 -user {uid} -exec chown -h {me} {{}} +"],
+                              capture_output=True, text=True)
     assert run(os.getuid()).returncode == 0 and run(4242).stderr == ""
 
 
@@ -256,8 +258,10 @@ def test_a_moved_box_reads_as_fresh_to_the_installer(box):
     user.mkdir()
     (box.home / "apps.json").write_text("{}")
     (user / ".wizard-os").symlink_to(box.home)
-    ask = lambda: subprocess.run(["bash", "-c", f"home_of() {{ echo {user}; }}\n{fn}\nwos_mode x"],
-                                 capture_output=True, text=True).stdout.strip()
+    script = f"home_of() {{ echo {user}; }}\n{fn}\nwos_mode x"
+
+    def ask():
+        return subprocess.run(["bash", "-c", script], capture_output=True, text=True).stdout.strip()
     assert ask() == "alongside"
     off(box)
     assert ask() == "fresh"
