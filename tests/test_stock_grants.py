@@ -7,6 +7,7 @@ owner, providers get the key hash, consumers get the key. With the switch off no
 import hashlib
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -394,6 +395,75 @@ def test_a_stopped_app_with_no_running_containers_is_not_started(tmp_path, monke
     sg.Grants(root, rt, home).reconcile()
     assert "runtipi.managed" in (root / "user-config" / "wizardapps" / "messenger" / "docker-compose.yml").read_text()
     assert rt.restarted == []
+
+
+class Docker:
+    """`docker ps -a --filter label=runtipi.managed=true` as counted_jobs asks it: the containers Runtipi counts."""
+
+    def __init__(self, monkeypatch, counted=()):
+        self.counted = set(counted)
+        monkeypatch.setattr("wam.network.docker_cmd", lambda: ["docker"])
+        monkeypatch.setattr("subprocess.run", self.run)
+
+    def run(self, cmd, **k):
+        assert cmd[:3] == ["docker", "ps", "-a"] and "label=runtipi.managed=true" in cmd
+        rows = [f"messenger:wizardapps\t{s}" for s in sorted({"messenger", "matrix"} | self.counted)]
+        return SimpleNamespace(returncode=0, stdout="\n".join(rows) + "\n", stderr="")
+
+
+def test_a_label_written_while_the_app_was_installing_still_reaches_its_containers(tmp_path, monkeypatch):
+    """#1869: `wam serve` wrote the override while Messenger was installing, when it can't be restarted; afterwards the
+    file never changed again, so the finished job stayed counted and a fresh Messenger read `stopped` for good."""
+    root, home = tmp_path / "runtipi", tmp_path / "home"
+    monkeypatch.setenv("WIZARD_OS_HOME", str(home))
+    messenger_like(root)
+    docker = Docker(monkeypatch, {"unified-init"})
+    monkeypatch.setattr(sg, "has_running_containers", lambda urn: True)
+    rt = StatusRt(["messenger"], "installing")
+    assert sg.tick(root, rt, home, now=1000.0)["busy"] is True
+    assert "runtipi.managed" in (root / "user-config" / "wizardapps" / "messenger" / "docker-compose.yml").read_text()
+    assert rt.restarted == []
+    rt.status = "stopped"                                     # up, and Runtipi's sync counted the finished job
+    assert "busy" not in sg.tick(root, rt, home, now=1003.0)  # looked at again on the next poll, not in 10 minutes
+    assert rt.restarted == ["messenger:wizardapps"]
+    # The override does not reach the containers: recreated once, never in a loop.
+    sg.Grants(root, rt, home).reconcile()
+    assert rt.restarted == ["messenger:wizardapps"]
+    docker.counted.clear()                                    # recreated with the label: settled
+    sg.Grants(root, rt, home).reconcile()
+    docker.counted.add("unified-init")                        # a later update started it without the label again
+    sg.Grants(root, rt, home).reconcile()
+    assert rt.restarted == ["messenger:wizardapps"] * 2
+
+
+def test_an_app_the_owner_stopped_is_not_started_for_its_counted_job(tmp_path, monkeypatch):
+    root, home = tmp_path / "runtipi", tmp_path / "home"
+    monkeypatch.setenv("WIZARD_OS_HOME", str(home))
+    messenger_like(root)
+    Docker(monkeypatch, {"unified-init"})
+    monkeypatch.setattr(sg, "has_running_containers", lambda urn: False)
+    rt = StatusRt(["messenger"], "stopped")
+    assert "busy" not in sg.tick(root, rt, home, now=1000.0)
+    assert rt.restarted == []
+
+
+def test_an_app_about_to_be_installed_starts_with_its_jobs_left_out(tmp_path, monkeypatch):
+    """#1869: the override is there before the first start (through the network step `wam install` runs)."""
+    from wam import network
+    root, home = tmp_path / "runtipi", tmp_path / "home"
+    monkeypatch.setenv("WIZARD_OS_HOME", str(home))
+    messenger_like(root)
+    store = root / "repos" / "wizardapps" / "apps"
+    store.mkdir(parents=True)
+    (root / "apps" / "wizardapps" / "messenger").rename(store / "messenger")
+    c = SimpleNamespace(home=home, runtipi_root=root)
+    override = root / "user-config" / "wizardapps" / "messenger" / "docker-compose.yml"
+    network._stock_grants(c, StatusRt([], "missing"), {"messenger"})
+    assert not override.exists()                              # the App Manager's own Runtipi: nothing to do
+    monkeypatch.setenv("WIZARD_STOCK_RUNTIPI", "1")
+    network._stock_grants(c, StatusRt([], "missing"), {"messenger"})
+    assert network.load_yaml(override.read_text())["services"] == {
+        "unified-init": {"labels": {"runtipi.managed": "false"}}}
 
 
 def _router_box(root: Path):
