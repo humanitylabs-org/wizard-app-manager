@@ -3575,11 +3575,17 @@ class StoreHandler(BaseHTTPRequestHandler):
                                          '{"action": "apply"} (optional "app": id or "apps": [ids])'})
 
     def _app_checks(self, method: str) -> None:
-        """POST {"op": ...}: scheduled read-only app checks (wizard-agent-service#1035), passed to the Agent Service with
-        the owner door's key. POST only: _go's full owner check (another device, the shell's origin) runs on POST."""
-        from . import app_checks
-        if method != "POST":
-            return self._json(405, {"error": "POST only"})
+        """Scheduled read-only app checks (wizard-agent-service#1035), passed to the Agent Service with the owner door's
+        key. GET ?op=list|actions reads: _go checks only the login on a GET, so the box's own programs are refused here.
+        Everything else is POST {"op": ...} after _go's full owner check (another device, the shell's origin)."""
+        from . import app_checks, store_install as si
+        if method == "GET":
+            if si.from_box(self.headers, si.own_ips()):
+                return self._json(403, {"error": si.FROM_BOX})
+            op = (parse_qs(urlparse(self.path).query).get("op") or ["list"])[0]
+            if op not in app_checks.READS:
+                return self._json(405, {"error": "POST only"})
+            return self._json(*app_checks.forward(self.cfg, json.dumps({"op": op}).encode()))
         try:
             size = int(self.headers.get("Content-Length", "0"))
         except ValueError:

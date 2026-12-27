@@ -2,9 +2,11 @@
 
 The owner approves one read-only app action on a schedule in Settings > Schedules. On a stock box the Agent Service can't
 tell the owner from a script beside the agent (every local caller is the owner there), so approval comes through here:
-`POST _app-checks` on the Store listener, after `store_install.check_request` proved the owner's own device (the owner's
-Tailscale login, not a program on this box, the shell's origin, `X-Wizard-Store: 1`). The body goes to the Agent
-Service's `POST /wizard/v1/app-checks` with `X-Wizard-Owner-Door`, a key only this host user and the Agent Service hold.
+`_app-checks` on the Store listener, after `store_install.check_request` proved the owner's own device (the owner's
+Tailscale login, not a program on this box, the shell's origin, `X-Wizard-Store: 1`). `GET _app-checks?op=list|actions`
+only reads (the shell answers a repeated POST from its cache, so reads must be GET); it needs the owner's login from
+another device too. The request goes to the Agent Service's `POST /wizard/v1/app-checks` with `X-Wizard-Owner-Door`, a
+key only this host user and the Agent Service hold.
 
 The key is `owner_door` in the Agent Service's own `grants/agent-service.json` (gateway_keys.path: 0600, its data
 folder, mounted into no agent or app). It is made once, on the first request while the owner's switch is on; with the
@@ -26,6 +28,7 @@ SERVICE_PATH = "/wizard/v1/app-checks"
 HEADER = "X-Wizard-Owner-Door"
 FIELD = "owner_door"
 KEY = re.compile(r"[0-9a-f]{64}")
+READS = ("list", "actions")          # what a GET may ask; the rest is POST
 MAX_BODY = 32 * 1024
 TIMEOUT_S = 150                       # a preview is one real app call; the Agent Service gives it 120 s
 
