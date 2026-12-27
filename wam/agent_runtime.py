@@ -21,6 +21,10 @@ hand-provisioned boxes had it, so on a standard install every agent creation fai
 - when the main agent runs in its own container (the hermes-agent app), mounts that agent's output folders
   read-only at the paths the agent reports them (/opt/data/cache/...) and lists them in WIZARD_AGENT_ARTIFACT_ROOTS,
   so pictures and files the agent sends with MEDIA:/opt/data/... show in chat instead of "[file: x unavailable]";
+- under rootless Docker, starts the helper inside the Docker daemon's own user namespace (#1852): the containers'
+  users are the owner's subordinate uids there (uid 1000 in the Agent Service is host uid 100999), so the owner
+  can't read their private folders from outside it. Inside it the owner is root over exactly those uids, a right
+  the owner already has through Docker, and every uid reads as the containers see it;
 - leaves alone a hand-installed helper (a unit this command did not write) and alongside boxes, whose Agent Service
   runs on the host network and keeps whatever its owner set up.
 
@@ -169,8 +173,9 @@ def service_reads_unix(store: str, app_id: str, docker: list[str] | None = None)
 def foreign_writer(agents: Path) -> int | None:
     """The host uid the Agent Service writes its agent folders as, when that is not this user. The Service keeps
     each agent's folder 0700 and its files 0600, so a helper running as another uid can't read them (it answers
-    agent_not_found). That happens where the box owner is not uid 1000 (the Service image's user) or under rootless
-    Docker. None when every file the Service wrote here is ours, or it wrote none yet."""
+    agent_not_found). That happens on rootful Docker where the box owner is not uid 1000 (the Service image's user);
+    under rootless Docker the helper runs in the daemon's user namespace instead (`userns_exec`). None when every
+    file the Service wrote here is ours, or it wrote none yet."""
     me = os.getuid()
     try:
         for f in sorted(agents.iterdir()):
@@ -179,6 +184,22 @@ def foreign_writer(agents: Path) -> int | None:
     except OSError:
         return None
     return None
+
+
+def userns_exec(pid: str) -> list[str]:
+    """The command prefix that runs a program in the user namespace of process `pid` (only that namespace: files,
+    network and processes stay the host's), as the owner, who is root in it."""
+    return ["nsenter", "--user", "--preserve-credentials", "--target", pid, "--"]
+
+
+def rootless_pid() -> str | None:
+    """The owner's rootless Docker daemon, whose user namespace maps the containers' users; None when it isn't up."""
+    run = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    try:
+        pid = Path(run, "docker.pid").read_text().strip()
+    except OSError:
+        return None
+    return pid if pid.isdigit() and Path("/proc", pid).is_dir() else None
 
 
 def stage_release(p: dict, commit: str) -> tuple[Path, bool]:
@@ -235,12 +256,22 @@ def agents_dir(runtipi_root: Path, store: str, app_id: str) -> Path:
 
 
 def unit_text(p: dict, python: str, wam_dir: Path, agents: Path, runtipi_root: Path, tinfoil_volume: str = "",
-              tinfoil_file: Path | None = None) -> str:
+              tinfoil_file: Path | None = None, rootless: bool = False) -> str:
     for v in (python, str(wam_dir), str(agents), str(runtipi_root), str(p["token"]), str(p["socket"]), str(p["current"]),
               *([str(tinfoil_file)] if tinfoil_file else [])):
         if not _SAFE.fullmatch(v):
             raise ValueError(f"path {v!r} has characters a unit file can't carry safely")
     current, token, sock = p["current"], p["token"], p["socket"]
+    start = (f"{python} {current}/agent_runtime.py --driver runtipi --wam {wam_dir} --agents-dir {agents} --token-file {token} "
+             f"--socket {sock} --home-mount alongside{f' --tinfoil-key-file {tinfoil_file}' if tinfoil_file else ''}"
+             f"{f' --tinfoil-key-volume {tinfoil_volume}' if tinfoil_volume else ''}")
+    env = ""
+    if rootless:
+        # The daemon's pid is read at every start ($$ is systemd's escape for $). Docker not up yet at boot: this
+        # exits non-zero and Restart= tries again.
+        enter = " ".join(userns_exec('"$$(cat %t/docker.pid)"'))
+        start = f"/bin/sh -c 'exec {enter} {start}'"
+        env = "Environment=DOCKER_HOST=unix://%t/docker.sock\n"
     return f"""{MARKER}
 # The agent runtime helper (wizard-agent-service ops/agent-runtime): creates and runs agent containers for the
 # Agent Service, which reaches it only through the Unix socket below (mounted into its container).
@@ -254,7 +285,7 @@ Type=simple
 Environment=RUNTIPI_ROOT={runtipi_root}
 Environment=PYTHONDONTWRITEBYTECODE=1
 WorkingDirectory={current}
-ExecStart={python} {current}/agent_runtime.py --driver runtipi --wam {wam_dir} --agents-dir {agents} --token-file {token} --socket {sock} --home-mount alongside{f" --tinfoil-key-file {tinfoil_file}" if tinfoil_file else ""}{f" --tinfoil-key-volume {tinfoil_volume}" if tinfoil_volume else ""}
+{env}ExecStart={start}
 Restart=on-failure
 RestartSec=3
 UMask=0077
@@ -279,6 +310,23 @@ def agent_home(runtipi_root: Path, store: str) -> Path:
     return Path(runtipi_root) / "app-data" / store / AGENT_APP / "data"
 
 
+# Makes each missing output folder as the home's owner and prints the ones that are there. It becomes that user first,
+# so a link the agent planted in its home leads nowhere the agent couldn't write itself.
+_MAKE_OUTPUTS = """
+import os, sys
+home = sys.argv[1]
+os.chdir(home)   # before the switch: the agent's user can't walk through the owner's own home folder
+st = os.stat(".")
+os.setgroups([]); os.setgid(st.st_gid); os.setuid(st.st_uid)
+for rel in sys.argv[2:]:
+    try:
+        os.makedirs(rel, exist_ok=True)
+        print(rel)
+    except OSError:
+        pass
+"""
+
+
 def _agent_outputs(home: Path | None) -> list[tuple[str, str]]:
     """(host folder, container path) for each agent output folder (alongside.AGENT_OUTPUT_DIRS) of a containerised
     main agent. The agent reports MEDIA:/opt/data/cache/images/x.png, so the Agent Service gets each folder read-only
@@ -289,6 +337,10 @@ def _agent_outputs(home: Path | None) -> list[tuple[str, str]]:
         return []
     if not _SAFE.fullmatch(str(home)):
         raise ValueError(f"path {str(home)!r} has characters a compose file can't carry safely")
+    pid = rootless_pid() if Path(home).stat().st_uid != os.getuid() else None
+    if pid:   # rootless Docker: the agent's home is its container user's, closed to the owner outside the namespace
+        r = _run([*userns_exec(pid), sys.executable, "-c", _MAKE_OUTPUTS, str(home), *AGENT_OUTPUT_DIRS])
+        return [(f"{home}/{rel}", f"{AGENT_HOME_MOUNT}/{rel}") for rel in AGENT_OUTPUT_DIRS if rel in r.stdout.splitlines()]
     out = []
     for rel in AGENT_OUTPUT_DIRS:
         d = Path(home) / rel
@@ -371,7 +423,7 @@ def healthy(p: dict, timeout: float = 3.0) -> bool:
 
 def install(wizard_home: Path, runtipi_root: Path, app_ids, store: str = "wizardapps", alongside_box: bool = False,
             apply: bool = True, home: Path | None = None, systemctl=None, wait_s: float = 10.0,
-            reads_unix=None) -> dict:
+            reads_unix=None, rootless: bool | None = None) -> dict:
     """Install or update the helper and wire the one Agent Service app to it. Returns the status (also saved)."""
     import time
     p = paths(home, wizard_home)
@@ -408,7 +460,10 @@ def install(wizard_home: Path, runtipi_root: Path, app_ids, store: str = "wizard
                "the installed Agent Service is older than wizard-agent-service#593 and can't use the helper's socket")
         return done("skipped", app=app_id, reason=f"{why}; rerun after the Agent Service updates",
                     override_changed=bool(removed))
-    other = foreign_writer(agents_dir(runtipi_root, store, app_id))
+    if rootless is None:
+        from .alongside import docker_rootless
+        rootless = docker_rootless()
+    other = None if rootless else foreign_writer(agents_dir(runtipi_root, store, app_id))
     if other is not None:
         # Wiring it anyway would look connected while every agent it creates stays unreadable to the helper; a
         # plain refusal keeps private first's runtime_unavailable answer visible and logged instead.
@@ -442,7 +497,8 @@ def install(wizard_home: Path, runtipi_root: Path, app_ids, store: str = "wizard
         os.chmod(p["sock_dir"], 0o711)   # the container user only needs to reach the socket inside
         text = unit_text(p, sys.executable, Path(__file__).resolve().parents[1], agents_dir(runtipi_root, store, app_id), Path(runtipi_root),
                          TINFOIL_VOLUME if supports_tinfoil_volume(p["current"]) else "",
-                         tinfoil_key_file(runtipi_root, store) if supports_tinfoil_json(p["current"]) else None)
+                         tinfoil_key_file(runtipi_root, store) if supports_tinfoil_json(p["current"]) else None,
+                         rootless=rootless)
     except (ValueError, OSError) as e:
         return done("failed", app=app_id, commit=commit, reason=str(e)[:300])
     p["units"].mkdir(parents=True, exist_ok=True)
