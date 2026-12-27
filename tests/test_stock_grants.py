@@ -402,13 +402,14 @@ class Docker:
 
     def __init__(self, monkeypatch, counted=()):
         self.counted = set(counted)
+        self.answers = True
         monkeypatch.setattr("wam.network.docker_cmd", lambda: ["docker"])
         monkeypatch.setattr("subprocess.run", self.run)
 
     def run(self, cmd, **k):
         assert cmd[:3] == ["docker", "ps", "-a"] and "label=runtipi.managed=true" in cmd
         rows = [f"messenger:wizardapps\t{s}" for s in sorted({"messenger", "matrix"} | self.counted)]
-        return SimpleNamespace(returncode=0, stdout="\n".join(rows) + "\n", stderr="")
+        return SimpleNamespace(returncode=0 if self.answers else 1, stdout="\n".join(rows) + "\n", stderr="")
 
 
 def test_a_label_written_while_the_app_was_installing_still_reaches_its_containers(tmp_path, monkeypatch):
@@ -429,11 +430,32 @@ def test_a_label_written_while_the_app_was_installing_still_reaches_its_containe
     # The override does not reach the containers: recreated once, never in a loop.
     sg.Grants(root, rt, home).reconcile()
     assert rt.restarted == ["messenger:wizardapps"]
+    docker.answers = False                                    # nothing known: the attempt is not forgotten
+    sg.Grants(root, rt, home).reconcile()
+    docker.answers = True
+    sg.Grants(root, rt, home).reconcile()
+    assert rt.restarted == ["messenger:wizardapps"]
     docker.counted.clear()                                    # recreated with the label: settled
     sg.Grants(root, rt, home).reconcile()
     docker.counted.add("unified-init")                        # a later update started it without the label again
     sg.Grants(root, rt, home).reconcile()
     assert rt.restarted == ["messenger:wizardapps"] * 2
+
+
+def test_an_app_met_while_starting_is_looked_at_again_on_the_next_poll(tmp_path, monkeypatch):
+    """Also when nothing on disk changed since the last full reconcile (the owner starts a stopped app)."""
+    root, home = tmp_path / "runtipi", tmp_path / "home"
+    monkeypatch.setenv("WIZARD_OS_HOME", str(home))
+    messenger_like(root)
+    Docker(monkeypatch, {"unified-init"})
+    monkeypatch.setattr(sg, "has_running_containers", lambda urn: rt.status != "stopped")
+    rt = StatusRt(["messenger"], "stopped")
+    sg.tick(root, rt, home, now=1000.0)
+    rt.status, later = "starting", 1001.0 + sg.FULL_EVERY
+    assert sg.tick(root, rt, home, now=later)["busy"] is True
+    rt.status = "running"
+    sg.tick(root, rt, home, now=later + 3)
+    assert rt.restarted == ["messenger:wizardapps"]
 
 
 def test_an_app_the_owner_stopped_is_not_started_for_its_counted_job(tmp_path, monkeypatch):

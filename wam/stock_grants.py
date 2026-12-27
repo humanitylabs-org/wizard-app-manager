@@ -770,10 +770,10 @@ def prepare_jobs(root: Path, app_id: str, files: Files | None = None, store: str
     return write_jobs_overlay(files, path, jobs)
 
 
-def counted_jobs(apps: list[dict]) -> dict[str, list[str]]:
+def counted_jobs(apps: list[dict]) -> dict[str, list[str]] | None:
     """{urn: its one-shot jobs whose container Runtipi still counts}: made before the override said otherwise. The
     override may have been written while the app was installing, by another wam process: that it did not change now says
-    nothing about the containers, so ask Docker (#1869)."""
+    nothing about the containers, so ask Docker (#1869). None when Docker does not answer: nothing is known then."""
     import subprocess
     from .network import docker_cmd
     want = {a["urn"]: jobs for a in apps if (jobs := one_shot_jobs(a.get("compose")))}
@@ -783,10 +783,12 @@ def counted_jobs(apps: list[dict]) -> dict[str, list[str]]:
     try:
         out = subprocess.run(docker_cmd() + ["ps", "-a", "--filter", "label=runtipi.managed=true", "--format", fmt],
                              capture_output=True, text=True, timeout=30)
-    except Exception:  # noqa: BLE001 - Docker does not answer: nothing known, asked again on the next reconcile
-        return {}
+    except Exception:  # noqa: BLE001 - asked again on the next reconcile
+        return None
+    if out.returncode != 0:
+        return None
     found: dict[str, list[str]] = {}
-    for line in out.stdout.splitlines() if out.returncode == 0 else []:
+    for line in out.stdout.splitlines():
         urn, _, service = line.partition("\t")
         if service in want.get(urn, []):
             found.setdefault(urn, []).append(service)
@@ -1149,11 +1151,13 @@ class Grants:
         installed, updated or started, so it has to be looked at again soon."""
         changed = apply_shares(apps, f, self.root, self.files)
         jobs = [u for u in apply_jobs(apps, self.root, self.files) if u not in changed]
-        counted = counted_jobs(apps)
+        seen = counted_jobs(apps)
+        counted = seen or {}
         tried = self._jobs_tried()
         # Recreated for these jobs before and still counted: the override does not reach them, so never loop.
         jobs += [u for u, names in counted.items() if u not in changed + jobs and tried.get(u) != names]
-        tried = {u: names for u, names in tried.items() if u in counted}
+        if seen is not None:                # Docker answered: an app no longer counted is settled
+            tried = {u: names for u, names in tried.items() if u in counted}
         self.busy = False
         for urn in changed + jobs:
             try:
@@ -1472,7 +1476,9 @@ def tick(root: Path, rt, home: Path | None = None, force: bool = False, now: flo
     if not force and _stamps.get(key) == stamp and now - _last_full["at"] < FULL_EVERY and _last_full["at"]:
         return None
     res = Grants(root, rt, home).reconcile()
-    if not res.get("busy"):
+    if res.get("busy"):
+        _stamps.pop(key, None)
+    else:
         _stamps[key] = stamp
     _last_full["at"] = now
     return res
