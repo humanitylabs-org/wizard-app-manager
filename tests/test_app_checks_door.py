@@ -71,6 +71,16 @@ def test_the_owners_device_gets_through_with_a_key_made_once(monkeypatch, tmp_pa
         srv.shutdown()
 
 
+def test_a_get_reads_the_list_and_the_actions(monkeypatch, tmp_path):
+    srv, service, gw, _ = _box(monkeypatch, tmp_path)
+    try:
+        assert _get(srv, "/_app-checks", GW) == (200, {"checks": []})
+        assert _get(srv, "/_app-checks?op=actions", GW)[0] == 200
+        assert [json.loads(s[3]) for s in service.seen[1:]] == [{"op": "list"}, {"op": "actions"}]
+    finally:
+        srv.shutdown()
+
+
 def test_a_program_on_the_box_a_page_and_another_person_never_reach_the_service(monkeypatch, tmp_path):
     srv, service, gw, _ = _box(monkeypatch, tmp_path)
     try:
@@ -79,7 +89,12 @@ def test_a_program_on_the_box_a_page_and_another_person_never_reach_the_service(
                      {k: v for k, v in GW.items() if k != "X-Wizard-Store"},
                      {k: v for k, v in GW.items() if k != "X-Wizard-Store-Proof"}):
             assert _post(srv, "/_app-checks", hdrs, {"op": "list"})[0] == 403
-        assert _get(srv, "/_app-checks", GW)[0] == 405
+        for hdrs in ({**GW, "X-Forwarded-For": "100.64.0.1"}, {k: v for k, v in GW.items() if k != "X-Forwarded-For"},
+                     {**GW, "Tailscale-User-Login": "guest@x.com"}, {k: v for k, v in GW.items() if k != "X-Wizard-Store-Proof"}):
+            assert _get(srv, "/_app-checks", hdrs)[0] == 403
+            assert _get(srv, "/_app-checks?op=actions", hdrs)[0] == 403
+        for op in ("run", "approve", "preview", "remove", "x"):
+            assert _get(srv, "/_app-checks?op=" + op, GW)[0] == 405
         assert service.seen == [] and not gw.exists()
     finally:
         srv.shutdown()
