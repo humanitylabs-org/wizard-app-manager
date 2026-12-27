@@ -20,6 +20,8 @@ import json
 import os
 import re
 import secrets
+import stat
+from contextlib import contextmanager
 from pathlib import Path
 
 NAME = "agent connections: gateway holds a key for every app with tools"
@@ -250,17 +252,56 @@ def _save_state(home: Path, managed: set[str]) -> None:
     tmp.replace(p)
 
 
-def sync(reg: dict, home: Path, runtipi_root: Path, files=None, mint=lambda: secrets.token_hex(32)) -> dict:
-    """One sync at a time per box: registry writers run concurrently (installer, API, network watcher), and two
-    first-time syncs must not mint different keys for one app (Codex on #546). See `_sync`."""
+def keep_private(home: Path, runtipi_root: Path, files=None) -> bool:
+    """Put the gateway's key file back to 0600 (its folder 0700) after Runtipi opened it (#1832). True when it did.
+
+    Stock Runtipi gives everything in an app's data folder a+rwx on every start, restart, install and update, and the
+    gateway ignores a key file others can open, so the agents lost every app that checks grants until the next registry
+    write. (The App Manager fork skips this folder: PRIVATE_APP_DATA_DIRS in app-files-manager.ts.) Cheap when nothing
+    is wrong: two lstat calls on the host, no container. The file's content and owner stay as they are."""
+    root = Path(runtipi_root)
+    for app in AGENT_SERVICE_APPS:
+        gw = root / "app-data" / STORE / app / "data" / "wizard-os" / "grants" / "agent-service.json"
+        if _opened(gw):
+            files = files or RuntipiFiles(root)
+            with _locked(home):
+                raw, st = files.read(gw), files.stat(gw)
+                if raw is None or st is None:      # gone since, or a link: never touched
+                    return False
+                _, uid, gid = st
+                files.own_dir(gw.parent, uid, gid)
+                files.write(gw, raw, 0o600, uid, gid)
+            return True
+    return False
+
+
+def _opened(gw: Path) -> bool:
+    """Can anyone but its owner open the key file or its folder? A folder wam can't look into is private already."""
+    try:
+        modes = [gw.parent.lstat().st_mode, gw.lstat().st_mode]
+    except OSError:
+        return False
+    return stat.S_ISDIR(modes[0]) and stat.S_ISREG(modes[1]) and any(m & 0o077 for m in modes)
+
+
+@contextmanager
+def _locked(home: Path):
+    """One writer of the gateway file at a time per box."""
     import fcntl
     Path(home).mkdir(parents=True, exist_ok=True)
     fd = os.open(Path(home) / (STATE + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
-        return _sync(reg, home, runtipi_root, files, mint)
+        yield
     finally:
         os.close(fd)
+
+
+def sync(reg: dict, home: Path, runtipi_root: Path, files=None, mint=lambda: secrets.token_hex(32)) -> dict:
+    """One sync at a time per box: registry writers run concurrently (installer, API, network watcher), and two
+    first-time syncs must not mint different keys for one app (Codex on #546). See `_sync`."""
+    with _locked(home):
+        return _sync(reg, home, runtipi_root, files, mint)
 
 
 def _sync(reg: dict, home: Path, runtipi_root: Path, files, mint) -> dict:

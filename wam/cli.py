@@ -1054,6 +1054,7 @@ def app_lifecycle(c: "Config", verb: str, app_id: str, timeout: int = 300) -> di
 
 
 def _app_lifecycle(c: "Config", verb: str, app_id: str, urn: str, timeout: int = 300) -> dict:
+    from . import gateway_keys
     rt = c.runtipi()
     if not ((rt.app(urn) or {}).get("app") or {}):
         raise SystemExit(f"{app_id} is not installed")
@@ -1064,6 +1065,11 @@ def _app_lifecycle(c: "Config", verb: str, app_id: str, urn: str, timeout: int =
         from . import update_strand
         update_strand.clear(getattr(c, "home", None), urn)
     out = {"id": app_id, "urn": urn, "action": verb, "status": status}
+    if verb != "stop" and urn.partition(":")[0] in gateway_keys.AGENT_SERVICE_APPS:
+        try:   # stock Runtipi just opened its key file to everyone, and the gateway ignores it like that (#1832)
+            gateway_keys.keep_private(c.home, c.runtipi_root)
+        except Exception as e:  # noqa: BLE001 - `wam serve` tries again within seconds
+            print(f"note: the Agent Service's key file is not private yet ({str(e)[:160]})", file=sys.stderr)
     if status not in LIFECYCLE_WANT[verb]:
         out["error"] = f"{verb} did not finish (status {status}); see `docker logs runtipi`"
     return out
