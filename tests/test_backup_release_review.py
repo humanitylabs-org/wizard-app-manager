@@ -113,7 +113,8 @@ def test_app_undo_archive_fsynced_before_publish_and_parent_after(tmp_path, monk
 def test_stop_agent_failure_refuses_import_before_mutation(tmp_path, runtime):
     a = Agent('hermes', True, tmp_path / 'hh', runtime, 'hermes-agent:wizardapps')
     box = SimpleNamespace(runner=SimpleNamespace(gateway=lambda *a: False),
-                          rt=SimpleNamespace(stop=lambda *a: None), wait_status=lambda *a, **k: 'running')
+                          rt=SimpleNamespace(stop=lambda *a: None), app_status=lambda *a: 'running',
+                          wait_status=lambda *a, **k: 'running')
     with pytest.raises(restore.RestoreError, match='did not stop'):
         restore._stop_agent(box, a, {a.urn: {'status': 'running'}})
 

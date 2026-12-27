@@ -705,7 +705,7 @@ def start_network_watch(c: Config) -> None:
     if os.environ.get("WAM_NETWORK_WATCH", "1").strip().lower() in ("0", "false", "off", "no"):
         return
     import threading
-    from . import network
+    from . import network, restore_lock
     last: dict[str, float] = {}
 
     def restart_once(app_id: str) -> dict:
@@ -717,6 +717,11 @@ def start_network_watch(c: Config) -> None:
         return app_lifecycle(c, "restart", app_id)
 
     def step(restart: bool) -> None:
+        # while a backup import or undo swaps app data: wait for it, then reconcile (#1846)
+        with restore_lock.no_restore(getattr(c, "runtipi_root", None)):
+            reconcile(restart)
+
+    def reconcile(restart: bool) -> None:
         res = network_step(c, restart=restart, restart_fn=restart_once) or {}
         if any(res.get(k) for k in ("created", "removed", "overrides", "connected", "disconnected", "restarted")):
             try:

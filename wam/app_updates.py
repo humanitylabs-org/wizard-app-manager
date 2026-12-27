@@ -1658,10 +1658,18 @@ def _apply_locked(c, h: Path, only: list[str] | None, *, dry_run: bool, notify: 
 def apply_if_auto(c=None, is_busy=None) -> dict:
     """The timer: only in Automatic, and not while the agent is mid-run (next hour tries again). It ticks and runs
     every hour (wizard-os#613)."""
-    from . import cli, updates
+    from . import cli, restore_lock, updates
     c = c or cli.Config()
     if mode(c.home) != "auto":
         return {"app_mode": mode(c.home), "started": False}
+    with restore_lock.no_restore(getattr(c, "runtipi_root", None), wait=False) as free:
+        if not free:
+            return {"started": False, "skipped": "restore",
+                    "note": "a backup is being put back; trying again next hour"}
+        return _apply_auto(c, is_busy, updates)
+
+
+def _apply_auto(c, is_busy, updates) -> dict:
     _forget_nightly(c.home)
     if (is_busy or (lambda: updates.busy(updates.service_origin(c.home))))():
         return {"started": False, "skipped": "busy", "note": "a chat run is active; trying again next hour"}
