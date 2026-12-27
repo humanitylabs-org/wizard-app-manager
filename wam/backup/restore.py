@@ -951,7 +951,8 @@ def _apply(box: Box, r: _Restore, p: dict, current_agents: list[Agent], hold: re
     r.journal["digest_before"] = box_digest(box, current_agents, entries=detail)
     _write_json(r.root / "digest-before.json", detail)
     r.save()
-    alone = sorted(set(installed) - {a["urn"] for a in replaced})
+    # an app it installs too: one removed earlier can still have its user-config folder here
+    alone = sorted({*installed, *(a["urn"] for a in apps)} - {a["urn"] for a in replaced})
     r.step(kind="wiring_kept", files=wiring.keep(box.runtipi_root, alone, before / "wiring"))
     vols_taken: set[str] = set()
     for a in replaced:

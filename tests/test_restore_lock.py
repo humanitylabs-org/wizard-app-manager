@@ -203,6 +203,20 @@ def test_an_app_the_import_installs_does_not_ask_for_the_old_boxs_networks(world
     assert here.read_text() == before       # an app this box had keeps its own wiring
 
 
+def test_undo_after_an_app_that_was_removed_before_came_back(world):
+    """`wam uninstall` leaves its user-config folder: the override that came with the import goes again."""
+    old, new = world["old"].box().runtipi_root, world["new"].box().runtipi_root
+    _override(old, "notes-app", "wizard-link-notes-app--old")
+    left = new / "user-config" / "wizardapps" / "notes-app"
+    left.mkdir(parents=True)
+    (left / "app.env").write_text("NOTES_EXTRA=1\n")
+    _import(world)
+    assert (left / "docker-compose.yml").is_file()
+    code, rep = _cli(world["new"].box(), "undo")
+    assert code == 0 and rep["digest_match"], rep
+    assert [p.name for p in left.iterdir()] == ["app.env"]
+
+
 def test_a_real_mismatch_names_the_apps(world, monkeypatch, capsys):
     from wam.backup import cli as bcli
     _import(world)
