@@ -43,7 +43,28 @@ MIN_VERSION = (0, 17, 0)
 
 # restic exit codes (0.17+)
 RC_NO_REPO, RC_LOCKED, RC_WRONG_KEY = 10, 11, 12
+# How long one restic phase may take. The whole-run limit (schedule.RUN_LIMIT, the systemd unit's TimeoutStartSec) is
+# the sum of these, so a phase always ends by its own limit first and never by the run's (#1828).
+FORGET_TIMEOUT = 12 * 3600
+CHECK_TIMEOUT = 24 * 3600
+STATS_TIMEOUT = 3600
+STOP_GRACE = 60           # seconds a stopped restic gets to finish its request and remove its own lock
 STARTED_KEEP = 200        # restic starts remembered in restic-started.jsonl (a run makes about ten)
+
+
+def stop_child(p: subprocess.Popen, grace: float | None = None) -> None:
+    """End a restic started with pipes: SIGTERM, so it removes its own repository lock, then SIGKILL when it is still
+    there after `grace` seconds. It has always exited when this returns."""
+    try:
+        if p.poll() is None:
+            p.terminate()
+        p.communicate(timeout=STOP_GRACE if grace is None else grace)
+    except subprocess.TimeoutExpired:
+        pass                  # stuck (a dead network): killed below, the next run clears its lock
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.communicate()
 
 
 class ResticError(RuntimeError):
@@ -299,16 +320,14 @@ class Repo:
                                  stderr=subprocess.PIPE, text=True, env=self.env())
         except FileNotFoundError:
             raise ResticError(f"restic is not installed at {self.binary}") from None
-        self._note_started(p.pid)
         try:
+            self._note_started(p.pid)
             out, err = p.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
-            p.kill()
-            p.communicate()
+            stop_child(p)
             raise ResticError(f"restic {what or args[0]} timed out") from None
         except BaseException:
-            p.kill()
-            p.wait()
+            stop_child(p)
             raise
         if p.returncode:
             raise self._fail(what or args[0], p.returncode, err or out)
@@ -329,11 +348,17 @@ class Repo:
 
     # ---- repository
     def exists(self) -> bool:
+        """Read without a lock: a killed prune leaves an exclusive one, and refusing to open over it would stop the
+        run before its stale-lock sweep, so every later run too (#1828)."""
         try:
-            self.run(["cat", "config"], what="open", timeout=600)
+            self.run(["cat", "config", "--no-lock"], what="open", timeout=600)
             return True
         except NoRepo:
             return False
+
+    def require_free(self) -> None:
+        """Raises Locked while another restic holds the repository to itself."""
+        self.run(["cat", "config"], what="open", timeout=600)
 
     def init(self) -> dict:
         if self.target.get("kind") == "path":
@@ -378,7 +403,7 @@ class Repo:
             rc = p.wait()
         except BaseException as e:
             try:
-                if isinstance(e, KeyboardInterrupt):
+                if isinstance(e, (KeyboardInterrupt, SystemExit)):     # Ctrl-C, low disk, time limit, SIGTERM
                     # Keep stdin open until restic stops: EOF would authorize publication.
                     p.send_signal(signal.SIGINT)
                     try:
@@ -429,7 +454,7 @@ class Repo:
             args += ["--prune"]
             if max_unused:
                 args += ["--max-unused", max_unused]
-        out = self.run_json(args, what="forget", timeout=12 * 3600)
+        out = self.run_json(args, what="forget", timeout=FORGET_TIMEOUT)
         removed = sum(len(g.get("remove") or []) for g in out) if isinstance(out, list) else None
         kept = sum(len(g.get("keep") or []) for g in out) if isinstance(out, list) else None
         return {"removed": removed, "kept": kept, "pruned": prune}
@@ -458,7 +483,7 @@ class Repo:
         elif read_data_subset:
             args.append(f"--read-data-subset={read_data_subset}")
         t0 = time.time()
-        self.run(args, what="check", timeout=24 * 3600)
+        self.run(args, what="check", timeout=CHECK_TIMEOUT)
         return {"ok": True, "at": int(time.time()), "seconds": round(time.time() - t0, 1),
                 "read_data": "all" if read_data else read_data_subset}
 
@@ -467,7 +492,7 @@ class Repo:
         return self.run_json(args, what="snapshots", timeout=900) or []
 
     def stats_raw(self) -> dict:
-        return self.run_json(["stats", "--mode", "raw-data"], what="stats", timeout=3600) or {}
+        return self.run_json(["stats", "--mode", "raw-data"], what="stats", timeout=STATS_TIMEOUT) or {}
 
     @contextmanager
     def dump(self, snapshot: str, path: str):

@@ -359,7 +359,7 @@ def test_missed_backup_is_caught_up_through_wam_backup(tmp_path, monkeypatch):
     def runner(argv, **k):
         called.append(argv); return subprocess.CompletedProcess(argv, 0, "{}", "")
     res = maintain.backup_step(tmp_path, runner, now=NOW)
-    assert res["ran"] and called[0][1:] == ["backup", "run", "--scheduled", "--json"]
+    assert res["ran"] and called[-1][1:] == ["backup", "run", "--scheduled", "--json"]
 
 
 def test_backup_not_configured_does_nothing(tmp_path, monkeypatch):

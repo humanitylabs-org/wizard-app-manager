@@ -174,7 +174,7 @@ def test_stop_budget_is_two_minutes_per_gb_with_a_30_minute_floor():
 
 def test_the_backup_unit_has_a_time_limit_and_old_units_are_rewritten(tmp_path):
     u = schedule.unit_texts({"every": "daily", "at": "03:30"}, "%h/.local/bin/wam")["wizard-backup.service"]
-    assert "TimeoutStartSec=6h" in u and "KillMode=control-group" in u and "infinity" not in u
+    assert "TimeoutStartSec=88h" in u and "KillMode=control-group" in u and "infinity" not in u
     from wam.backup.box import Box
     calls = []
     bx = Box(home=tmp_path / "h/.wizard-os", runtipi_root=tmp_path / "rt",
@@ -184,8 +184,7 @@ def test_the_backup_unit_has_a_time_limit_and_old_units_are_rewritten(tmp_path):
     assert schedule.refresh_units(bx, cfg) is False          # no schedule set up: nothing written
     d = schedule.unit_dir(bx)
     d.mkdir(parents=True)
-    (d / "wizard-backup.service").write_text(u.replace("TimeoutStartSec=6h\nKillMode=control-group\n",
-                                                       "TimeoutStartSec=infinity\n"))
+    (d / "wizard-backup.service").write_text(u.replace(schedule.UNIT_LIMITS, "TimeoutStartSec=infinity\n"))
     assert schedule.refresh_units(bx, cfg) is True and calls == [["daemon-reload"]]
     assert (d / "wizard-backup.service").read_text() == u
     assert schedule.refresh_units(bx, cfg) is False

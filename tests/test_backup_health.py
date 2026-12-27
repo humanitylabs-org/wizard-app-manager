@@ -238,7 +238,7 @@ def test_the_switch_is_gone():
 def test_every_backup_run_goes_through_after_run(tmp_path, monkeypatch):
     b, _ = _host_main_box(tmp_path)
     seen = []
-    monkeypatch.setattr(schedule, "_run", lambda box, cfg, now=None: {"ok": True, "warnings": ["w"]})
+    monkeypatch.setattr(schedule, "_run", lambda box, cfg, now=None, **k: {"ok": True, "warnings": ["w"]})
     monkeypatch.setattr(bh, "after_run", lambda home, st: seen.append((home, st)))
     assert schedule.run(b.box(), scheduled=True)["ok"]
     assert seen == [(b.home, {"ok": True, "warnings": ["w"]})]
