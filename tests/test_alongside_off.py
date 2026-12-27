@@ -309,6 +309,20 @@ def test_any_other_restore_leaves_owners_alone(box, here, source, uid):
     assert box.log == []
 
 
+@pytest.mark.parametrize("mode, uid, gives", [("full", 0, True), ("full", 1001, True), ("full", 1000, False),
+                                              ("alongside", 0, False)])
+def test_restored_files_belong_to_the_apps_on_a_standard_box(box, tmp_path, mode, uid, gives):
+    """After an import on rootless Docker no app could save into Documents or Inbox any more."""
+    from wam.backup import restore
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    b = SimpleNamespace(mode=lambda: mode, appdata=SimpleNamespace(image=lambda: "ghcr.io/x/runtipi:1"),
+                        runner=SimpleNamespace(container_owner=lambda u, g: (uid, 1000)))
+    assert restore._files_owner(b, stage) is None
+    assert [x[1][-1] for x in box.log] == (
+        [f"find /give -mindepth 1 -user {uid} -exec chown -h 1000:1000 {{}} +"] if gives else [])
+
+
 def test_an_import_never_brings_or_replaces_this_boxs_runtipi_key():
     """`wam serve` writes it again within a minute: set aside, it stopped the import with "refusing to overwrite"."""
     from wam.backup.box import skip_home_entry

@@ -851,6 +851,23 @@ def _standard_owners(box: Box, r: _Restore, m: dict, apps: list[dict]) -> None:
         r.step(kind="app_owner", urn=a["urn"])
 
 
+def _files_owner(box: Box, stage: Path) -> str | None:
+    """The unpacked files belong to this login, while a standard box's apps run as 1000:1000. Those are two identities
+    on rootless Docker (the login is container root) and for an owner whose uid is not 1000: every app could still
+    read the restored files, none could save one (#1839). Returns what went wrong, for the receipt's notes."""
+    from .. import alongside_off
+    if box.mode() == "alongside" or not stage.is_dir():
+        return None
+    try:
+        uid = str(box.runner.container_owner(os.getuid(), os.getgid())[0])
+        if uid != alongside_off.STOCK_USER.split(":")[0]:
+            alongside_off.give([stage], {"from": uid, "to": alongside_off.STOCK_USER}, [box.appdata.image()],
+                               "could not hand the restored files to the apps")
+    except (SystemExit, HermesError, AppDataError, OSError) as e:
+        return f"the apps may not be able to change the restored files: {e}"[:300]
+    return None
+
+
 def _apply(box: Box, r: _Restore, p: dict, current_agents: list[Agent]) -> None:
     m = r.journal["manifest"]
     stage = r.root / "stage"
@@ -1025,15 +1042,17 @@ def _apply(box: Box, r: _Restore, p: dict, current_agents: list[Agent]) -> None:
             continue
         agent_reports[k] = _import_agent(box, r, k, a, existing, installed)
 
+    notes = []
     if (m.get("files") or {}).get("included"):
         fs = r.froot / "stage"
+        if why := _files_owner(box, fs):
+            notes.append(why)
         for n in sorted(datafs.listdir(fs)) if fs.is_dir() else []:
             _move(fs / n, r.files_root / n)
         r.step(kind="placed", area="files")
 
     # 7) start and check -----------------------------------------------------
     _one_agent_service(_here_apps(box, box.installed(), [*here_apps, *apps]))
-    notes = []
     if box.after_restore is not None:
         try:
             box.after_restore(box)

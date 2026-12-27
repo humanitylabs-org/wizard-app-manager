@@ -141,7 +141,7 @@ def stranded(home: Path, runtipi_root: Path, store: str, roles: dict[str, str]) 
     return {"apps": apps, "media": {"from": next(iter(apps.values()))["from"], "to": STOCK_USER}, "agent_key": True}
 
 
-def _give(folders: list[Path], part: dict, images: list[str], what: str) -> bool:
+def give(folders: list[Path], part: dict, images: list[str], what: str) -> bool:
     """Hand everything in `folders` that belongs to container uid `from` to `to`, with a throwaway container of an
     image already on the box. Files of any other identity (an agent's own home) are left alone. Safe to repeat."""
     folders = [f for f in folders if f.is_dir()]
@@ -168,12 +168,12 @@ def _give(folders: list[Path], part: dict, images: list[str], what: str) -> bool
 
 def give_app(runtipi_root: Path, store: str, app_id: str, part: dict, images: list[str]) -> bool:
     base = Path(runtipi_root) / "app-data" / store / app_id
-    return _give([base / d for d in APP_DIRS], part, images, f"could not hand {app_id} its saved data back")
+    return give([base / d for d in APP_DIRS], part, images, f"could not hand {app_id} its saved data back")
 
 
 def give_media(runtipi_root: Path, part: dict, images: list[str]) -> bool:
     media = alongside.host_media_root(runtipi_root)
-    return _give([media / d for d in MEDIA_DIRS], part, images, "could not hand the attachment folders back")
+    return give([media / d for d in MEDIA_DIRS], part, images, "could not hand the attachment folders back")
 
 
 def receipt_fresh(home: Path) -> bool:
