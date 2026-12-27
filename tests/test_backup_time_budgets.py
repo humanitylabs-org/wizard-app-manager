@@ -17,7 +17,7 @@ import pytest
 from tests.test_backup_schedule import (RESTIC, _box, _cli, _repo_env, _set, isolated, needs_restic,  # noqa: F401
                                         world)
 from wam import maintain
-from wam.backup import crypto, keys as keylib, restic, schedule, snapshot
+from wam.backup import capture, crypto, keys as keylib, restic, schedule, snapshot
 from wam.backup.box import Box
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,6 +56,21 @@ def test_a_capture_past_its_limit_stops_and_leaves_time_for_the_rest(tmp_path, m
             time.sleep(10)
     with snapshot.PeakDisk([tmp_path], disk_free=lambda p: 1 << 50):       # no limit: a run in a terminal
         time.sleep(0.3)
+
+
+def test_a_stop_during_an_apps_restart_still_starts_the_app(world, monkeypatch):
+    bx, asked = _box(world["old"]), []
+    start = bx.rt.start
+
+    def interrupted(urn):
+        asked.append(urn)
+        if len(asked) == 1:
+            raise snapshot.CaptureTimeout(1)
+        return start(urn)
+    monkeypatch.setattr(bx.rt, "start", interrupted)
+    with pytest.raises(snapshot.CaptureTimeout), open(os.devnull, "wb") as out:
+        capture.export(bx, plain_stream=out)
+    assert len(asked) == 2 and bx.rt.app(asked[0])["app"]["status"] == "running"
 
 
 # ---------------------------------------------------------------- stopping restic
