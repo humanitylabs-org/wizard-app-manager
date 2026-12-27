@@ -117,7 +117,7 @@ the old one. This is **not** an online clone or seamless scheduler/login failove
 
 | Entry | What |
 |---|---|
-| `manifest.json` (first) | format, created_at, source (`arch`, `os`, `mode`: `full` / `alongside`, Wizard versions: wam commit, Runtipi version, Agent Service/shell version), `agents[]`, `apps[]`, `files` totals, `active` (which cron jobs, messaging platforms and backup schedule were on). No secrets. |
+| `manifest.json` (first) | format, created_at, source (`arch`, `os`, `mode`: `full` / `alongside`, Wizard versions: wam commit, Runtipi version, Agent Service/shell version), `agents[]`, `apps[]`, `files` totals, `active` (which cron jobs, messaging platforms and backup schedule were on; an import fills an agent's empty record in from its archive, because scheduled backups made before #1854 recorded nothing). No secrets. |
 | `wizard-os/…` | The Wizard home (`~/.wizard-os`): settings, launcher, subjects, routes, app bindings, grants, devices, links/aliases, app secrets. Excluded: caches, `*.bak*`, regenerated `skills/` and `apps.json`, agent homes (captured below), and per-machine identity (`api-token`, `mcp-token`, `runtipi-operator.json`, `agent-runtime/`). |
 | `agents/<id>/agent.json`, `agents/<id>/hermes-backup.zip`, `agents/<id>/folder/…` | Every agent. The home is captured with stock `hermes backup` (SQLite backup API, Hermes' own excludes). The main agent is `hermes` whether it is the box's Runtipi `hermes-agent` app (full) or the host Hermes (alongside). Extra agents also carry their small Wizard files (`runtime.key`, `gateway.key`, `service-state.json`, `package/`; not `home/` or `upload-staging/`) so a new agent's keys match its imported `.env`. Credentials stay inside the encrypted file. |
 | `agents-root/…` | The Agent Service's own files beside the agent folders: agent-data grants (`.agent-grants.json`), the main agent's app choices (`.main-agent.json`), the apps already offered to agents (`.apps-seen.json`). Plain top-level files only; temporary and lock files stay. Import sets this box's aside and undo puts them back. |
@@ -159,7 +159,9 @@ refused.
    (`rename`, same filesystem, exact and instant) into `restores/<stamp>/before/`, with a digest of everything
    moved. Record which apps were installed before. App data belongs to the app containers (root), so each app the
    restore replaces is stopped and archived as root into `before/apps/` (a copy, not a rename), and so are named
-   volumes an app the restore installs would overwrite (`before/volumes/`). The
+   volumes an app the restore installs would overwrite (`before/volumes/`). An app that was removed earlier leaves
+   its data behind (`wam uninstall` keeps it); when the restore installs that app again, those folders are archived
+   into `before/apps/` too, before the backup's data takes their place. The
    owner's files are set aside inside the files folder itself (`media/.wizard-restore/<stamp>/`): on a Mac it is a
    mounted Mac folder that cannot be renamed. Every step is journaled, so undo also works after a crash half way.
 5. **Apply**: install missing apps at this box's release (the bundled package only when the store has none); swap
@@ -173,15 +175,16 @@ refused.
    and agents, health-check. Write `restores/<stamp>/receipt.json`.
 
 **Undo** (`wam backup undo`): stop, move the restored data aside, move `before/` back, uninstall the apps the restore
-installed, start, and compare the digest with the one taken before the restore. When the comparison fails, the
-command names the apps (or parts of the Wizard) that differ and keeps every copy.
+installed (what such an app had left behind before the import goes back), start, and compare the digest with the one
+taken before the restore. When the comparison fails, the command names the apps (or parts of the Wizard) that differ
+and keeps every copy.
 
 **Undo again** after such a failed comparison (`wam/backup/undo_again.py`): the Wizard has been in use since, so only
 what was reported, and any app whose step did not finish, is looked at. If that is right by now, undo finishes without
 stopping anything. A reported app that still differs is put back from its undo copy once more; what was in it by then
 is first archived to `restores/<stamp>/since-undo/`, which the output names (delete it when it is not needed), and
 nothing is replaced when that copy cannot be made. A reported difference that has no copy (the original itself was
-moved back into place) stays as it is and is listed, in the output and as `undo_left_as_is` in the journal.
+moved back into place), or is in an app the owner has installed again since, stays as it is and is listed, in the output and as `undo_left_as_is` in the journal.
 
 While an import or undo swaps app data, nothing else starts those apps: it holds a lock (`wam/restore_lock.py`, a
 `flock` on the Runtipi folder) that the network, connections and key-file watches of `wam serve` and the hourly app

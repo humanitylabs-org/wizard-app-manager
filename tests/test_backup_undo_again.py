@@ -213,3 +213,31 @@ def test_connection_file_reported_is_put_back(world, monkeypatch):
     box.finished()
     assert not box.data("whoami/wizard/grants.json").exists()
     _still_used(box)
+
+
+def test_data_a_removed_app_had_left_goes_back_again(world, monkeypatch):
+    """#1849: the import installs an app the owner had removed, and undo puts the data it had left back."""
+    data = world["new"].runtipi / "app-data/wizardapps/notes-app/data"
+    data.mkdir(parents=True)
+    (data / "kept.txt").write_text("from before the import")
+    box = Failed(world, monkeypatch, "notes-app/stray.txt")
+    (data / "kept.txt").write_text("edited since")
+    box.finished()
+    assert (data / "kept.txt").read_text() == "from before the import"
+    assert not box.data("notes-app/stray.txt").exists()
+    (copy,) = box.kept("notes-app")
+    with tarfile.open(copy) as t:
+        assert t.extractfile("app-data/data/kept.txt").read() == b"edited since"
+    box.imports_again()
+
+
+def test_an_app_installed_again_since_keeps_its_data(world, monkeypatch):
+    data = world["new"].runtipi / "app-data/wizardapps/notes-app/data"
+    data.mkdir(parents=True)
+    (data / "kept.txt").write_text("from before the import")
+    box = Failed(world, monkeypatch, "notes-app/stray.txt")
+    box.install_notes()
+    (data / "kept.txt").write_text("edited since")
+    res = box.finished()
+    assert (data / "kept.txt").read_text() == "edited since" and NOTES in box.new.rt.apps
+    assert any("left as they are" in n for n in res["notes"])

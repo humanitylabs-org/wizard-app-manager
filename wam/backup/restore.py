@@ -10,8 +10,9 @@ Order of work, and what each step may touch:
  4. set aside  the undo snapshot. Wizard home entries, agent home entries and the owner's files are renamed into
                before/ (same filesystem, instant). App data belongs to the app containers (root), so each app the
                restore replaces is stopped and archived as root first (appdata.py), and so is every named volume the
-               restore will overwrite. Every step is written to journal.json before the next, so `undo` also works
-               after a crash half way.
+               restore will overwrite, and the data a removed app left behind (`wam uninstall` keeps it) when the
+               restore installs that app again. Every step is written to journal.json before the next, so `undo`
+               also works after a crash half way.
  5. apply      install missing apps from the bundled package, put app data back as root (this box keeps its own
                user-config/ for apps it already had, and the Agent Service keeps its agents folder), import
                each agent with stock `hermes import --force` (keeping this box's Wizard wiring), move the Wizard home
@@ -284,6 +285,18 @@ def _data_missing(a: dict, stage: Path | None) -> dict:
     return {**a, "data": "missing", "data_missing": reason or "its backup ran out of time"}
 
 
+def _active_from_archives(m: dict, stage: Path) -> dict:
+    """The manifest's `active` record. Scheduled backups made before #1854 say nothing was on in any agent: an agent
+    with an empty record gets the one its staged archive shows (also empty when really nothing was on)."""
+    active = m.get("active") or {}
+    agents = dict(active.get("agents") or {})
+    for a in m.get("agents") or []:
+        got = agents.get(a["id"]) or {}
+        if not got.get("messaging") and not got.get("cron"):
+            agents[a["id"]] = agentlib.active_from_zip(stage / "agents" / a["id"] / "hermes-backup.zip")
+    return {**active, "agents": agents}
+
+
 def plan(box: Box, m: dict, probe: bool = True, stage: Path | None = None) -> dict:
     """What a restore of manifest `m` does on this box. An app whose backup is newer than this box's release is
     `refused` (wizard-os#91): not installed, its data not put back, this box's copy left as it is."""
@@ -364,6 +377,21 @@ class _Restore:
         self.save()
 
 
+def _left_behind(box: Box, m: dict, p: dict, installed: dict) -> list[dict]:
+    """Apps the restore installs that this box had before and removed: their kept data is still in the app's folders,
+    where the install and the backup's data go, and where Runtipi's uninstall deletes it during undo (#1849)."""
+    return [a for a in m.get("apps", []) if a["id"] in p["install"] + p["replace"] and a["urn"] not in installed
+            and box.appdata.left_behind(*reversed(a["urn"].split(":")))]
+
+
+def _folder_bytes(box: Box, a: dict) -> int:
+    size = 0
+    for path in box.appdata.paths(*reversed(a["urn"].split(":"))).values():
+        tree = bundle.tree_size(Path(path))
+        size += tree["bytes"] + tree["count"] * 1024
+    return size
+
+
 def _undo_bytes(box: Box, m: dict, p: dict) -> int:
     """Uncompressed upper estimate for retained app Undo archives, not just app-data.
 
@@ -382,10 +410,10 @@ def _undo_bytes(box: Box, m: dict, p: dict) -> int:
                 if dest["id"] == kept["here"]:
                     replaced[dest["urn"]] = dest
     size, orphan_volumes = 0, set()
+    for a in _left_behind(box, m, p, installed):
+        size += _folder_bytes(box, a)
     for a in replaced.values():
-        for path in box.appdata.paths(a["store"], a["id"]).values():
-            tree = bundle.tree_size(Path(path))
-            size += tree["bytes"] + tree["count"] * 1024
+        size += _folder_bytes(box, a)
         # Each app gets its own archive, even if two apps share a named volume.
         size += box.appdata.volume_bytes(box.appdata.volumes(a["store"], a["id"]))
     for a in apps:
@@ -572,7 +600,8 @@ def import_bundle(box: Box, path: Path, keys: fmt.Keys | None, *, yes: bool = Fa
     # every later step (plan, apply, provider mappings) reads the journal's manifest: an app whose archive ran out of
     # time during the backup (#1567) is "missing" there too, never an archive that isn't in the bundle
     m = r.journal["manifest"] = {**r.journal["manifest"], "apps": [
-        _data_missing(a, r.root / "stage") for a in r.journal["manifest"].get("apps") or []]}
+        _data_missing(a, r.root / "stage") for a in r.journal["manifest"].get("apps") or []],
+        "active": _active_from_archives(r.journal["manifest"], r.root / "stage")}
     try:
         p = plan(box, m, stage=r.root / "stage")
         _space_after_stage(box, r, p)
@@ -681,19 +710,41 @@ def _stop_app(box: Box, urn: str) -> str:
     return st
 
 
-def _snapshot_app(box: Box, r: "_Restore", a: dict) -> None:
+def _snapshot_app(box: Box, r: "_Restore", a: dict, *, left_behind: bool = False) -> None:
     """The undo copy of an app this restore replaces: stopped, then its folders and named volumes archived as root
-    into before/apps/ (inside the Wizard home, so on the same disk as the restore's other set-aside copies)."""
+    into before/apps/ (inside the Wizard home, so on the same disk as the restore's other set-aside copies).
+    `left_behind`: the app is not installed, only its kept folders are here. Undo uninstalls it again, which deletes
+    all of them, so nothing is left out of the copy; its named volumes are _snapshot_volumes' work."""
     store, app_id = a["urn"].split(":")[1], a["urn"].split(":")[0]
     _stop_app(box, a["urn"])
-    out = r.root / "before" / "apps" / f"{app_id}.tar.gz"
+    # its own name: the same app can be installed from another store, and that copy is <id>.tar.gz
+    out = r.root / "before" / "apps" / f"{app_id}{'.left-behind' if left_behind else ''}.tar.gz"
     out.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     try:
-        rep = box.appdata.archive(store, app_id, out)
+        rep = box.appdata.archive(store, app_id, out, volumes=[] if left_behind else None, whole=left_behind)
     except AppDataError as e:
         raise RestoreError(f"could not keep an undo copy of {app_id}: {e}; nothing of it was replaced") from None
     _sync_dir(out.parent.parent)  # persist a newly-created before/apps entry before the journal
-    r.step(kind="app_snapshot", urn=a["urn"], archive=str(out), volumes=rep["volumes"], skipped=len(rep["skipped"]))
+    r.step(kind="app_snapshot", urn=a["urn"], archive=str(out), volumes=rep["volumes"], skipped=len(rep["skipped"]),
+           **({"left_behind": True} if left_behind else {}))
+
+
+def _confirm_uninstalled(box: Box, urn: str) -> None:
+    """Runtipi's uninstall ends with deleting the app's folder, so what the app had left behind goes back only once
+    Runtipi itself says the app is gone (an API error says nothing)."""
+    st = _install_status(box, urn)
+    if st != "missing":
+        raise RestoreError(f"the app is not uninstalled yet (status {st}); the copy is kept, "
+                           "run `wam backup undo` again")
+
+
+def _put_left_behind_back(box: Box, r: "_Restore", urn: str) -> None:
+    """The restore installed this app and took it off again, and Runtipi's uninstall deletes its folders: what the
+    app had left behind before goes back."""
+    for s in r.journal["steps"]:
+        if s["kind"] == "app_snapshot" and s["urn"] == urn and s.get("left_behind"):
+            _confirm_uninstalled(box, urn)
+            _put_back(box, urn, Path(s["archive"]), whole=True)
 
 
 def _snapshot_volumes(box: Box, r: "_Restore", a: dict, taken: set[str]) -> None:
@@ -724,11 +775,11 @@ def _path_rewrite(box: Box, m: dict) -> list[tuple[str, str]]:
 
 
 def _put_back(box: Box, urn: str, archive: Path, parts=APP_ROOTS, rewrite=(), *, data_only=False,
-              keep_networks=True) -> dict:
+              whole=False, keep_networks=True) -> dict:
     store, app_id = urn.split(":")[1], urn.split(":")[0]
     try:
         return box.appdata.restore(store, app_id, archive, parts=parts, rewrite=rewrite, data_only=data_only,
-                                   keep_networks=keep_networks)
+                                   whole=whole, keep_networks=keep_networks)
     except AppDataError as e:
         raise RestoreError(str(e)) from None
 
@@ -928,8 +979,10 @@ def _apply(box: Box, r: _Restore, p: dict, current_agents: list[Agent], hold: re
     data_apps = [a for a in apps if a.get("data") in DATA_KINDS]
     replaced = list({a["urn"]: a for a in [
         *[a for a in data_apps if a["urn"] in installed], *[dest for _, dest in mappings]]}.values())
-    if replaced:
-        need = sum(bundle.tree_size(box.runtipi_root / "app-data" / a["store"] / a["id"])["bytes"] for a in replaced)
+    left = _left_behind(box, m, p, installed)
+    if replaced or left:
+        need = sum(bundle.tree_size(box.runtipi_root / "app-data" / a["store"] / a["id"])["bytes"]
+                   for a in [*replaced, *left])
         need_space(box, r.root, need + MARGIN, "the undo copies of the apps this restore replaces")
     r.save()
 
@@ -959,6 +1012,9 @@ def _apply(box: Box, r: _Restore, p: dict, current_agents: list[Agent], hold: re
         log(f"app {a['id']}: keeping an undo copy")
         _snapshot_app(box, r, a)
         vols_taken.update(r.journal["steps"][-1].get("volumes") or [])
+    for a in left:
+        log(f"app {a['id']}: keeping an undo copy of the data it left here when it was removed")
+        _snapshot_app(box, r, a, left_behind=True)
     for a in data_apps:
         if a["urn"] not in installed:
             _snapshot_volumes(box, r, a, vols_taken)
@@ -1013,8 +1069,12 @@ def _apply(box: Box, r: _Restore, p: dict, current_agents: list[Agent], hold: re
                 try:
                     box.rt.uninstall(a["urn"])
                     box.wait_status(a["urn"], {"missing"}, timeout=900)
+                    _put_left_behind_back(box, r, a["urn"])
                 except RuntipiError as e:
                     p["warnings"].append(f"{a['id']}: could not uninstall the older release it got: {e}")
+                except RestoreError as e:
+                    p["warnings"].append(f"{a['id']}: could not put back the data it had left here ({e}); "
+                                         "`wam backup undo` puts it back")
             elif v["verdict"] == "warn":
                 p["warnings"].append(v["message"])
     for a in data_apps:
@@ -1409,6 +1469,7 @@ class _Again:
         self.reported = undo_again.changed(*_comparable(box, before, after, self.left_running))
         self.kept: dict[str, Path] = {}         # urn -> what was in the app before this undo, kept
         steps = j.get("steps", [])
+        self.left_behind = {s["urn"] for s in steps if s.get("left_behind")}
         if not j.get("undo_steps_marked"):
             undo_again.unfinished_from_notes(steps, j.get("undo_notes") or [])
             j["undo_steps_marked"] = True
@@ -1419,10 +1480,10 @@ class _Again:
         apps = {undo_again.app_of(*x) for x in self.still if whole.in_app(*x)}
         installed = box.installed()
         for s in steps:
-            # its data goes back from the undo copy once more; what an app the restore had installed left behind is
-            # removed, unless the owner has installed that app since
-            if s.get("urn") in apps and (s["kind"] == "app_snapshot" and s.get("archive")
-                                         or s["kind"] in ("app_installing", "app_installed")
+            # its data goes back from the undo copy once more; an app the restore had installed is cleaned up again
+            # (and gets back what it had left behind), unless the owner has installed it since
+            if s.get("urn") in apps and (s["kind"] == "app_snapshot" and s.get("archive") and not s.get("left_behind")
+                                         or (s.get("left_behind") or s["kind"] in ("app_installing", "app_installed"))
                                          and s["urn"] not in installed):
                 s.pop("undone", None)
         self.apps = {s["urn"] for s in steps if s["kind"] in UNDO_APP_STEPS and not s.get("undone")}
@@ -1435,7 +1496,10 @@ class _Again:
         return detail
 
     def _stays(self, urn: str) -> list[str]:
-        """What putting this app back leaves alone, relative to its app-data folder: agents' homes and files."""
+        """What putting this app back leaves alone, relative to its app-data folder: agents' homes and files.
+        What an app had left behind when it was removed goes back whole."""
+        if urn in self.left_behind:
+            return []
         app_id, store = urn.split(":")
         data = self.box.appdata.paths(store, app_id)["app-data"]
         homes = [a.home.relative_to(data).as_posix() for a in self.targets.values() if a.home.is_relative_to(data)]
@@ -1468,7 +1532,8 @@ class _Again:
             return
         out = self.root / "since-undo" / f"{app_id}-{_now_stamp()}.tar.gz"
         try:
-            volumes = [v for v in s["volumes"] if data.volume_exists(v)] if only_volumes else data.volumes(store, app_id)
+            volumes = [v for v in s["volumes"] if data.volume_exists(v)] if only_volumes \
+                else data.volumes(store, app_id)
             if only_volumes and not volumes:
                 return
             need = data.volume_bytes(volumes) + (0 if only_volumes else bundle.tree_size(
@@ -1478,7 +1543,7 @@ class _Again:
             if only_volumes:
                 data.archive_volumes(volumes, out)
             else:
-                data.archive(store, app_id, out, volumes=volumes)
+                data.archive(store, app_id, out, volumes=volumes, whole=urn in self.left_behind)
         except (AppDataError, SpaceError) as e:
             raise RestoreError(f"nothing of it was replaced, because what is in it now could not be kept: {e}") from None
         self.kept[urn] = out
@@ -1486,7 +1551,8 @@ class _Again:
 
     def compare(self, notes: list[str]) -> dict:
         """The state before the import with everything still open as it is now. A reported difference that no copy
-        can put back (the original itself was moved into place) is told and then left as it is."""
+        can put back (the original itself was moved into place), or in an app the owner has installed again since, is
+        told and then left as it is."""
         now = self.scope.onto(self.before, self._digest(self.scope))
         left: dict[str, dict] = {}
         wiring_failed = {self._entry(p) for p in self.wiring_failed}
@@ -1501,7 +1567,7 @@ class _Again:
             is_now = {t: {p: v for p, v in ps.items() if v is not None} for t, ps in left.items()}
             found = digest_differences(was, is_now)
             self.j["undo_left_as_is"] = found
-            notes.append("left as they are, because no copy from before the import exists for them: "
+            notes.append("left as they are now (there is no copy to put back, or the app was installed again since): "
                          + ", ".join(_difference_rows(self.box, found["where"])))
         return now
 
@@ -1646,7 +1712,8 @@ def _undo(box: Box, hold: restore_lock.Hold | None = None) -> dict:
                 except AppDataError as e:
                     notes.append(f"{s['urn']}: could not remove the package the restore placed: {e}")
             if len(notes) == told:
-                finished(*(x for x in steps if x.get("urn") == s["urn"] and x["kind"] in ("app_installing", "app_installed")))
+                finished(*(x for x in steps if x.get("urn") == s["urn"]
+                           and x["kind"] in ("app_installing", "app_installed")))
     # folders the restore made for new agents go only after their apps are uninstalled: a container still up
     # would re-create its bind-mounted home as soon as the folder moved
     for s in steps:
@@ -1660,12 +1727,15 @@ def _undo(box: Box, hold: restore_lock.Hold | None = None) -> dict:
         if s["kind"] in ("app_snapshot", "volume_snapshot") and s.get("archive"):
             log(f"putting back {s['urn']}" + (" (its volumes)" if s["kind"] == "volume_snapshot" else ""))
             try:
-                if s["kind"] == "app_snapshot":
+                if s.get("left_behind"):
+                    _confirm_uninstalled(box, s["urn"])
+                elif s["kind"] == "app_snapshot":
                     _stop_app(box, s["urn"])
                 if again is not None:
                     again.keep(s, notes)
                 _put_back(box, s["urn"], Path(s["archive"]),
-                          APP_ROOTS if s["kind"] == "app_snapshot" else ("volumes",))
+                          APP_ROOTS if s["kind"] == "app_snapshot" else ("volumes",),
+                          whole=bool(s.get("left_behind")))
                 finished(s)
             except (RuntipiError, RestoreError) as e:
                 notes.append(f"{s['urn']}: putting back its undo copy failed: {e}")
