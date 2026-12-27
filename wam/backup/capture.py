@@ -178,7 +178,13 @@ def _app_archive(box: Box, urn: str, info: dict, work: Path, volumes: list[str])
             return
         started["done"] = True
         try:
-            box.rt.start(urn)
+            try:
+                box.rt.start(urn)
+            except RuntipiError:
+                raise
+            except BaseException:     # the run is being stopped (time limit, low disk, SIGTERM; each comes once)
+                box.rt.start(urn)
+                raise
             started["at"] = time.monotonic()
             if box.wait_status(urn, {"running"}, timeout=900) != "running":
                 log(f"note: {app_id} did not report running again after its backup")

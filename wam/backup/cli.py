@@ -262,7 +262,10 @@ def _dispatch(args, box: Box) -> dict:
             return {"ok": True, "repository": repo.url, "snapshots": snapshot.list_snapshots(repo)}
     if c == "prune":
         return schedule.prune_now(box, creds_file=args.s3_credentials_file)
-    if c == "restic-install":
+    if c == "restic-install":      # every WizardOS update runs this (install.sh)
+        cfg = schedule.load(box)
+        if cfg and cfg.get("target"):
+            schedule.refresh_units(box, cfg)
         found = restic.find(box)
         return {"ok": True, "version": restic.VERSION, "path": found, "already": True} if found else \
             restic.install(box)

@@ -267,7 +267,7 @@ def keep_private(home: Path, runtipi_root: Path, files=None) -> bool:
         gw = root / "app-data" / STORE / app / "data" / "wizard-os" / "grants" / "agent-service.json"
         if _opened(gw):
             files = files or RuntipiFiles(root)
-            with _locked(home):
+            with locked(home):
                 raw, st = files.read(gw), files.stat(gw)
                 if raw is None or st is None:      # gone since, or a link: never touched
                     return False
@@ -311,9 +311,16 @@ def _opened(gw: Path) -> bool:
     return stat.S_ISDIR(modes[0]) and stat.S_ISREG(modes[1]) and any(m & 0o077 for m in modes)
 
 
+def sync(reg: dict, home: Path, runtipi_root: Path, files=None, mint=lambda: secrets.token_hex(32)) -> dict:
+    """One sync at a time per box: registry writers run concurrently (installer, API, network watcher), and two
+    first-time syncs must not mint different keys for one app (Codex on #546). See `_sync`."""
+    with locked(home):
+        return _sync(reg, home, runtipi_root, files, mint)
+
+
 @contextmanager
-def _locked(home: Path):
-    """One writer of the gateway file at a time per box."""
+def locked(home: Path):
+    """One writer of the gateway file at a time (sync, and the owner door's key in app_checks.py)."""
     import fcntl
     Path(home).mkdir(parents=True, exist_ok=True)
     fd = os.open(Path(home) / (STATE + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
@@ -322,13 +329,6 @@ def _locked(home: Path):
         yield
     finally:
         os.close(fd)
-
-
-def sync(reg: dict, home: Path, runtipi_root: Path, files=None, mint=lambda: secrets.token_hex(32)) -> dict:
-    """One sync at a time per box: registry writers run concurrently (installer, API, network watcher), and two
-    first-time syncs must not mint different keys for one app (Codex on #546). See `_sync`."""
-    with _locked(home):
-        return _sync(reg, home, runtipi_root, files, mint)
 
 
 def _sync(reg: dict, home: Path, runtipi_root: Path, files, mint) -> dict:

@@ -3162,6 +3162,8 @@ class StoreHandler(BaseHTTPRequestHandler):
             return self._switch_feedback(method)
         if app_id == APP_UPDATES_PATH:   # Settings → About & updates → Apps (on for everyone, wizard-ux#1191)
             return self._app_updates(method)
+        if app_id == APP_CHECKS_PATH:   # Settings → Schedules: the owner door for app checks (app_checks.py)
+            return self._app_checks(method)
         if app_id == BACKUP_HEALTH_PATH:   # Home → Resources → Health: backup rows (wizard-ux#1743)
             return self._backup_health(method)
         if app_id == DISK_PATH:   # Settings → Network & security: one plain disk encryption line (disk.py)
@@ -3572,6 +3574,20 @@ class StoreHandler(BaseHTTPRequestHandler):
         return self._json(400, {"error": 'send {"mode": "auto"|"ask"}, {"hold": id}, {"unhold": id} or '
                                          '{"action": "apply"} (optional "app": id or "apps": [ids])'})
 
+    def _app_checks(self, method: str) -> None:
+        """POST {"op": ...}: scheduled read-only app checks (wizard-agent-service#1035), passed to the Agent Service with
+        the owner door's key. POST only: _go's full owner check (another device, the shell's origin) runs on POST."""
+        from . import app_checks
+        if method != "POST":
+            return self._json(405, {"error": "POST only"})
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            size = 0
+        if not 0 < size <= app_checks.MAX_BODY:
+            return self._json(400, {"error": "invalid body size"})
+        return self._json(*app_checks.forward(self.cfg, self.rfile.read(size)))
+
     def _backup_health(self, method: str) -> None:
         """Home > Resources > Health rows from this box's own backup (wizard-ux#1743). GET: backup_health.status() ({available, checks: [rows]}). POST
         {"action": "include-main-agent"}: Include it (disk estimate first, then `wam alongside`); 200 either way, with
@@ -3674,6 +3690,7 @@ class GatewayStoreHandler(StoreHandler):
 UPDATES_PATH = "_updates"
 APP_UPDATES_PATH = "_app-updates"
 BACKUP_HEALTH_PATH = "_backup-health"
+APP_CHECKS_PATH = "_app-checks"
 FEATURE_SWITCHES_PATH = "_feature-switches"
 WITHDRAWN_SWITCHES_PATH = "_withdrawn-switches"
 SWITCH_FEEDBACK_PATH = "_switch-feedback"
