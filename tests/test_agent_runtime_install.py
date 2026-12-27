@@ -350,23 +350,20 @@ def test_on_rootless_docker_the_helper_runs_in_the_daemons_user_namespace(box, s
     assert "nsenter" not in unit and "DOCKER_HOST" not in unit
 
 
-@pytest.mark.parametrize("on_path", [True, False])
-def test_the_helper_finds_a_docker_that_is_only_in_the_owners_bin(box, source, rootless, monkeypatch, on_path):
+def test_the_helper_finds_a_docker_that_is_only_in_the_owners_bin(box, source, rootless, monkeypatch):
     """#1866: get.docker.com/rootless puts the docker CLI only in ~/bin. A user unit's PATH has no ~/bin, so the helper
-    crash-looped on a missing `docker`, whether or not the installer's own PATH had it."""
+    crash-looped on a missing `docker`."""
     import shutil
     own = box["home"] / "bin"
     own.mkdir()
     (own / "docker").write_text("#!/bin/sh\n")
     (own / "docker").chmod(0o755)
     shutil.copy(shutil.which("nsenter"), own)   # the stand-in: the unit's own PATH is used from here on
-    monkeypatch.setattr(ar.Path, "home", classmethod(lambda cls: box["home"]))
-    which = shutil.which
-    monkeypatch.setattr(ar.shutil, "which", lambda c, **k: (str(own / c) if on_path else None) if c == "docker" else which(c, **k))
+    monkeypatch.setenv("PATH", f"{own}:{os.environ['PATH']}")   # the installer's shell
     assert _install(box, rootless=True)["state"] == "ready"
     unit = (ar.paths(box["home"], box["wiz"])["units"] / ar.UNIT).read_text()
     path = next(l for l in unit.splitlines() if l.startswith("Environment=PATH=")).removeprefix("Environment=PATH=")
-    assert which("docker", path=path) == str(own / "docker")
+    assert shutil.which("docker", path=path) == str(own / "docker")
     assert "/usr/bin" in path.split(":")   # nsenter, git
 
 

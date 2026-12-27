@@ -1,4 +1,11 @@
-"""Run wam with the docker group even when its systemd user manager started before the group was granted.
+"""Find the box's Docker when a systemd user unit starts wam.
+
+`use_owner_docker`: get.docker.com/rootless puts the docker CLI only in ~/bin, which is on the owner's shell PATH but
+not on a user unit's. Every docker call then fell back to `sudo -n docker`, which has none either: `wam serve` could not
+read Runtipi's key, so new agents and apps were never put on their networks (#1866).
+
+`reexec_with_docker_group`: run wam with the docker group even when its systemd user manager started before the group
+was granted.
 
 The installer adds the owner to `docker` after their user manager may already be running (linger enabled first, or
 a prepared box whose user was created before the install). Every user unit (the wam API, nightly updates, app
@@ -15,8 +22,23 @@ import pwd
 import shlex
 import shutil
 import sys
+from pathlib import Path
 
 GUARD = "WIZARD_WAM_SG"
+
+
+def use_owner_docker(env=None, home=None) -> bool:
+    """With no docker on PATH, add the owner's ~/bin (last, so nothing in it hides a system command) and point docker at
+    the rootless daemon's socket unless the environment already names one. True when it changed `env`."""
+    env = os.environ if env is None else env
+    own = Path(home or Path.home()) / "bin"
+    if shutil.which("docker", path=env.get("PATH") or os.defpath) or not os.access(own / "docker", os.X_OK):
+        return False
+    env["PATH"] = f"{env.get('PATH') or os.defpath}:{own}"
+    sock = Path(env.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "docker.sock"
+    if not env.get("DOCKER_HOST") and not env.get("DOCKER_CONTEXT") and sock.is_socket():
+        env["DOCKER_HOST"] = f"unix://{sock}"
+    return True
 
 
 def needs_docker_group(groups=None, user=None, members=None, docker_gid=None) -> bool:

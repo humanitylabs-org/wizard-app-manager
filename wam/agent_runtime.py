@@ -257,18 +257,17 @@ def agents_dir(runtipi_root: Path, store: str, app_id: str) -> Path:
 
 
 def docker_dir() -> str | None:
-    """The folder of the docker CLI this install uses. Rootless Docker's own installer (get.docker.com/rootless) puts it
-    only in ~/bin, which is on the owner's shell PATH but never on a systemd user unit's."""
+    """The folder of the docker CLI this install uses (cli.main puts a ~/bin one on PATH). None when a unit file can't
+    carry it."""
     found = shutil.which("docker")
-    if not found and os.access(own := Path.home() / "bin/docker", os.X_OK):
-        found = str(own)
-    return os.path.dirname(os.path.abspath(found)) if found else None
+    folder = os.path.dirname(os.path.abspath(found)) if found else ""
+    return folder if _SAFE.fullmatch(folder) else None
 
 
 def unit_text(p: dict, python: str, wam_dir: Path, agents: Path, runtipi_root: Path, tinfoil_volume: str = "",
               tinfoil_file: Path | None = None, rootless: bool = False, docker_bin: str | None = None) -> str:
     for v in (python, str(wam_dir), str(agents), str(runtipi_root), str(p["token"]), str(p["socket"]), str(p["current"]),
-              *([str(tinfoil_file)] if tinfoil_file else []), *([docker_bin] if docker_bin else [])):
+              *([str(tinfoil_file)] if tinfoil_file else [])):
         if not _SAFE.fullmatch(v):
             raise ValueError(f"path {v!r} has characters a unit file can't carry safely")
     current, token, sock = p["current"], p["token"], p["socket"]
@@ -282,7 +281,7 @@ def unit_text(p: dict, python: str, wam_dir: Path, agents: Path, runtipi_root: P
         enter = " ".join(userns_exec('"$$(cat %t/docker.pid)"'))
         start = f"/bin/sh -c 'exec {enter} {start}'"
         env = "Environment=DOCKER_HOST=unix://%t/docker.sock\n"
-    if docker_bin and docker_bin not in UNIT_PATH:   # the helper runs plain `docker` (#1866)
+    if docker_bin and docker_bin not in UNIT_PATH:   # it runs plain `docker`: the installer's, wherever it is (#1866)
         env += f"Environment=PATH={':'.join((docker_bin, *UNIT_PATH))}\n"
     return f"""{MARKER}
 # The agent runtime helper (wizard-agent-service ops/agent-runtime): creates and runs agent containers for the

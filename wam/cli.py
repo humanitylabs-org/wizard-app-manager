@@ -4277,7 +4277,8 @@ def main(argv: list[str] | None = None) -> int:
         from .bundle_delegate import container_stop
         if container_stop(sys.argv[1:]):
             return 1   # a box command in the agent's container: said so in one line, nothing ran
-        from .docker_group import reexec_with_docker_group
+        from .docker_group import reexec_with_docker_group, use_owner_docker
+        use_owner_docker()
         reexec_with_docker_group()
     argv = sys.argv[1:] if argv is None else argv
     # Builder lives in its own module; lifecycle/global registry remains separate.
