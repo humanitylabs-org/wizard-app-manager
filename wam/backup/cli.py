@@ -171,8 +171,7 @@ def _human(cmd: str, res: dict) -> str:
                 + ("\nnote: the host Hermes still runs; what it is told from now on is not in the main agent"
                    if res["host_gateway_runs"] else ""))
     if cmd == "undo":
-        return "the previous Wizard is back" + ("" if res["digest_match"] else
-                                                f" (differences: {', '.join(res['mismatch'])})")
+        return "\n".join(["the previous Wizard is back", *(f"  note: {n}" for n in res["notes"])])
     if cmd == "activate":
         return "this is now the active Wizard: " + json.dumps(res["agents"])
     if cmd == "run":

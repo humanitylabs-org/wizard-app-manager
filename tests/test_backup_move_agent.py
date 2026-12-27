@@ -220,6 +220,26 @@ def test_a_move_that_fails_half_way_is_put_back_by_undo(box, monkeypatch):
     assert {k: v[3] for k, v in tree(box.agent).items()} == before
 
 
+def test_an_undo_that_failed_once_can_be_finished(box, monkeypatch):
+    assert run(box, "move-agent", "--yes")[0] == 0
+    real = restore.agent_digest
+
+    def digest(a, *args, **kw):
+        _w(a.home / "SOUL.md", "written while undo compared")
+        return real(a, *args, **kw)
+    with monkeypatch.context() as m:
+        m.setattr(restore, "agent_digest", digest)
+        assert run(box, "undo")[0] == 1
+    _w(box.agent / "note-since.md", "used since")
+    code, res = run(box, "undo")
+    assert code == 0 and res["ok"], res
+    root, journal = restore.last_restore(box.box())
+    assert journal["status"] == "undone" and journal["undo_left_as_is"]["total"] == 1, journal["undo_left_as_is"]
+    assert (box.agent / "note-since.md").read_text() == "used since"
+    assert sessions(box.agent) == "sessions of newmain"
+    assert run(box, "move-agent", "--yes")[0] == 0
+
+
 def test_a_killed_copy_is_cleared_by_the_next_move(box):
     _w(box.home / "restores/20260101-000000-abcdef/agent-stage/state.db", "left over")
     _w(box.home / "restores/20260101-000001-abcdef/journal.json", "{}")

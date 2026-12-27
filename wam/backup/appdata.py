@@ -357,6 +357,10 @@ class AppData:
         return {"app-data": rt / "app-data" / store / app_id, "app": rt / "apps" / store / app_id,
                 "user-config": rt / "user-config" / store / app_id}
 
+    def left_behind(self, store: str, app_id: str) -> bool:
+        """True when an app that is not installed still has folders here: `wam uninstall` keeps its data."""
+        return any(p.is_dir() for p in self.paths(store, app_id).values())
+
     def volumes(self, store: str, app_id: str) -> list[str]:
         names = compose_volumes(self.paths(store, app_id)["app"], f"{app_id}_{store}")
         return [n for n in names if self.volume_exists(n)]
@@ -436,16 +440,17 @@ console.log(JSON.stringify(JSON.parse(process.argv[1]).map(name => {
 
     # ------------------------------------------------------------ archive
     def archive(self, store: str, app_id: str, out: Path, *, volumes: list[str] | None = None,
-                parts=PARTS, budget: float | None = None, on_read=None) -> dict:
+                parts=PARTS, budget: float | None = None, on_read=None, whole=False) -> dict:
         """Archive the app (stopped by the caller) into `out` (tar.gz) with `volumes` (default: every named volume
         its compose file declares that exists). Returns {entries, bytes, volumes, skipped, kept_in_place, notes}.
         `on_read()` runs as soon as the whole tar stream is read (the app's data is captured: start it again);
-        `budget` seconds: past it, the archive is stopped and ArchiveTimeout raised (#1567)."""
+        `budget` seconds: past it, the archive is stopped and ArchiveTimeout raised (#1567). `whole` takes the parts
+        that stay on this box (keep_in_place) too."""
         paths = {k: p for k, p in self.paths(store, app_id).items() if p.is_dir() and k in parts}
         if not paths:
             raise AppDataError(f"{app_id} has no folders under Runtipi")
         vols = list(self.volumes(store, app_id) if volumes is None else volumes)
-        return self._tar(paths, vols, self.keep_in_place(store, app_id), out, app_id, budget=budget,
+        return self._tar(paths, vols, [] if whole else self.keep_in_place(store, app_id), out, app_id, budget=budget,
                          on_read=on_read)
 
     def archive_volumes(self, volumes: list[str], out: Path) -> dict:
@@ -686,16 +691,17 @@ done
                      {"RT": "/rt", "STORE": store, "APP": app_id}, RECOVER_SH)
 
     def restore(self, store: str, app_id: str, archive: Path, *, parts=ROOTS, rewrite=(), data_only=False,
-                keep_networks=True) -> dict:
+                whole=False, keep_networks=True) -> dict:
         """Put an archive back (the app stopped by the caller). `parts` limits which roots are replaced. `rewrite`
         ((old, new) text pairs, most specific first) is applied to user-config/ files: compose overrides there name
         the source box's own paths (an extra agent's home mount). `data_only` maps only app-data/data into this
-        app's data folder, preserving its environment, package, user-config and volumes. `keep_networks=False`
-        leaves wam's network block out of the compose override (without_networks)."""
+        app's data folder, preserving its environment, package, user-config and volumes. `whole` puts back an
+        archive made with `whole`: the parts that otherwise stay on this box come from it too.
+        `keep_networks=False` leaves wam's network block out of the compose override (without_networks)."""
         if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,62}", app_id) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}", store):
             raise UnsafeMember("bad app/store id for restore")
         parts = {"app-data"} if data_only else set(parts)
-        keep = self.keep_in_place(store, app_id)
+        keep = [] if whole else self.keep_in_place(store, app_id)
         kept_out = ["app-data/" + k for k in keep]
         vols: list[str] = []
         # Validate BEFORE launching a helper; malformed archives cannot cause a partial swap.
