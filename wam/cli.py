@@ -1420,12 +1420,12 @@ def finish_alongside_off(c: Config, rt: Runtipi | None = None, only: set[str] | 
     """Complete a switch out of alongside mode (wam/alongside_off.py, #1839): the apps that ran as the owner get their
     data handed to the user their recipe runs as, and restart without the alongside settings. None: nothing to do."""
     from . import alongside_off
-    if getattr(c, "home", None) is None or alongside.load(c.home):
+    if not getattr(c, "home", None) or not getattr(c, "runtipi_root", None) or alongside.load(c.home):
+        return None
+    rec = alongside_off.load(c.home) or alongside_off.stranded(c.home, c.runtipi_root, STORE, _alongside_apps(c))
+    if not rec or not rec["apps"]:
         return None
     try:
-        rec = alongside_off.load(c.home) or alongside_off.stranded(c.home, c.runtipi_root, STORE, _alongside_apps(c))
-        if not rec or not rec["apps"]:
-            return None
         rt = rt or c.runtipi()
         have = installed_ids(rt)
     except (RuntipiError, OSError, AttributeError) as e:
