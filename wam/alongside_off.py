@@ -23,6 +23,7 @@ import yaml
 from . import alongside
 
 FILE = "alongside-off.json"
+HOST = "alongside-host.json"          # which host Hermes this box ran alongside, for `wam backup move-agent` (#1853)
 STOCK_USER = "1000:1000"
 # The app folders an app writes in (the recipe's other mounts are wam's own or read-only).
 APP_DIRS = ("data", "wizard-requests")
@@ -42,6 +43,14 @@ def load(home: Path) -> dict | None:
     except (OSError, ValueError):
         return None
     return rec if isinstance(rec, dict) and isinstance(rec.get("apps"), dict) else None
+
+
+def host_hermes(home: Path) -> str | None:
+    """The home of the host Hermes this box left behind when it stopped running alongside it."""
+    try:
+        return json.loads((Path(home) / HOST).read_text())["hermes_home"] or None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 def save(home: Path, rec: dict) -> None:
@@ -105,6 +114,7 @@ def begin(home: Path, runtipi_root: Path, store: str, roles: dict[str, str]) -> 
     st = alongside.load(home)
     if not st:
         return load(home)
+    (Path(home) / HOST).write_text(json.dumps({"hermes_home": st["agent"].get("hermes_home")}) + "\n")
     uid = alongside.container_user(st["agent"]).split(":")[0]
     # The shell (UX) writes no data; it is listed so it restarts on the app network like the others.
     apps = {a: ({} if r == "shell" else _service_part(runtipi_root, store, a, uid)) for a, r in roles.items()}

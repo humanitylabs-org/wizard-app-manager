@@ -40,7 +40,8 @@ from .. import slots
 from . import agents as agentlib, bundle, fmt, versions
 from .appdata import ROOTS as APP_ROOTS, AppDataError
 from .box import (MAIN_AGENT, MAIN_APP, PER_MACHINE, RESTORE_DIR, STORE, Agent, Box, HermesError, RuntipiError, SpaceError,
-                  box_digest, digest_differences, human, log, need_space, need_spaces, root_runtime_digest_path, skip_home_entry)
+                  box_digest, digest_differences, human, log, need_space, need_spaces, root_runtime_digest_path, skip_home_entry,
+                  tree_digest)
 
 MARGIN = 256 << 20
 
@@ -1321,6 +1322,14 @@ def undo(box: Box) -> dict:
         raise
 
 
+def agent_digest(a: Agent, entries: dict) -> dict:
+    """What moving the host Hermes into the main agent (move_agent.py) may change: that agent's home, nothing else."""
+    key = f"agent/{a.id}"
+    entries[key] = {}
+    return {key: tree_digest(a.home, lambda rel, d: agentlib.keep_in_place(rel), modes=False, entries=entries[key],
+                             hide=agentlib._keep_parent)[0]}
+
+
 def _undo_comparison(box, want, after, before_detail, detail):
     mismatch = sorted(k for k in set(want) | set(after) if want.get(k) != after.get(k))
     if before_detail is None:
@@ -1472,9 +1481,12 @@ def _undo(box: Box) -> dict:
             except RuntipiError as e:
                 notes.append(f"{s['urn']}: restore of the snapshot failed: {e}")
     # compare now, before anything starts again and rewrites its files (import digested at the same point)
-    current = [a for a in box.agents() if a.id in targets or a.runtime == "host"]
     detail = {}
-    after = box_digest(box, current, entries=detail, owners=(root / "digest-before.json").is_file())
+    if j.get("kind") == "agent-move":
+        after = agent_digest(targets[MAIN_AGENT], detail)
+    else:
+        current = [a for a in box.agents() if a.id in targets or a.runtime == "host"]
+        after = box_digest(box, current, entries=detail, owners=(root / "digest-before.json").is_file())
     _write_json(root / "digest-after.json", detail)
     detail_before = root / "digest-before.json"
     mismatch, differences = _undo_comparison(box, j.get('digest_before') or {}, after,
@@ -1549,7 +1561,7 @@ def _original_gateway(box: Box, manifest: dict) -> str | None:
     if src.get("mode") != "alongside" or box.mode() == "alongside" or manifest.get("name") != box_name(box) \
             or (src.get("paths") or {}).get("wizard_home") != str(box.home):
         return None
-    home = host_main_agent_home(box.env)
+    home = src.get("hermes_home") or host_main_agent_home(box.env)
     if not home:
         return None
     try:

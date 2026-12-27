@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from .filesystem import Path
 from . import filesystem as datafs
 
-from . import capture, crypto, fmt, keys as keylib, restic, restore, schedule, snapshot
+from . import capture, crypto, fmt, keys as keylib, move_agent, restic, restore, schedule, snapshot
 from .box import Box, HermesError, RuntipiError, SpaceError, human
 from .crypto import BackupCryptoError
 
@@ -23,6 +23,7 @@ wam backup verify   FILE
 wam backup import   FILE [--yes]
 wam backup import   --from-repo [SNAPSHOT|latest] [--s3 URL | --path DIR | --sftp user@host:/path] [--yes]
 wam backup snapshots [--s3 URL | --path DIR | --sftp ...]
+wam backup move-agent [--hermes-home DIR] [--yes]     (alongside -> standard on this box: only the host Hermes' data)
 wam backup undo
 wam backup activate --old-is-off
 wam backup key      new|show-id|set
@@ -69,6 +70,9 @@ def _parser() -> argparse.ArgumentParser:
     sn = add("snapshots")
     sn.add_argument("--key-file")
     target_flags(sn)
+    mv = add("move-agent")
+    mv.add_argument("--hermes-home", help="the host Hermes to move (default: the one this box ran alongside)")
+    mv.add_argument("--yes", action="store_true")
     add("undo")
     a = add("activate")
     a.add_argument("--old-is-off", action="store_true")
@@ -105,6 +109,16 @@ def _confirm(plan: dict, manifest: dict) -> bool:
     print(_plan_text(plan), file=sys.stderr)
     try:
         return input("Replace this Wizard with the backup? [y/N] ").strip().lower() in ("y", "yes")
+    except EOFError:
+        return False
+
+
+def _confirm_move(home, target) -> bool:
+    if not sys.stdin.isatty():
+        return False
+    try:
+        return input(f"Copy the Hermes in {home} into this box's main agent ({target.home})? What that agent holds now "
+                     "is set aside; `wam backup undo` puts it back. [y/N] ").strip().lower() in ("y", "yes")
     except EOFError:
         return False
 
@@ -150,6 +164,12 @@ def _human(cmd: str, res: dict) -> str:
     if cmd == "import":
         return (f"restored ({res['stamp']}). Messaging is off and scheduled jobs are paused until you run "
                 f"`wam backup activate --old-is-off`. `wam backup undo` puts the previous Wizard back.")
+    if cmd == "move-agent":
+        return (f"moved {res['copied']['files']} files ({human(res['copied']['bytes'])}) from {res['from']} into the main "
+                "agent. Messaging is off and scheduled jobs are paused until you run `wam backup activate --old-is-off`. "
+                "The host Hermes' own files are unchanged. `wam backup undo` takes the move back."
+                + ("\nnote: the host Hermes still runs; what it is told from now on is not in the main agent"
+                   if res["host_gateway_runs"] else ""))
     if cmd == "undo":
         return "the previous Wizard is back" + ("" if res["digest_match"] else
                                                 f" (differences: {', '.join(res['mismatch'])})")
@@ -282,6 +302,9 @@ def _dispatch(args, box: Box) -> dict:
         ks = _keys_to_open(box, args.key_file, Path(args.file))
         with schedule.lock(box):
             return restore.import_bundle(box, Path(args.file), ks, yes=args.yes, confirm=_confirm)
+    if c == "move-agent":
+        with schedule.lock(box):
+            return move_agent.move(box, args.hermes_home, yes=args.yes, confirm=_confirm_move)
     if c == "undo":
         with schedule.lock(box):
             return restore.undo(box)

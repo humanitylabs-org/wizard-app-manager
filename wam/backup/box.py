@@ -45,7 +45,7 @@ RESTORE_DIR = ".wizard-restore"
 # per-machine identity and wiring (this box's tokens, operator login, runtime helper, mode and links to its own
 # Hermes, its App Manager config and GitHub login), regenerated state, and the backup engine's own working state.
 PER_MACHINE = {"api-token", "mcp-token", "runtipi-operator.json", "agent-runtime", "alongside.json",
-               "alongside-off.json", "linked.json",
+               "alongside-off.json", "alongside-host.json", "linked.json",
                # Runtipi's own CLI key here; `wam serve` writes it again within a minute, also in the middle of an import
                "runtipi-cli-key",
                "app-manager.json", "github-token", "github-login", "host-dashboard.env",
