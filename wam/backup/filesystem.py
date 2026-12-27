@@ -360,20 +360,23 @@ class Path(type(HostPath())):
 
 
 def walk(root, *, skip_denied=False):
-    """Top-down walk. skip_denied=True passes over folders this process cannot list (estimates only)."""
+    """Top-down walk. skip_denied=True passes over folders this process cannot list (estimates only). The trees are
+    live: an entry that vanishes while its folder is read (SQLite's -shm/-wal on the last close) is left out (#1835)."""
     root = Path(root)
     try: names = sorted(root.iterdir())
-    except FileNotFoundError: return
+    except (FileNotFoundError, NotADirectoryError): return
     except PermissionError:
         if skip_denied: return
         raise
     import stat as s
-    try: dirs = [p.name for p in names if s.S_ISDIR(p.lstat().st_mode)]
-    except PermissionError:
-        # listable but not searchable (a mode-600 folder): its entries cannot even be stat-ed (#960)
-        if skip_denied: return
-        raise
-    files = [p.name for p in names if p.name not in dirs]
+    dirs, files = [], []
+    for p in names:
+        try: (dirs if s.S_ISDIR(p.lstat().st_mode) else files).append(p.name)
+        except (FileNotFoundError, NotADirectoryError): continue
+        except PermissionError:
+            # listable but not searchable (a mode-600 folder): its entries cannot even be stat-ed (#960)
+            if skip_denied: return
+            raise
     yield str(root), dirs, files
     for name in dirs:
         child = root / name

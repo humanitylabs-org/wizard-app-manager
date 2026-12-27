@@ -151,8 +151,11 @@ class BundleWriter:
                 if p.is_symlink():
                     self.skipped.append(f"{prefix}/{rel}")
                     continue
+                try:
+                    st = datafs.lstat(p)
+                except FileNotFoundError:
+                    continue                       # deleted since it was listed: nothing to keep
                 keep.append(d)
-                st = datafs.lstat(p)
                 self.add_dir(f"{prefix}/{rel}", stat.S_IMODE(st.st_mode), st.st_mtime)
             dirnames[:] = keep
             for fn in sorted(filenames):
@@ -169,6 +172,8 @@ class BundleWriter:
                     continue
                 try:
                     size += self.add_file(f"{prefix}/{rel}", p, st)
+                except FileNotFoundError:
+                    continue                       # deleted before it was opened: nothing is in the bundle yet
                 except PermissionError:
                     raise PermissionError(f"cannot read {p}: run the backup as the owner of these files") from None
                 count += 1
