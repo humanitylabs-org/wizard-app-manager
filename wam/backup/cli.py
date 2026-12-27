@@ -151,8 +151,7 @@ def _human(cmd: str, res: dict) -> str:
         return (f"restored ({res['stamp']}). Messaging is off and scheduled jobs are paused until you run "
                 f"`wam backup activate --old-is-off`. `wam backup undo` puts the previous Wizard back.")
     if cmd == "undo":
-        return "the previous Wizard is back" + ("" if res["digest_match"] else
-                                                f" (differences: {', '.join(res['mismatch'])})")
+        return "\n".join(["the previous Wizard is back", *(f"  note: {n}" for n in res["notes"])])
     if cmd == "activate":
         return "this is now the active Wizard: " + json.dumps(res["agents"])
     if cmd == "run":

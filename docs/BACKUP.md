@@ -39,8 +39,8 @@ only the entries actually moved; it never sets aside untouched entries. Undo's o
 so retrying a partial Undo does not set aside already restored originals.
 
 A digest mismatch is **not** a completed Undo: status remains `undo-failed`, `undo_failed` is true, recovery copies
-are retained, and `wam backup undo` may be retried after resolving the reported difference. Success alone marks
-`undone` and removes temporary recovery data. A cross-filesystem set-aside is refused without copying/deleting the
+are retained, and `wam backup undo` finishes it when run again. Success alone marks `undone` and removes temporary
+recovery data. A cross-filesystem set-aside is refused without copying/deleting the
 original: atomically renaming that agent home requires its undo staging to be on the same filesystem.
 
 Regression coverage: `tests/test_backup_move_journal.py` injects failure immediately before and after every move
@@ -175,6 +175,13 @@ refused.
 **Undo** (`wam backup undo`): stop, move the restored data aside, move `before/` back, uninstall the apps the restore
 installed, start, and compare the digest with the one taken before the restore. When the comparison fails, the
 command names the apps (or parts of the Wizard) that differ and keeps every copy.
+
+**Undo again** after such a failed comparison (`wam/backup/undo_again.py`): the Wizard has been in use since, so only
+what was reported, and any app whose step did not finish, is looked at. If that is right by now, undo finishes without
+stopping anything. A reported app that still differs is put back from its undo copy once more; what was in it by then
+is first archived to `restores/<stamp>/since-undo/`, which the output names (delete it when it is not needed), and
+nothing is replaced when that copy cannot be made. A reported difference that has no copy (the original itself was
+moved back into place) stays as it is and is listed, in the output and as `undo_left_as_is` in the journal.
 
 While an import or undo swaps app data, nothing else starts those apps: it holds a lock (`wam/restore_lock.py`, a
 `flock` on the Runtipi folder) that the network, connections and key-file watches of `wam serve` and the hourly app

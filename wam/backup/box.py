@@ -1222,9 +1222,10 @@ def root_runtime_digest_path(box: Box, rel: str, tree: str = 'runtipi/app-data')
 
 
 @datafs.with_access
-def box_digest(box: Box, agents: list[Agent] | None = None, *, entries=None, owners=True) -> dict:
+def box_digest(box: Box, agents: list[Agent] | None = None, *, entries=None, owners=True, only=None) -> dict:
     """What an import may change, as digests: the Wizard home (owner state), Runtipi app-data/user-config/apps, the
-    owner's files and each agent home. Regenerated and engine-owned entries are left out."""
+    owner's files and each agent home. Regenerated and engine-owned entries are left out. `only` (undo_again.Scope)
+    reads just that part of the box."""
     def home_skip(rel, is_dir):
         if not is_dir and root_runtime_digest_path(box, rel, 'wizard-os'):
             return True
@@ -1260,6 +1261,10 @@ def box_digest(box: Box, agents: list[Agent] | None = None, *, entries=None, own
 
     def digest(name, root, skip=None, **kw):
         detail = {} if entries is not None else None
+        whole = skip
+        if only is not None:
+            def skip(rel, is_dir):
+                return bool(whole and whole(rel, is_dir)) or only.skips(name, rel, is_dir)
         result = tree_digest(root, skip, entries=detail, owners=owners, **kw)[0]
         if entries is not None:
             entries[name] = detail

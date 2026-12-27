@@ -37,7 +37,7 @@ from .filesystem import Path
 from . import filesystem as datafs
 
 from .. import restore_lock, slots
-from . import agents as agentlib, bundle, fmt, versions, wiring
+from . import agents as agentlib, bundle, fmt, undo_again, versions, wiring
 from .appdata import ROOTS as APP_ROOTS, AppDataError
 from .box import (MAIN_AGENT, MAIN_APP, PER_MACHINE, RESTORE_DIR, STORE, Agent, Box, HermesError, RuntipiError, SpaceError,
                   box_digest, digest_differences, human, log, need_space, need_spaces, root_runtime_digest_path, skip_home_entry)
@@ -1364,10 +1364,8 @@ def _left_running(j: dict, targets: dict[str, Agent]) -> set[str]:
             if info.get("status") in LIVE and urn not in ours}
 
 
-def _undo_comparison(box, want, after, before_detail, detail, left_running=frozenset()):
-    mismatch = sorted(k for k in set(want) | set(after) if want.get(k) != after.get(k))
-    if before_detail is None:
-        return mismatch, None
+def _comparable(box, before_detail, detail, left_running=frozenset()):
+    """Both sides of a comparison without what it leaves out on purpose."""
     # Older restores fingerprinted Service lock databases. Preserve the original
     # evidence, but compare only the stable state if that is the ONLY difference.
     # No arbitrary SQLite journal or other tree is exempted.
@@ -1382,10 +1380,130 @@ def _undo_comparison(box, want, after, before_detail, detail, left_running=froze
         stable_before[tree] = {p: v for p, v in old.items()
                                if not root_runtime_digest_path(box, p, tree) and not live(tree, p)}
         stable[tree] = {p: v for p, v in new.items() if not live(tree, p)}
+    return stable_before, stable
+
+
+def _undo_comparison(box, want, after, before_detail, detail, left_running=frozenset()):
+    mismatch = sorted(k for k in set(want) | set(after) if want.get(k) != after.get(k))
+    if before_detail is None:
+        return mismatch, None
+    stable_before, stable = _comparable(box, before_detail, detail, left_running)
+    for tree in ('wizard-os', 'runtipi/app-data'):
+        old, new = before_detail.get(tree, {}), detail.get(tree, {})
         ignored = len(stable_before[tree]) < len(old) or len(stable[tree]) < len(new)
         if ignored and tree in mismatch and tree in detail and stable_before[tree] == stable[tree]:
             mismatch.remove(tree)
     return mismatch, digest_differences(stable_before, stable)
+
+
+UNDO_APP_STEPS = ("app_snapshot", "app_installing", "app_installed")
+
+
+class _Again:
+    """An undo that ended as `undo-failed` is run again (#1858): only what its comparison reported, and apps whose
+    step did not finish, are looked at. The rest was right, and may have been used since."""
+
+    def __init__(self, box: Box, root: Path, j: dict, targets: dict[str, Agent], before: dict, after: dict) -> None:
+        self.box, self.root, self.j, self.targets, self.before = box, root, j, targets, before
+        self.left_running = _left_running(j, targets)
+        self.reported = undo_again.changed(*_comparable(box, before, after, self.left_running))
+        self.kept: dict[str, Path] = {}         # urn -> what was in the app before this undo, kept
+        steps = j.get("steps", [])
+        if not j.get("undo_steps_marked"):
+            undo_again.unfinished_from_notes(steps, j.get("undo_notes") or [])
+            j["undo_steps_marked"] = True
+        scope = undo_again.Scope(self.reported)
+        self.still = undo_again.changed(before, scope.onto(before, self._digest(scope))) & self.reported
+        urns = {undo_again.app_of(*x) for x in self.still} - {None}
+        whole = undo_again.Scope(set(), {urn: self._stays(urn) for urn in urns})
+        apps = {undo_again.app_of(*x) for x in self.still if whole.in_app(*x)}
+        installed = box.installed()
+        for s in steps:
+            # its data goes back from the undo copy once more; what an app the restore had installed left behind is
+            # removed, unless the owner has installed that app since
+            if s.get("urn") in apps and (s["kind"] == "app_snapshot" and s.get("archive")
+                                         or s["kind"] in ("app_installing", "app_installed")
+                                         and s["urn"] not in installed):
+                s.pop("undone", None)
+        self.apps = {s["urn"] for s in steps if s["kind"] in UNDO_APP_STEPS and not s.get("undone")}
+        self.scope = undo_again.Scope(self.reported, {urn: self._stays(urn) for urn in self.apps})
+        self.wiring_failed: set[str] = set()
+
+    def _digest(self, scope: undo_again.Scope) -> dict:
+        detail: dict = {}
+        box_digest(self.box, _compared_agents(self.box, self.targets), entries=detail, only=scope)
+        return detail
+
+    def _stays(self, urn: str) -> list[str]:
+        """What putting this app back leaves alone, relative to its app-data folder: agents' homes and files."""
+        app_id, store = urn.split(":")
+        data = self.box.appdata.paths(store, app_id)["app-data"]
+        homes = [a.home.relative_to(data).as_posix() for a in self.targets.values() if a.home.is_relative_to(data)]
+        return [*self.box.appdata.keep_in_place(store, app_id), *homes]
+
+    def put_wiring_back(self, rows: list[dict]) -> list[str]:
+        """The connection files reported and still different; the others follow the apps installed by now."""
+        notes = wiring.put_back(self.box.runtipi_root, [r for r in rows if self._entry(r["path"]) in self.still])
+        self.wiring_failed |= {n.split(": ", 1)[0] for n in notes}
+        return notes
+
+    @staticmethod
+    def _entry(path: str) -> tuple[str, str]:
+        part, rel = path.split("/", 1)
+        return f"runtipi/{part}", rel
+
+    def agents_to_stop(self) -> dict[str, Agent]:
+        """The agents whose home lies in the folder of an app that is put back."""
+        folders = [self.box.appdata.paths(urn.split(":")[1], urn.split(":")[0])["app-data"] for urn in self.apps]
+        return {k: a for k, a in self.targets.items() if any(a.home.is_relative_to(f) for f in folders)}
+
+    def keep(self, s: dict, notes: list[str]) -> None:
+        """Before an app (stopped) or volume is put back or removed: an archive of what is there now, named in the
+        output, since the owner may have used it after the last undo."""
+        urn = s["urn"]
+        app_id, store = urn.split(":")
+        data = self.box.appdata
+        only_volumes = s["kind"] == "volume_snapshot"
+        if urn in self.kept or not only_volumes and not any(p.is_dir() for p in data.paths(store, app_id).values()):
+            return
+        out = self.root / "since-undo" / f"{app_id}-{_now_stamp()}.tar.gz"
+        try:
+            volumes = [v for v in s["volumes"] if data.volume_exists(v)] if only_volumes else data.volumes(store, app_id)
+            if only_volumes and not volumes:
+                return
+            need = data.volume_bytes(volumes) + (0 if only_volumes else bundle.tree_size(
+                data.paths(store, app_id)["app-data"])["bytes"])
+            need_space(self.box, self.root, need + MARGIN, f"a copy of what is in {app_id} now")
+            _mkdir_durable(out.parent)
+            if only_volumes:
+                data.archive_volumes(volumes, out)
+            else:
+                data.archive(store, app_id, out, volumes=volumes)
+        except (AppDataError, SpaceError) as e:
+            raise RestoreError(f"nothing of it was replaced, because what is in it now could not be kept: {e}") from None
+        self.kept[urn] = out
+        notes.append(f"{app_id}: what was in it since the last undo was replaced; a copy is kept in {out}")
+
+    def compare(self, notes: list[str]) -> dict:
+        """The state before the import with everything still open as it is now. A reported difference that no copy
+        can put back (the original itself was moved into place) is told and then left as it is."""
+        now = self.scope.onto(self.before, self._digest(self.scope))
+        left: dict[str, dict] = {}
+        wiring_failed = {self._entry(p) for p in self.wiring_failed}
+        for tree, path in undo_again.changed(*_comparable(self.box, self.before, now, self.left_running)):
+            if self.scope.in_app(tree, path) or (tree, path) in wiring_failed:
+                continue
+            left.setdefault(tree, {})[path] = now[tree].pop(path, None)
+            if path in self.before.get(tree, {}):
+                now[tree][path] = self.before[tree][path]
+        if left:
+            was = {t: {p: self.before[t][p] for p in ps if p in self.before.get(t, {})} for t, ps in left.items()}
+            is_now = {t: {p: v for p, v in ps.items() if v is not None} for t, ps in left.items()}
+            found = digest_differences(was, is_now)
+            self.j["undo_left_as_is"] = found
+            notes.append("left as they are, because no copy from before the import exists for them: "
+                         + ", ".join(_difference_rows(self.box, found["where"])))
+        return now
 
 
 def _undo(box: Box, hold: restore_lock.Hold | None = None) -> dict:
@@ -1403,8 +1521,21 @@ def _undo(box: Box, hold: restore_lock.Hold | None = None) -> dict:
     notes = []
     targets = {k: Agent(k, v.get("main", False), Path(v["home"]), v["runtime"], v.get("urn"),
                         Path(v["folder"]) if v.get("folder") else None) for k, v in (j.get("agents") or {}).items()}
+    again = None
+    if j.get("status") == "undo-failed":
+        reports = [root / "digest-before.json", root / "digest-after.json"]
+        if all(p.is_file() for p in reports):       # restores older than these files are undone from the start again
+            again = _Again(box, root, j, targets, *(json.loads(p.read_text()) for p in reports))
+    j["undo_steps_marked"] = True
+
+    def finished(*done: dict) -> None:
+        for step in done:
+            step["undone"] = True
+        _write_json(root / "journal.json", j)
+
     # stop the restored agents
-    for k, a in targets.items():
+    stopping = targets if again is None else again.agents_to_stop()
+    for k, a in stopping.items():
         try:
             if a.runtime == "host":
                 if not box.runner.gateway(a, "stop"):
@@ -1421,13 +1552,15 @@ def _undo(box: Box, hold: restore_lock.Hold | None = None) -> dict:
     # Agent homes can be nested inside kept app data. Recover interrupted app
     # swaps BEFORE tree Undo recreates that live path and masks .wizard-old.
     for s in j["steps"]:
-        if s["kind"] == "app_snapshot":
+        if s["kind"] == "app_snapshot" and not s.get("undone"):
             app_id, store = s["urn"].split(":")
             try:
                 box.appdata.recover_swaps(store, app_id)
             except AppDataError as e:
                 raise RestoreError(f"{s['urn']}: interrupted app swap needs recovery before Undo: {e}") from e
-    if j.get("move_journal_version") == 1:
+    if again is not None:
+        pass        # that undo compared the box, so it had moved every tree back; they are in use again since
+    elif j.get("move_journal_version") == 1:
         _undo_journaled_trees(box, root, j, targets, files_root, froot)
     else:
         # Wizard home
@@ -1464,7 +1597,9 @@ def _undo(box: Box, hold: restore_lock.Hold | None = None) -> dict:
     # apps: uninstall what the restore installed, put back what it replaced
     done = {s["urn"] for s in steps if s["kind"] == "app_installed"}
     for s in reversed(steps):
-        if s["kind"] in ("app_installed", "app_installing") and (s["kind"] == "app_installed" or s["urn"] not in done):
+        if s["kind"] in ("app_installed", "app_installing") and not s.get("undone") \
+                and (s["kind"] == "app_installed" or s["urn"] not in done):
+            told = len(notes)
             # app_status also returns "missing" for API errors: require a successful installed-list read
             # before removing an orphan's compose project or folders.
             try:
@@ -1472,8 +1607,17 @@ def _undo(box: Box, hold: restore_lock.Hold | None = None) -> dict:
             except (RuntipiError, OSError) as e:
                 notes.append(f"{s['urn']}: cannot confirm Runtipi record; skipped uninstall/cleanup: {e}")
                 continue
+            if again is not None:
+                try:
+                    _stop_app(box, s["urn"])
+                    again.keep(s, notes)
+                except (RuntipiError, RestoreError) as e:
+                    notes.append(f"{s['urn']}: not removed: {e}")
+                    continue
+                told = len(notes)
             if missing:
                 notes.append(f"{s['urn']}: missing from Runtipi; skipped uninstall, cleaning restore leftovers")
+                told = len(notes)
                 try:
                     aid, st = s["urn"].split(":")
                     box.appdata.remove_missing_app(st, aid)
@@ -1483,7 +1627,9 @@ def _undo(box: Box, hold: restore_lock.Hold | None = None) -> dict:
                 log(f"uninstalling {s['urn']} (installed by the restore)")
                 try:
                     box.rt.uninstall(s["urn"])
-                    box.wait_status(s["urn"], {"missing"}, timeout=900)
+                    st = box.wait_status(s["urn"], {"missing"}, timeout=900)
+                    if st != "missing":
+                        notes.append(f"{s['urn']}: uninstall failed: it is still {st}")
                 except RuntipiError as e:
                     notes.append(f"{s['urn']}: uninstall failed: {e}")
             # Runtipi's uninstall keeps user-config/; the restore brought it, so it goes too
@@ -1499,19 +1645,28 @@ def _undo(box: Box, hold: restore_lock.Hold | None = None) -> dict:
                     box.appdata.remove_package(st, aid)
                 except AppDataError as e:
                     notes.append(f"{s['urn']}: could not remove the package the restore placed: {e}")
+            if len(notes) == told:
+                finished(*(x for x in steps if x.get("urn") == s["urn"] and x["kind"] in ("app_installing", "app_installed")))
     # folders the restore made for new agents go only after their apps are uninstalled: a container still up
     # would re-create its bind-mounted home as soon as the folder moved
     for s in steps:
-        if s["kind"] == "agent_folder_created" and (Path(s["path"]).exists() or Path(s["path"]).is_symlink()):
-            _move(Path(s["path"]), undone / "agent-folders" / s["agent"] / Path(s["path"]).name)
+        if s["kind"] == "agent_folder_created" and not s.get("undone"):
+            if Path(s["path"]).exists() or Path(s["path"]).is_symlink():
+                _move(Path(s["path"]), undone / "agent-folders" / s["agent"] / Path(s["path"]).name)
+            finished(s)
     for s in steps:
+        if s.get("undone"):
+            continue        # put back by an undo that then stopped or failed
         if s["kind"] in ("app_snapshot", "volume_snapshot") and s.get("archive"):
             log(f"putting back {s['urn']}" + (" (its volumes)" if s["kind"] == "volume_snapshot" else ""))
             try:
                 if s["kind"] == "app_snapshot":
                     _stop_app(box, s["urn"])
+                if again is not None:
+                    again.keep(s, notes)
                 _put_back(box, s["urn"], Path(s["archive"]),
                           APP_ROOTS if s["kind"] == "app_snapshot" else ("volumes",))
+                finished(s)
             except (RuntipiError, RestoreError) as e:
                 notes.append(f"{s['urn']}: putting back its undo copy failed: {e}")
         elif s["kind"] == "app_snapshot" and s.get("backup"):   # a journal from before appdata.py
@@ -1519,18 +1674,24 @@ def _undo(box: Box, hold: restore_lock.Hold | None = None) -> dict:
                 box.rt.restore_backup(s["urn"], s["backup"])
                 box.wait_status(s["urn"], set(), timeout=3 * 3600, not_in={"restoring"})
                 box.rt.delete_backup(s["urn"], s["backup"])
+                finished(s)
             except RuntipiError as e:
                 notes.append(f"{s['urn']}: restore of the snapshot failed: {e}")
     for s in steps:
         if s["kind"] == "wiring_kept":
-            notes += wiring.put_back(box.runtipi_root, s["files"])
+            notes += again.put_wiring_back(s["files"]) if again else wiring.put_back(box.runtipi_root, s["files"])
     # compare now, before anything starts again and rewrites its files (import digested at the same point)
-    current = [a for a in box.agents() if a.id in targets or a.runtime == "host"]
-    detail = {}
-    after = box_digest(box, current, entries=detail, owners=(root / "digest-before.json").is_file())
+    want = j.get("digest_before") or {}
+    if again is None:
+        detail = {}
+        after = box_digest(box, _compared_agents(box, targets), entries=detail,
+                           owners=(root / "digest-before.json").is_file())
+    else:
+        detail = again.compare(notes)
+        after = {**want, **{tree: "changed" for tree, _ in undo_again.changed(again.before, detail)}}
     _write_json(root / "digest-after.json", detail)
     detail_before = root / "digest-before.json"
-    mismatch, differences = _undo_comparison(box, j.get('digest_before') or {}, after,
+    mismatch, differences = _undo_comparison(box, want, after,
                                              json.loads(detail_before.read_text()) if detail_before.is_file() else None,
                                              detail, _left_running(j, targets))
     if hold is not None:
@@ -1544,7 +1705,7 @@ def _undo(box: Box, hold: restore_lock.Hold | None = None) -> dict:
             except RuntipiError as e:
                 notes.append(f"{urn}: start failed: {e}")
     for k in j.get("stopped_agents") or []:
-        a = targets.get(k)
+        a = stopping.get(k)
         if a and a.runtime == "host":
             box.runner.gateway(a, "start")
     if box.after_restore is not None:
@@ -1580,9 +1741,22 @@ def _undo(box: Box, hold: restore_lock.Hold | None = None) -> dict:
     return out
 
 
+def _compared_agents(box: Box, targets: dict[str, Agent]) -> list[Agent]:
+    return [a for a in box.agents() if a.id in targets or a.runtime == "host"]
+
+
 def _undo_error(box: Box, mismatch: list[str], differences: dict | None, notes: list[str], root: Path) -> str:
     """What `wam backup undo` says when the box is not exactly as before: which apps differ, and what to do."""
     where = (differences or {}).get("where") or dict.fromkeys(mismatch, 0)     # no per-file record: tree names only
+    return "\n".join([
+        "the previous Wizard was put back, but it is not exactly as it was before the import. Different in:",
+        *("  " + x for x in _difference_rows(box, where)), *("note: " + x for x in notes),
+        f"The copies are kept, and {root / 'journal.json'} lists the files. Run `wam backup undo` to try again: it puts "
+        "only these back once more, keeps a copy of what is in them by then, and leaves everything else alone."])
+
+
+def _difference_rows(box: Box, where: dict[str, int]) -> list[str]:
+    """`<app or part of the Wizard>: <n> changed`, most changes first."""
     names = {k: v.get("name") or k for k, v in box.registry_rows().items()}
     parts = {"wizard-os": "Wizard's settings", "files": "Files", "runtipi/app-data": "app data",
              "runtipi/user-config": "app settings", "runtipi/apps": "installed apps"}
@@ -1592,11 +1766,7 @@ def _undo_error(box: Box, mismatch: list[str], differences: dict | None, notes: 
             app_id = key[len("app:"):]
             return f"{names[app_id]} ({app_id})" if names.get(app_id, app_id) != app_id else app_id
         return f"agent {key[len('agent/'):]}" if key.startswith("agent/") else parts.get(key, key)
-    rows = [label(k) + (f": {n} changed" if n else "") for k, n in sorted(where.items(), key=lambda x: (-x[1], x[0]))]
-    return "\n".join([
-        "the previous Wizard was put back, but it is not exactly as it was before the import. Different in:",
-        *("  " + x for x in rows), *("note: " + x for x in notes),
-        f"The copies are kept, and {root / 'journal.json'} lists the files. Run `wam backup undo` to try again."])
+    return [label(k) + (f": {n} changed" if n else "") for k, n in sorted(where.items(), key=lambda x: (-x[1], x[0]))]
 
 
 def _walk_back(held: Path) -> list[str]:
