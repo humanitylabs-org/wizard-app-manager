@@ -1279,8 +1279,10 @@ def box_digest(box: Box, agents: list[Agent] | None = None, *, entries=None, own
 
 
 def digest_differences(before: dict, after: dict, limit: int = 50) -> dict:
-    """First N changed relative paths with kinds; no file contents or link targets in the result."""
+    """First N changed relative paths with kinds, and how many changed per app or part of the Wizard (`where`, all of
+    them); no file contents or link targets in the result."""
     changed = []
+    where: dict[str, int] = {}
     total = 0
     for tree in sorted(set(before) | set(after)):
         a, b = before.get(tree, {}), after.get(tree, {})
@@ -1291,6 +1293,14 @@ def digest_differences(before: dict, after: dict, limit: int = 50) -> dict:
                       if a[path].get(field) != b[path].get(field)])
             if kinds:
                 total += 1
+                owner = digest_owner(tree, path)
+                where[owner] = where.get(owner, 0) + 1
                 if len(changed) < limit:
                     changed.append({"tree": tree, "path": path, "kinds": sorted(set(kinds))})
-    return {"paths": changed, "total": total, "truncated": total > len(changed)}
+    return {"paths": changed, "total": total, "truncated": total > len(changed), "where": where}
+
+
+def digest_owner(tree: str, path: str) -> str:
+    """Whose entry a digest path is: `app:<id>` for Runtipi's <store>/<id>/... trees, else the tree's own name."""
+    parts = path.split("/")
+    return f"app:{parts[1]}" if tree.startswith("runtipi/") and parts[0] != "wizard-os" and len(parts) > 1 else tree
