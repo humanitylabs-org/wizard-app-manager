@@ -78,6 +78,7 @@ case "$*" in *setup.runtipi.io*)
   printf "wam %s\\n" "$*" >> "$CALLS"
   if [ "${3:-}" = bootstrap ]; then
     if [ -n "${BOOTSTRAP_OUT:-}" ]; then printf '%s\\n' "$BOOTSTRAP_OUT"; else echo '{"installed": [], "failed": {}}'; fi
+    exit "${BOOTSTRAP_RC:-0}"
   fi
   if [ "${3:-}" = troubleshooter ]; then exit "${TROUBLESHOOTER_RC:-0}"; fi
   if [ "${3:-}" = recover ]; then
@@ -156,13 +157,13 @@ def test_a_failed_link_fails_the_install_and_leaves_hermes_alone(tmp_path):
 
 def test_failed_default_apps_are_reported_as_degraded(tmp_path):
     boot = json.dumps({"installed": ["files"], "failed": {"transcriber": "image pull denied"}})
-    p, home, root, calls, outcome = sandbox(tmp_path, BOOTSTRAP_OUT=boot)
+    p, home, root, calls, outcome = sandbox(tmp_path, BOOTSTRAP_OUT=boot, BOOTSTRAP_RC="1")
     assert p.returncode == 0, p.stdout + p.stderr        # default: unattended image builds keep going
     assert outcome["status"] == "degraded"
     assert outcome["degraded"] == ["some default apps did not install: transcriber: image pull denied"]
     assert "not everything is working" in p.stdout and "transcriber: image pull denied" in p.stdout
     assert "WizardOS is installed (box-only" not in p.stdout
-    p, *_ = sandbox(tmp_path / "strict", BOOTSTRAP_OUT=boot, WIZARD_STRICT="1")
+    p, *_ = sandbox(tmp_path / "strict", BOOTSTRAP_OUT=boot, BOOTSTRAP_RC="1", WIZARD_STRICT="1")
     assert p.returncode == 3
 
 
@@ -202,7 +203,7 @@ def test_a_failed_shell_or_agent_service_fails_the_install(tmp_path):
     spots = json.loads((REPO / "wam/defaults.json").read_text())["slots"]
     shell, service = spots["shell"]["app"], spots["agent-service"]["app"]
     boot = json.dumps({"installed": ["files"], "failed": {shell: "image pull denied", "browser": "timeout"}})
-    p, home, root, calls, outcome = sandbox(tmp_path, BOOTSTRAP_OUT=boot)
+    p, home, root, calls, outcome = sandbox(tmp_path, BOOTSTRAP_OUT=boot, BOOTSTRAP_RC="1")
     assert p.returncode == 1, p.stdout + p.stderr
     assert outcome["status"] == "failed"
     assert outcome["failed"] == ["the Wizard shell / Agent Service did not install, so WizardOS can't be used: "
@@ -210,7 +211,7 @@ def test_a_failed_shell_or_agent_service_fails_the_install(tmp_path):
     assert outcome["degraded"] == ["some default apps did not install: browser: timeout"]
     assert "WizardOS did NOT finish installing" in p.stderr
     boot = json.dumps({"installed": [shell], "failed": {service: "health check timed out"}})
-    p, home, root, calls, outcome = sandbox(tmp_path / "service", BOOTSTRAP_OUT=boot)
+    p, home, root, calls, outcome = sandbox(tmp_path / "service", BOOTSTRAP_OUT=boot, BOOTSTRAP_RC="1")
     assert p.returncode == 1, p.stdout + p.stderr
     assert outcome["failed"] == ["the Wizard shell / Agent Service did not install, so WizardOS can't be used: "
                                  f"{service}: health check timed out"]

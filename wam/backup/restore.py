@@ -826,6 +826,48 @@ def _install_failed(r: _Restore, p: dict, rec: dict, e: Exception) -> None:
     r.save()
 
 
+def _standard_owners(box: Box, r: _Restore, m: dict, apps: list[dict]) -> None:
+    """A backup made in alongside mode holds the Agent Service's data as the owner's: that is who it ran as there.
+    On a standard box it runs as its recipe's user, which can't use files it doesn't own (#1839): hand them over."""
+    from .. import alongside, alongside_off
+    if (m.get("source") or {}).get("mode") != "alongside" or box.mode() == "alongside":
+        return
+    for a in apps:
+        store = a["urn"].partition(":")[2]
+        if alongside.role_of(a["id"], list(_app_slots(a))) not in ("service", "bundle"):
+            continue
+        try:   # a folder only the service itself makes, so its owner is who the service ran as
+            st = datafs.stat(box.runtipi_root / "app-data" / store / a["id"] / "data" / "state")
+        except OSError:
+            continue
+        uid = str(box.runner.container_owner(st.st_uid, st.st_gid)[0])
+        part = {"from": uid, "to": alongside_off.recipe_user(box.runtipi_root, store, a["id"], a["id"])
+                or alongside_off.STOCK_USER}
+        try:
+            alongside_off.give_app(box.runtipi_root, store, a["id"], part,
+                                   alongside_off.recipe_images(box.runtipi_root, store, a["id"]))
+        except (SystemExit, OSError) as e:
+            raise RestoreError(str(e)) from None
+        r.step(kind="app_owner", urn=a["urn"])
+
+
+def _files_owner(box: Box, stage: Path) -> str | None:
+    """The unpacked files belong to this login, while a standard box's apps run as 1000:1000. Those are two identities
+    on rootless Docker (the login is container root) and for an owner whose uid is not 1000: every app could still
+    read the restored files, none could save one (#1839). Returns what went wrong, for the receipt's notes."""
+    from .. import alongside_off
+    if box.mode() == "alongside" or not stage.is_dir():
+        return None
+    try:
+        uid = str(box.runner.container_owner(os.getuid(), os.getgid())[0])
+        if uid != alongside_off.STOCK_USER.split(":")[0]:
+            alongside_off.give([stage], {"from": uid, "to": alongside_off.STOCK_USER}, [box.appdata.image()],
+                               "could not hand the restored files to the apps")
+    except (SystemExit, HermesError, AppDataError, OSError) as e:
+        return f"the apps may not be able to change the restored files: {e}"[:300]
+    return None
+
+
 def _apply(box: Box, r: _Restore, p: dict, current_agents: list[Agent]) -> None:
     m = r.journal["manifest"]
     stage = r.root / "stage"
@@ -968,6 +1010,8 @@ def _apply(box: Box, r: _Restore, p: dict, current_agents: list[Agent]) -> None:
         r.step(kind="app_data_mapped", urn=dest["urn"], source=source["id"], entries=got["entries"])
         arch.unlink(missing_ok=True)
 
+    _standard_owners(box, r, m, [*(a for a in data_apps if a["urn"] not in late_refused), *(d for _, d in mappings)])
+
     # Wizard home (identity entries never come from a bundle, and the box keeps its own)
     src = stage / "wizard-os"
     if src.is_dir():
@@ -998,15 +1042,17 @@ def _apply(box: Box, r: _Restore, p: dict, current_agents: list[Agent]) -> None:
             continue
         agent_reports[k] = _import_agent(box, r, k, a, existing, installed)
 
+    notes = []
     if (m.get("files") or {}).get("included"):
         fs = r.froot / "stage"
+        if why := _files_owner(box, fs):
+            notes.append(why)
         for n in sorted(datafs.listdir(fs)) if fs.is_dir() else []:
             _move(fs / n, r.files_root / n)
         r.step(kind="placed", area="files")
 
     # 7) start and check -----------------------------------------------------
     _one_agent_service(_here_apps(box, box.installed(), [*here_apps, *apps]))
-    notes = []
     if box.after_restore is not None:
         try:
             box.after_restore(box)
@@ -1494,6 +1540,27 @@ def _walk_back(held: Path) -> list[str]:
 
 # ---------------------------------------------------------------- activate
 
+def _original_gateway(box: Box, manifest: dict) -> str | None:
+    """The host Hermes home this restore's main agent came from, when it is on this very box (alongside -> standard,
+    #1839) and its gateway still runs. A Hermes that has nothing to do with the restore is never named."""
+    from .box import host_main_agent_home
+    from .capture import box_name
+    src = manifest.get("source") or {}
+    if src.get("mode") != "alongside" or box.mode() == "alongside" or manifest.get("name") != box_name(box) \
+            or (src.get("paths") or {}).get("wizard_home") != str(box.home):
+        return None
+    home = host_main_agent_home(box.env)
+    if not home:
+        return None
+    try:
+        raw = Path(home, "gateway.pid").read_text().strip()
+        pid = int(json.loads(raw)["pid"]) if raw.startswith("{") else int(raw)
+        cmd = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except (OSError, ValueError, KeyError, TypeError):
+        return None   # no pid file, or a process that is gone
+    return home if b"hermes" in cmd and b"gateway" in cmd else None
+
+
 @datafs.with_access
 def activate(box: Box, old_is_off: bool) -> dict:
     if not old_is_off:
@@ -1504,6 +1571,12 @@ def activate(box: Box, old_is_off: bool) -> dict:
         raise RestoreError(f"the last restore is {j.get('status')}; nothing to activate")
     if j.get("activated_at"):
         raise RestoreError("this restore was already activated")
+    original = _original_gateway(box, j.get("manifest") or {})
+    if original:
+        raise RestoreError(f"the Hermes this Wizard was moved from still runs on this same server ({original}): two "
+                           "gateways would answer and run every job twice. Run `wizard unlink`, `hermes gateway stop` "
+                           "and `hermes gateway uninstall` (so it stays off after a reboot; its files are kept), then "
+                           "`wam backup activate --old-is-off` again")
     _one_agent_service(_here_apps(box, box.installed(), (j.get("manifest") or {}).get("apps", [])))
     active = (j.get("manifest") or {}).get("active") or {}
     out = {"ok": True, "stamp": j["stamp"], "agents": {}, "schedule": False, "notes": []}

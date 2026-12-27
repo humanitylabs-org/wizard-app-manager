@@ -270,6 +270,8 @@ def enable(wizard_home: Path, home: Path, shell_port: int | None = None, share_h
     # The Agent Service gets its own fixed loopback port; the shell reaches it there (both on the host network).
     # `active` says which app answers the agent's `wizard` gateway: the Agent Service after the split, else the shell.
     st["service"] = {"port": service_port, "active": bool((prev.get("service") or {}).get("active"))}
+    # Turned on again before a switch to standard mode was complete: nothing is left to finish (#1839).
+    (wizard_home / "alongside-off.json").unlink(missing_ok=True)
     # Stored pins are a fallback, never stronger than the selected release. Preserve rollback references.
     st["images"] = dict(prev.get("images") or {})
     if not st["images"] and (old := (prev.get("shell") or {}).get("image")):
