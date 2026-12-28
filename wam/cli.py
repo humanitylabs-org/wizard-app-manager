@@ -2928,6 +2928,13 @@ def doctor(c: Config, fix: bool = False) -> list[tuple[str, bool | None, str]]:
             out.append(row)
     except Exception as e:  # noqa: BLE001 - a doctor row, never a crash
         out.append(("App pages open inside Wizard windows", None, str(e)[:120]))
+    try:   # wizard-calendar#138: an app whose route on the Wizard's address got lost can't open from a phone
+        from . import app_routes
+        row = app_routes.doctor_row(c.home)
+        if row:
+            out.append(row)
+    except Exception as e:  # noqa: BLE001 - a doctor row, never a crash
+        out.append((app_routes.ROW, None, str(e)[:120]))
     try:   # wizard-ux#1768: a phone update feed that falls behind, or a mirror that stopped running, shows here
         from . import phone_sync
         row = phone_sync.doctor_row(c.home, runtipi_root=c.runtipi_root)
@@ -4841,8 +4848,7 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 known = links.registry_addresses(c.home)   # before write_registry can replace them with loopback
                 reg = write_registry(c)
-            shell_ids = {a["id"] for a in reg["apps"] if is_shell(a, a["id"])}
-            res = links.publish(reg, c.home, shell_ids, apply=not args.dry_run, api_port=c.port,
+            res = links.publish(reg, c.home, links.shell_ids(reg), apply=not args.dry_run, api_port=c.port,
                                 known=None if args.dry_run else known)
             if not args.dry_run:
                 # The installer calls links last. Rebuild/share after publishing,
@@ -4887,6 +4893,8 @@ def main(argv: list[str] | None = None) -> int:
             runtipi_up.start_watch(c)
             from . import store_routes   # WAM#1392: Store/Updates routes follow a Tailscale sign-in after setup
             store_routes.start_watch(c)
+            from . import app_routes   # wizard-calendar#138: an app whose Serve route got lost opens again by itself
+            app_routes.start_watch(c)
             srv = ThreadingHTTPServer((c.bind, c.port), Handler)
             print(f"wizard-app-manager API on http://{c.bind}:{c.port} (index {c.index})", flush=True)
             srv.serve_forever()

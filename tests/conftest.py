@@ -68,6 +68,11 @@ def _no_real_host_dashboard(request, tmp_path, monkeypatch):
         monkeypatch.setattr(store_routes, "heal", lambda *a, **k: None)
         monkeypatch.setattr(store_routes, "start_watch", lambda *a, **k: None)
         monkeypatch.setattr(store_routes, "host", lambda c: store_routes.saved_host(c))
+    # wizard-calendar#138: same for the app routes watch and its `wam doctor` row.
+    from wam import app_routes
+    if request.module.__name__.rsplit(".", 1)[-1] != "test_app_routes":
+        monkeypatch.setattr(app_routes, "missing", lambda home: [])
+        monkeypatch.setattr(app_routes, "start_watch", lambda *a, **k: None)
     # WAM#1278: `wam doctor` asks the real Tailscale where apps open; tests of that row inject a tailnet.
     from wam import own_address
     if request.module.__name__.rsplit(".", 1)[-1] != "test_own_address":

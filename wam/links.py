@@ -285,6 +285,44 @@ def publish(reg: dict, home: Path, shell_ids: set[str] | None = None, apply: boo
         return _publish(reg, home, shell_ids, apply, api_port, known)
 
 
+def shell_ids(reg: dict) -> set[str]:
+    """The apps that are the Wizard itself (shell, Agent Service), never opened as an app page."""
+    from .cli import is_shell
+    return {a["id"] for a in reg.get("apps") or [] if is_shell(a, a["id"])}
+
+
+def wizard_gateway(r: dict, sids: set[str], gw: dict[str, dict]) -> dict | None:
+    """{path, strip[, implicit]}: where this app page opens on the Wizard's own address; None = only at its own port."""
+    g = gw.get(r["id"])
+    # Old release-pinned recipes still serve at /. Do not route those
+    # through /files/ until their matching app update is installed.
+    if g and g.get("local_path") and r["path"] != g["local_path"]:
+        g = None
+    return g or implicit_gateway(r, sids, gw.get(r["id"]))
+
+
+def gateway_target(r: dict, g: dict, home: Path, proofs: dict) -> str | None:
+    """What Serve proxies that path to. An owner-proof app (owner_proof.py) goes through the owner edge, which
+    authenticates the owner and signs each request; without a live edge socket it is NOT downgraded to its raw port
+    (the app would refuse every owner request there): None."""
+    if r["id"] in proofs:
+        from . import owner_proof
+        return owner_proof.edge_target(home, r["id"]) if g["strip"] else None
+    return f"http://127.0.0.1:{r['port']}" + ("" if g["strip"] else g["path"])
+
+
+def add_route(host: str, port: int, path: str, target: str, set_path: bool = True) -> None:
+    """Add one private Serve route that is missing and read it back, or raise ValueError."""
+    args = ["tailscale", "serve", "--bg", f"--https={port}"]
+    if set_path:
+        args.append(f"--set-path={path}")
+    p = _run([*args, target], 60)
+    if p.returncode != 0:
+        raise ValueError((p.stderr or p.stdout).strip() or "Tailscale Serve failed")
+    if route_status(serve_status(), host, port, path, target) != "match":
+        raise ValueError("Serve route readback did not match requested private proxy")
+
+
 def registry_addresses(home: Path) -> dict[str, str]:
     """Same-origin launcher addresses in the owner's apps.json right now ({id: "/messenger/"}). Callers that rebuild
     the registry before publishing (write_registry replaces view.url with loopback when links.json is missing) read
@@ -389,14 +427,7 @@ def _publish(reg: dict, home: Path, shell_ids: set[str] | None, apply: bool, api
             if status == "conflict":
                 raise ValueError(f"existing Serve route on {publish_port}{path} differs; left untouched")
             if status == "missing":
-                args = ["tailscale", "serve", "--bg", f"--https={publish_port}"]
-                if set_path:
-                    args.append(f"--set-path={path}")
-                p = _run([*args, target], 60)
-                if p.returncode != 0:
-                    raise ValueError((p.stderr or p.stdout).strip() or "Tailscale Serve failed")
-                if route_status(serve_status(), ts["host"], publish_port, path, target) != "match":
-                    raise ValueError("Serve route readback did not match requested private proxy")
+                add_route(ts["host"], publish_port, path, target, set_path)
 
         from . import owner_proof
         proofs = owner_proof.declared(reg) if owner_proof.enabled(home) else {}
@@ -405,23 +436,15 @@ def _publish(reg: dict, home: Path, shell_ids: set[str] | None, apply: bool, api
                 continue
             unreadable = False   # this row hit ServeUnavailable: no verdict about its routes
             skipped = ""         # why the shell-origin route could not be confirmed
-            g = gw.get(r["id"]) if shell_port else None
-            # Old release-pinned recipes still serve at /. Do not route those
-            # through /files/ until their matching app update is installed.
-            if g and g.get("local_path") and r["path"] != g["local_path"]:
-                g = None
-            implicit = implicit_gateway(r, sids, gw.get(r["id"])) if shell_port and not g else None
+            g = wizard_gateway(r, sids, gw) if shell_port else None
+            g, implicit = (None, g) if g and g.get("implicit") else (g, None)
             port = int(shell_port or r["port"]) if g else int(r["port"])
             path = g["path"] if g else "/"
-            target = f"http://127.0.0.1:{r['port']}" + (g["path"] if g and not g["strip"] else "")
-            if g and r["id"] in proofs:
-                # Same rule as the implicit Wizard path below: through the owner edge, or left as it was.
-                edge = owner_proof.edge_target(home, r["id"])
-                if edge is None or not g["strip"]:
-                    result["errors"][r["id"]] = "owner edge not running; Wizard path left as it was"
-                    keep_previous(r, "owner edge unavailable")
-                    continue
-                target = edge
+            target = gateway_target(r, g, home, proofs) if g else f"http://127.0.0.1:{r['port']}"
+            if target is None:   # same rule as the implicit Wizard path below
+                result["errors"][r["id"]] = "owner edge not running; Wizard path left as it was"
+                keep_previous(r, "owner edge unavailable")
+                continue
             if apply:
                 try:
                     publish_ports = gateway_shell_ports(serve_status(), ts["host"], port) if g else [port]
@@ -446,18 +469,11 @@ def _publish(reg: dict, home: Path, shell_ids: set[str] | None, apply: bool, api
                 # Also on the shell's origin, so Wizard (same-origin views only) opens it in a window. The app keeps
                 # its own port too. A different route already on the shell's own port means the app keeps opening
                 # at its own address, exactly as before; other shell aliases are best effort.
-                itarget = f"http://127.0.0.1:{r['port']}" + ("" if implicit["strip"] else implicit["path"])
-                if r["id"] in proofs:
-                    # Owner-proof app (owner_proof.py): its Wizard path goes through the owner edge, which
-                    # authenticates the owner and signs each request. Without a live edge socket it is NOT
-                    # downgraded to its raw port (the app would refuse every owner request there): the previous
-                    # address is kept and the reason is reported.
-                    edge = owner_proof.edge_target(home, r["id"])
-                    if edge is None or not implicit["strip"]:
-                        result["errors"][r["id"]] = "owner edge not running; Wizard path left as it was"
-                        keep_previous(r, "owner edge unavailable")   # else unpublished until the edge is up
-                        continue
-                    itarget = edge
+                itarget = gateway_target(r, implicit, home, proofs)
+                if itarget is None:   # the previous address is kept and the reason is reported
+                    result["errors"][r["id"]] = "owner edge not running; Wizard path left as it was"
+                    keep_previous(r, "owner edge unavailable")   # else unpublished until the edge is up
+                    continue
                 if apply:
                     wpath = implicit["path"]
                     try:
