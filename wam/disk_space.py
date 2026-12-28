@@ -9,8 +9,9 @@ read, written or removed). One disk reading is cheap; everything below happens o
   from, or that changed in the last minute, is left and named. It never looks for "large" or "old" files to remove.
 - Crossing into a new band (75%, 90%) sends one notification: how full, what was cleared, the biggest folders, what
   could not be cleared. The band counts again only after usage fell 5 points below it.
-- The last reading and the biggest folders go to `disk-space.json`, in the Wizard home and in the read-only share apps
-  mount (cli.share_registry). The Agent Service serves it to agents as the read-only tool `wizard_disk`.
+- The last reading and the biggest folders go to `disk-space.json`, in the Wizard home and in the Agent Service's own
+  home, readable by nobody else (it names the owner's folders). The Service serves it to agents as the read-only tool
+  `wizard_disk`.
 
 `wam disk space` shows the same reading at any time; `--check` runs the check now.
 """
@@ -91,10 +92,10 @@ def _load(p: Path) -> dict:
         return {}
 
 
-def _write(p: Path, doc: dict, mode: int) -> None:
+def _write(p: Path, doc: dict) -> None:
     tmp = p.with_name(p.name + ".tmp")
+    tmp.touch(mode=0o600)
     tmp.write_text(json.dumps(doc, indent=1) + "\n")
-    os.chmod(tmp, mode)
     tmp.replace(p)
 
 
@@ -307,6 +308,8 @@ def _clear_caches(rep: Report, sleep) -> None:
     base = app_data_dir()
     others = running.replace(f"{user}/", "")
     listed = _inside(HOMES_SH, base, *AGENT_HOMES)
+    if listed.returncode:
+        raise RuntimeError("the agents' folders could not be listed")
     for d in listed.stdout.decode(errors="replace").splitlines():
         for label, rel in CACHES:
             name = f"agents' {label}"
@@ -321,6 +324,8 @@ def _clear_metrics(root: Path, rep: Report) -> None:
     from .app_rename import app_data_dir
     for run, where, skip in ((_here, str(Path.home()), str(root)), (_inside, app_data_dir(), "/none")):
         p = run(METRICS_SH, where, skip)
+        if p.returncode:
+            raise RuntimeError(f"{where} could not be searched")
         rep.done("old browser metrics", int((p.stdout.split() or [b"0"])[0]) * 1024)
 
 
@@ -459,14 +464,28 @@ def notice(band: int, before: int, disk: dict, rows: list[dict], cleaned: dict |
     return title, " ".join(parts)
 
 
-def _shares(c) -> list[Path]:
-    return [Path(c.home) / PUBLIC, Path(c.runtipi_root) / "app-data" / "wizard-os" / PUBLIC]
+def _give_agents(c, doc: dict | None) -> None:
+    """The reading in the Agent Service's own home, for it alone; None takes it away. A Service that runs on the host
+    reads the Wizard home's copy."""
+    from . import app_rename, inbox_tokens
+    from .gateway_keys import RuntipiFiles
+    service = inbox_tokens.service_home(Path(c.runtipi_root), home=Path(c.home))
+    if service is None or service == Path(c.home):
+        return
+    files, path = RuntipiFiles(Path(c.runtipi_root)), service / PUBLIC
+    if doc is None:
+        app_rename._ok(_inside('rm -f "$1"', files._inner(path)), f"remove {path}")
+    elif owner := files.stat(service):
+        files.write(path, json.dumps(doc).encode(), 0o600, *owner[1:])
 
 
 def turned_off(c) -> None:
-    """The switch is off: no reading for agents, and turning it on later starts from nothing."""
-    for p in (*_shares(c), Path(c.home) / STATE, Path(c.home) / LOCK):
-        p.unlink(missing_ok=True)
+    """The switch went off: no reading for agents, and turning it on later starts from nothing."""
+    state = Path(c.home) / STATE
+    if state.exists():
+        _give_agents(c, None)
+        for p in (Path(c.home) / PUBLIC, Path(c.home) / LOCK, state):
+            p.unlink(missing_ok=True)
 
 
 def _notify(c, title: str, message: str, priority: str) -> bool:
@@ -505,35 +524,48 @@ def _check(c, now: float, force: bool, notify, sleep, log) -> dict:
     if band > told and (not pending or pending["band"] < band):
         pending = {"band": band, "percent": disk["percent"], "at": now, "cleaned": False}
     st.update(told=told, pending=pending)
-    last = st.get("cleaned_at", 0)
-    cleaned = None
-    if band and (force or (pending and not pending["cleaned"]) or now - last >= CLEAN_EVERY_S[band]):
+    cleaned, busy = None, False
+    due = force or (pending and not pending["cleaned"]) or now - st.get("cleaned_at", 0) >= CLEAN_EVERY_S.get(band, 0)
+    if band and due:
         cleaned = clean(c, now, sleep, log)
-        if cleaned is not None:
+        busy = cleaned is None
+        if not busy:
             after, dev = fullest(c)
             cleaned = {"at": _stamp(now), "freed_bytes": max(0, disk["used_bytes"] - after["used_bytes"]), **cleaned}
             disk, st["cleaned_at"], doc["cleaned"] = after, now, cleaned
             if pending:
                 pending["cleaned"] = True
+            _write(home / STATE, st)
     waiting = bool(pending) and not pending["cleaned"] and now - pending["at"] < BUSY_WAIT_S and not force
+    tell = bool(pending) and not waiting
     stale = now - st.get("measured_at", 0) >= MEASURE_EVERY_S \
         or abs(disk["percent"] - st.get("measured_percent", 0)) >= MEASURE_MOVED
-    if cleaned or force or (pending and not waiting) or stale:
-        doc.update(folders=folders(c, disk, dev)[:15], measured_at=_stamp(now))
+    if cleaned or force or stale or (tell and not pending.get("measured")):
+        try:
+            doc.update(folders=folders(c, disk, dev)[:15], measured_at=_stamp(now))
+        except (OSError, subprocess.SubprocessError) as e:   # a slow disk: the reading and the notice go without
+            doc["folders"] = []
+            if log:
+                log(f"disk space: folders not measured ({str(e)[:160]})")
         st.update(measured_at=now, measured_percent=disk["percent"])
+        if tell:
+            pending["measured"] = True
     doc.update(schema=SCHEMA, checked_at=_stamp(now), warn_at=sorted(BANDS), **disk)
-    _write(home / STATE, st, 0o600)                           # before the notice: a crash never sends it twice
-    for p in _shares(c):
-        if p.parent.is_dir():
-            _write(p, doc, 0o644)
-    out = {"state": "waiting" if waiting else "ok", **doc}
-    if pending and not waiting:
+    _write(home / STATE, st)                                  # before the notice: a crash never sends it twice
+    _write(home / PUBLIC, doc)
+    try:
+        _give_agents(c, doc)
+    except Exception as e:  # noqa: BLE001 - the warning matters more than the agents' copy, written again next time
+        if log:
+            log(f"disk space: the agents' reading was not updated ({str(e)[:160]})")
+    out = {"state": "busy" if busy else "ok", **doc, "cleaned_now": cleaned}
+    if tell:
         title, text = notice(pending["band"], pending["percent"], disk, doc["folders"],
                              doc.get("cleaned") if pending["cleaned"] else None)
-        out["notified"] = notify(c, title, text, "high" if band >= 90 else "default")
+        out["notified"] = notify(c, title, text, "high" if pending["band"] >= 90 else "default")
         if out["notified"]:
             st.update(told=pending["band"], pending=None)
-            _write(home / STATE, st, 0o600)
+            _write(home / STATE, st)
         if log:
             log(f"disk space: {title}" + ("" if out["notified"] else " (Notifications didn't take it; tried again)"))
     return out
@@ -569,11 +601,12 @@ def command(c, run_check: bool, as_json: bool) -> int:
         print(f"The disk is {doc['percent']}% full: {gb(doc['free_bytes'])} of {gb(doc['total_bytes'])} free.")
         for r in doc["folders"]:
             print(f"  {gb(r['bytes']):>8}  {r['name']}")
-        done = doc.get("cleaned") if run_check else None
-        if run_check and doc["percent"] < min(BANDS) and not doc.get("notified"):
-            print(f"Nothing to do: caches are cleared from {min(BANDS)}% full.")
-        elif done:
+        done = doc.get("cleaned_now")
+        if done:
             print(f"Cleared {gb(done['freed_bytes'])}: " + (", ".join(r["name"] for r in done["cleared"]) or "nothing"))
             for r in done["kept"]:
                 print(f"Not cleared: {r['name']} ({r['reason']})")
+        elif run_check:
+            print("Nothing was cleared: an update, a backup or a restore is running." if doc["state"] == "busy"
+                  else f"Nothing to do: caches are cleared from {min(BANDS)}% full.")
     return 0

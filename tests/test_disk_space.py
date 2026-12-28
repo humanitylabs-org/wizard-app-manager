@@ -10,8 +10,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from wam import agent_link, app_rename, disk_space as ds, feature_switches, maintain
+from wam import agent_link, app_rename, disk_space as ds, feature_switches, gateway_keys, maintain
 from wam.backup import schedule
+from wam.gateway_keys import RuntipiFiles
 
 NOW = 1_800_000_000.0
 OLD = time.time() - 3 * 86400
@@ -31,23 +32,29 @@ def put(path, kb=1100, at=OLD):
 def box(tmp_path, monkeypatch):
     user = tmp_path / "owner"
     b = SimpleNamespace(user=user, home=user / ".wizard-os", root=user / "runtipi", percent=50, on=True, sent=[],
-                        takes=True, commands="", slept=[])
+                        takes=True, commands="", slept=[], container_down=False)
     b.data = b.root / "app-data"
-    (b.data / "wizard-os").mkdir(parents=True)
+    b.service = b.data / "wizardapps/wizard-agent-service/data/wizard-os"
+    b.service.mkdir(parents=True)
     b.home.mkdir()
     (b.home / "apps.json").write_text(json.dumps({"apps": [{"id": "messenger", "name": "Messenger"}]}))
     b.c = SimpleNamespace(home=b.home, runtipi_root=b.root)
     monkeypatch.setenv("HOME", str(user))
     monkeypatch.setattr(feature_switches, "state", lambda tid, home=None: b.on)
-    monkeypatch.setattr(app_rename, "app_data_dir", lambda: str(b.data))
+    places = {"/app-data": str(b.data), "/data": str(b.root)}      # the runtipi container's mounts
 
-    def inside(script, *args, timeout=0):                # /data/media in the container is <Runtipi folder>/media here
-        media = args[-1].startswith("/data/")
-        p = ds._here(script, *args[:-1], f"{b.root}/{args[-1][6:]}" if media else args[-1])
-        p.stdout = p.stdout.replace(f"{b.root}/".encode(), b"/data/") if media else p.stdout
+    def in_container(script, *args, stdin=None, timeout=0):
+        if b.container_down:
+            return subprocess.CompletedProcess([], 1, b"", b"no such container")
+        there = [next((v + a[len(k):] for k, v in places.items() if a.startswith(k)), a) for a in args]
+        p = subprocess.run(["sh", "-c", script, "_", *there], input=stdin, capture_output=True)
+        for k, v in places.items():
+            p.stdout = p.stdout.replace(v.encode(), k.encode())
         return p
 
-    monkeypatch.setattr(ds, "_inside", inside)
+    monkeypatch.setattr(app_rename, "app_data_dir", lambda: "/app-data")
+    monkeypatch.setattr(app_rename, "_sh", in_container)
+    monkeypatch.setattr(gateway_keys, "RuntipiFiles", RuntipiFiles)
     monkeypatch.setattr(ds, "_commands", lambda: b.commands)
     monkeypatch.setattr(agent_link, "_docker", lambda: ["false"])
     monkeypatch.setattr(ds, "_clear_docker", lambda *a: None)
@@ -113,9 +120,10 @@ def test_the_agents_reading_follows_a_big_change_and_is_not_measured_every_time(
 
 
 def test_off_touches_nothing_and_takes_the_reading_away(box):
-    kept, share = caches(box), box.data / "wizard-os/disk-space.json"
+    kept, share = caches(box), box.service / "disk-space.json"
     box.check()
-    assert json.loads(share.read_text())["percent"] == 50 and share.stat().st_mode & 0o777 == 0o644
+    assert json.loads(share.read_text())["percent"] == 50
+    assert {p.stat().st_mode & 0o777 for p in (share, *box.home.glob("disk-space*.json"))} == {0o600}
     box.percent, box.on = 95, None                       # the switch can't be read: change nothing at all
     assert box.check()["state"] == "unknown" and share.exists()
     box.on = False
@@ -145,6 +153,46 @@ def test_a_notice_that_did_not_arrive_is_sent_again_without_clearing_again(box):
     assert len(box.sent) == 2
 
 
+def test_while_no_notice_gets_through_the_folders_are_not_measured_every_time(box, monkeypatch):
+    measured = []
+    monkeypatch.setattr(ds, "folders", lambda c, disk, dev: measured.append(1) or [])
+    box.percent, box.takes = 80, False
+    for i in range(6):
+        box.check(NOW + i * 300)
+    assert len(box.sent) == 6 and len(measured) == 1
+
+
+def test_a_disk_too_slow_to_measure_still_gets_its_warning(box, monkeypatch):
+    def slow(*a):
+        raise subprocess.TimeoutExpired("du", 1)
+    monkeypatch.setattr(ds, "folders", slow)
+    box.percent = 80
+    box.check()
+    box.check(NOW + 300)
+    assert len(box.sent) == 1 and "Biggest" not in box.sent[0][1]
+
+
+def test_what_could_not_be_looked_at_is_said(box):
+    box.percent, box.container_down = 80, True
+    box.check()
+    assert "tool caches (could not be checked)" in box.sent[0][1]
+    assert "old browser metrics (could not be checked)" in box.sent[0][1]
+
+
+def test_the_command_says_what_this_run_did_not_an_earlier_one(box, capsys):
+    put(box.user / ".cache/uv/a")
+    box.percent = 80
+    ds.command(box.c, True, False)
+    assert "uv cache" in capsys.readouterr().out.split("Cleared", 1)[1]
+    with maintain._lease(box.home):
+        ds.command(box.c, True, False)
+    out = capsys.readouterr().out
+    assert "Cleared" not in out and "Nothing was cleared: an update, a backup or a restore is running." in out
+    box.percent = 50
+    ds.command(box.c, True, False)
+    assert "Nothing to do" in capsys.readouterr().out
+
+
 def test_a_cache_in_use_stays_and_is_named(box):
     uv = put(box.user / ".cache/uv/a")
     fresh = put(box.user / ".npm/_cacache/b", at=time.time())
@@ -171,7 +219,7 @@ def test_while_the_box_is_busy_nothing_is_cleared_but_the_warning_still_comes(bo
     cache = put(box.user / ".cache/uv/a")
     box.percent = 92
     with maintain._lease(box.home) if lock == "update" else schedule.lock(box.c):
-        assert box.check()["state"] == "waiting" and box.sent == []
+        assert box.check()["state"] == "busy" and box.sent == []
         box.check(NOW + ds.BUSY_WAIT_S)
         assert "nothing was cleared yet" in box.sent[0][1] and cache.exists()
     box.check(NOW + ds.BUSY_WAIT_S + 300)
