@@ -9,9 +9,12 @@ read, written or removed). One disk reading is cheap; everything below happens o
   from, or that changed in the last minute, is left and named. It never looks for "large" or "old" files to remove.
 - Crossing into a new band (75%, 90%) sends one notification: how full, what was cleared, the biggest folders, what
   could not be cleared. The band counts again only after usage fell 5 points below it.
-- The last reading and the biggest folders go to `disk-space.json`, in the Wizard home and in the Agent Service's own
-  home, readable by nobody else (it names the owner's folders). The Service serves it to agents as the read-only tool
-  `wizard_disk`.
+- What it knows (the band told, a finished notice Notifications has not taken yet, the last clearing and folder sizes)
+  is one record, kept in memory and saved when the disk takes it: a full disk is the normal case here. A notice is
+  written once; trying again only delivers that text.
+- The reading for agents goes to `disk-space.json`, in the Wizard home and in the Agent Service's own home, readable by
+  nobody else (it names the owner's folders). The Service serves it as the read-only tool `wizard_disk`. It is output:
+  nothing here reads it back.
 
 `wam disk space` shows the same reading at any time; `--check` runs the check now.
 """
@@ -26,7 +29,7 @@ import subprocess
 import sys
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -38,8 +41,8 @@ CLEAN_EVERY_S = {90: 3600, 75: 6 * 3600}
 MEASURE_EVERY_S = 24 * 3600          # the folder sizes behind the agents' tool; sooner when the disk moved this much:
 MEASURE_MOVED = 3
 BUSY_WAIT_S = 1800                   # an update or backup is running: clean after it, but warn after this long anyway
-SETTLE_WAITS, SETTLE_S = 2, 40       # caches written in the last minute get this long to settle, all together
-NOTICE_KEEP_S = 86400                # a notice Notifications didn't take is offered this long
+SETTLE_WAITS, SETTLE_S = 2, 40       # caches written in the last minute get this long to settle
+NOTICE_KEEP_S = 86400                # a notice Notifications didn't take is offered this long, then written anew
 STALE_WORK_S = 24 * 3600
 IMAGE_KEEP_S = 2 * 86400             # an image fetched more recently may belong to an update or a rollback
 IMAGE_KEEP_BUILT_S = 7 * 86400       # Docker doesn't always say when it was fetched: then its build date
@@ -94,20 +97,28 @@ def _load(p: Path) -> dict:
 
 def _write(p: Path, doc: dict) -> None:
     tmp = p.with_name(p.name + ".tmp")
-    tmp.touch(mode=0o600)
-    tmp.write_text(json.dumps(doc, indent=1) + "\n")
-    tmp.replace(p)
-
-
-_unsaved: dict[Path, dict] = {}      # a full disk takes no new file: what was told is then remembered here
-
-
-def _keep(p: Path, st: dict) -> None:
     try:
-        _write(p, st)
-        _unsaved.pop(p, None)
+        tmp.touch(mode=0o600)
+        tmp.write_text(json.dumps(doc, indent=1) + "\n")
+        tmp.replace(p)
     except OSError:
-        _unsaved[p] = dict(st)
+        with suppress(OSError):
+            tmp.unlink(missing_ok=True)
+        raise
+
+
+_records: dict[Path, dict] = {}
+
+
+def _recall(p: Path) -> dict:
+    """The newest record: this process's own, or the file (another `wam` may have written it since)."""
+    return json.loads(json.dumps(max(_records.get(p) or {}, _load(p), key=lambda r: r.get("at", 0))))
+
+
+def _remember(p: Path, record: dict) -> None:
+    _records[p] = record
+    with suppress(OSError):          # full: it stays in memory and is saved at the next check
+        _write(p, record)
 
 
 def _stamp(now: float) -> str:
@@ -269,7 +280,6 @@ class Report:
     def __init__(self) -> None:
         self.cleared: dict[str, int] = {}
         self.kept: dict[str, str] = {}
-        self.waits = SETTLE_WAITS
 
     def done(self, name: str, n: int) -> None:
         if n > 0:
@@ -296,53 +306,61 @@ def _commands(proc: Path = Path("/proc")) -> str:
     return "\n".join(sorted(a for a in out if a and not re.search(r"\s", a)))
 
 
-def _clear(run, parent: str, name: str, label: str, rep: Report, sleep) -> None:
-    while (p := run(CLEAR_SH, parent, name)).returncode == 5 and rep.waits:
-        rep.waits -= 1
-        sleep(SETTLE_S)
-    if p.returncode == 0:
-        rep.done(label, int(p.stdout.split()[-1]) * 1024)
-    elif p.returncode == 5:
-        rep.kept[label] = "in use"
-    elif p.returncode != 3:           # 3: not there
-        rep.kept[label] = "could not be removed"
+# The steps below are generators, run by `_drive()`: at every `yield` the box's locks are let go, so a backup or update
+# that wants to start never waits for a whole clearing. What a step yields is run without them and its result sent back.
+
+def _clear_places(places: list[tuple], rep: Report, sleep):
+    """Clear each (label, run, folder, in_use); one that is being written gets time to settle, then stays."""
+    for wait in range(SETTLE_WAITS + 1):
+        writing = []
+        for label, run, folder, in_use in places:
+            if in_use(_commands()):
+                rep.kept[label] = "in use"
+                continue
+            p = run(CLEAR_SH, str(folder.parent), folder.name)
+            if p.returncode == 0:
+                rep.done(label, int(p.stdout.split()[-1]) * 1024)
+            elif p.returncode == 5:
+                writing.append((label, run, folder, in_use))
+            elif p.returncode != 3:           # 3: not there
+                rep.kept[label] = "could not be removed"
+            yield
+        if writing and wait < SETTLE_WAITS:
+            yield lambda: sleep(SETTLE_S)
+        places = writing
+    rep.kept.update({label: "in use" for label, *_ in places})
 
 
-def _clear_caches(rep: Report, sleep) -> None:
-    """Tool caches of the owner's account, then of every agent (their files belong to other users: as root)."""
+def _clear_own_caches(rep: Report, sleep):
+    user = Path.home()
+    return _clear_places([(label, _here, user.resolve() / rel, lambda running, d=f"{user}/{rel}/": d in running)
+                          for label, rel in CACHES], rep, sleep)
+
+
+def _clear_agent_caches(rep: Report, sleep):
+    """The same caches of every agent. Their files belong to other users: as root."""
     from .app_rename import app_data_dir
-    running, user = _commands(), Path.home()
-    for label, rel in CACHES:
-        if f"{user}/{rel}/" in running:
-            rep.kept[label] = "in use"
-        else:
-            place = user.resolve() / rel
-            _clear(_here, str(place.parent), place.name, label, rep, sleep)
-    base = app_data_dir()
-    others = running.replace(f"{user}/", "")
+    base, user = app_data_dir(), f"{Path.home()}/"
     listed = _inside(HOMES_SH, base, *AGENT_HOMES)
     if listed.returncode:
         raise RuntimeError("the agents' folders could not be listed")
-    for d in listed.stdout.decode(errors="replace").splitlines():
-        for label, rel in CACHES:
-            name = f"agents' {label}"
-            if f"/{rel}/" in others:
-                rep.kept[name] = "in use"
-            else:
-                place = Path(base, d, rel)
-                _clear(_inside, str(place.parent), place.name, name, rep, sleep)
+    yield from _clear_places([(f"agents' {label}", _inside, Path(base, d, rel),
+                               lambda running, d=f"/{rel}/": d in running.replace(user, ""))
+                              for d in listed.stdout.decode(errors="replace").splitlines()
+                              for label, rel in CACHES], rep, sleep)
 
 
-def _clear_metrics(root: Path, rep: Report) -> None:
+def _clear_metrics(root: Path, rep: Report):
     from .app_rename import app_data_dir
-    for run, where, skip in ((_here, str(Path.home()), str(root)), (_inside, app_data_dir(), "/none")):
-        p = run(METRICS_SH, where, skip)
+    for run, where, skip in ((_here, lambda: str(Path.home()), str(root)), (_inside, app_data_dir, "/none")):
+        p = run(METRICS_SH, where(), skip)
         if p.returncode:
-            raise RuntimeError(f"{where} could not be searched")
+            raise RuntimeError("the browsers' folders could not be searched")
         rep.done("old browser metrics", int((p.stdout.split() or [b"0"])[0]) * 1024)
+        yield
 
 
-def _clear_backup_work(home: Path, rep: Report, now: float) -> None:
+def _clear_backup_work(home: Path, rep: Report, now: float):
     """Temporary folders of a backup that was killed. The caller holds the backup lock, so none is in use."""
     work = Path(os.environ.get("WAM_BACKUP_WORK") or home / "backup-work")
     for d in [d for g in WORK_DIRS for d in work.glob(g)]:
@@ -353,6 +371,7 @@ def _clear_backup_work(home: Path, rep: Report, now: float) -> None:
                 rep.kept["old backup work folders"] = "could not be removed"
             else:
                 rep.done("old backup work folders", n)
+            yield
 
 
 def _named_images(root: Path, home: Path) -> str:
@@ -389,31 +408,34 @@ def old_images(images: list[dict], used: set[str], named: str, now: float) -> li
     return out
 
 
-def _clear_docker(root: Path, home: Path, rep: Report, now: float) -> None:
+def _clear_docker(root: Path, home: Path, rep: Report, now: float):
     from .agent_link import _docker
     docker = _docker()
 
     def run(*args: str, timeout: int = 300) -> subprocess.CompletedProcess:
         return subprocess.run(docker + list(args), capture_output=True, text=True, timeout=timeout)
 
+    def old() -> list[dict]:
+        ps = run("ps", "-aq", "--no-trunc").stdout.split()
+        ids = sorted(set(run("image", "ls", "-q", "--no-trunc").stdout.split()))
+        got = run("inspect", "--format", "{{.Image}}", *ps) if ps and ids else None
+        if got is None or got.returncode:     # nothing runs, or a container vanished meanwhile: look again next time
+            return []
+        images = json.loads(run("image", "inspect", *ids).stdout or "[]")
+        return old_images(images, set(got.stdout.split()), _named_images(root, home), now)
+
     before = _docker_sizes(docker).get("Build Cache", 0)
     if before:
-        run("builder", "prune", "-f", "--filter", "until=48h", timeout=900)
+        yield lambda: run("builder", "prune", "-f", "--filter", "until=48h", timeout=900)
         rep.done("Docker build cache", before - _docker_sizes(docker).get("Build Cache", 0))
-    ps = run("ps", "-aq", "--no-trunc").stdout.split()
-    ids = sorted(set(run("image", "ls", "-q", "--no-trunc").stdout.split()))
-    if not ps or not ids:
-        return
-    got = run("inspect", "--format", "{{.Image}}", *ps)
-    if got.returncode:                # a container vanished meanwhile: look again next time
-        return
-    images = json.loads(run("image", "inspect", *ids).stdout or "[]")
     deadline = time.monotonic() + REGISTRY_BUDGET_S
-    for i in old_images(images, set(got.stdout.split()), _named_images(root, home), now):
+    for i in old():
         if time.monotonic() > deadline:
             break
         # Only what can be downloaded again: the registry must have exactly this image today.
-        if all(run("manifest", "inspect", d, timeout=30).returncode == 0 for d in i["RepoDigests"]):
+        there = yield lambda i=i: all(run("manifest", "inspect", d, timeout=30).returncode == 0
+                                      for d in i["RepoDigests"])
+        if there and i["Id"] in {o["Id"] for o in old()}:     # an update may have taken it into use meanwhile
             run("image", "rm", *(t for t in i.get("RepoTags") or [] if "@" not in t), *i["RepoDigests"])
             if run("image", "inspect", i["Id"]).returncode:   # its last tag can take the digest along
                 rep.done("old app versions", i.get("Size") or 0)
@@ -424,14 +446,29 @@ def _quiet_box(c):
     """Yields False while an install, update, backup or restore works on the box; else holds them off."""
     from . import maintain, restore_lock
     from .backup import schedule
-    try:
-        with maintain._lease(Path(c.home)), schedule.lock(SimpleNamespace(home=Path(c.home))), \
-                restore_lock.no_restore(c.runtipi_root, wait=False) as free:
-            yield free
-            return
-    except (BlockingIOError, schedule.Busy):
-        pass
-    yield False
+    with ExitStack() as held:
+        try:
+            held.enter_context(maintain._lease(Path(c.home)))
+            held.enter_context(schedule.lock(SimpleNamespace(home=Path(c.home))))
+            free = held.enter_context(restore_lock.no_restore(c.runtipi_root, wait=False))
+        except (BlockingIOError, schedule.Busy):
+            free = False
+        yield free
+
+
+def _drive(c, step) -> bool:
+    """Run a step, holding the box's locks only while it works; False when an update or backup took them."""
+    got = None
+    while True:
+        with _quiet_box(c) as free:
+            if not free:
+                step.close()
+                return False
+            try:
+                outside = step.send(got)
+            except StopIteration:
+                return True
+        got = outside() if outside else None
 
 
 def clean(c, now: float, sleep=time.sleep, log=None) -> dict | None:
@@ -440,16 +477,18 @@ def clean(c, now: float, sleep=time.sleep, log=None) -> dict | None:
     with _quiet_box(c) as free:
         if not free:
             return None
-        for name, step in (("tool caches", lambda: _clear_caches(rep, sleep)),
-                           ("old browser metrics", lambda: _clear_metrics(root, rep)),
-                           ("old backup work folders", lambda: _clear_backup_work(home, rep, now)),
-                           ("old app versions", lambda: _clear_docker(root, home, rep, now))):
-            try:
-                step()
-            except Exception as e:  # noqa: BLE001 - said in the notice and the log, tried again next time
-                rep.kept[name] = "could not be checked"
-                if log:
-                    log(f"disk space: {name} not cleared ({str(e)[:160]})")
+    for name, step in (("tool caches", _clear_own_caches(rep, sleep)),
+                       ("agents' tool caches", _clear_agent_caches(rep, sleep)),
+                       ("old browser metrics", _clear_metrics(root, rep)),
+                       ("old backup work folders", _clear_backup_work(home, rep, now)),
+                       ("old app versions", _clear_docker(root, home, rep, now))):
+        try:
+            if not _drive(c, step):
+                rep.kept[name] = "an update or backup started"
+        except Exception as e:  # noqa: BLE001 - said in the notice and the log, tried again next time
+            rep.kept[name] = "could not be checked"
+            if log:
+                log(f"disk space: {name} not cleared ({str(e)[:160]})")
     return rep.public()
 
 
@@ -492,14 +531,25 @@ def _give_agents(c, doc: dict | None) -> None:
         files.write(path, json.dumps(doc).encode(), 0o600, *owner[1:])
 
 
+def _share(c, doc: dict, log) -> None:
+    """The reading for the owner's account and for agents. The warning matters more: a failure is only logged."""
+    for put in (lambda: _write(Path(c.home) / PUBLIC, doc), lambda: _give_agents(c, doc)):
+        try:
+            put()
+        except Exception as e:  # noqa: BLE001 - written again at the next check
+            if log:
+                log(f"disk space: the reading was not saved ({str(e)[:160]})")
+
+
 def turned_off(c) -> None:
     """The switch went off: no reading for agents, and turning it on later starts from nothing."""
-    state = Path(c.home) / STATE
-    if state.exists():
+    home = Path(c.home)
+    state = home / STATE
+    if state in _records or any((home / n).exists() for n in (STATE, PUBLIC)):
         _give_agents(c, None)
-        for p in (Path(c.home) / PUBLIC, Path(c.home) / LOCK, state):
-            p.unlink(missing_ok=True)
-        _unsaved.pop(state, None)
+        for name in (PUBLIC, LOCK, STATE):
+            (home / name).unlink(missing_ok=True)
+        _records.pop(state, None)
 
 
 def _notify(c, title: str, message: str, priority: str) -> bool:
@@ -516,72 +566,69 @@ def check(c, now: float | None = None, force: bool = False, notify=_notify, slee
     if not on:
         turned_off(c)
         return {"state": "off"}
-    with open(Path(c.home) / LOCK, "a") as lock:
+    with ExitStack() as held:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(held.enter_context(open(Path(c.home) / LOCK, "a")), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return {"state": "running"}
+        except OSError:              # too full for even an empty file: the warning goes out without the lock
+            pass
         return _check(c, time.time() if now is None else now, force, notify, sleep, log)
 
 
 def _check(c, now: float, force: bool, notify, sleep, log) -> dict:
-    home = Path(c.home)
-    st, doc = dict(_unsaved.get(home / STATE) or _load(home / STATE)), _load(home / PUBLIC)
+    record = Path(c.home) / STATE
+    st = _recall(record)
     disk, dev = fullest(c)
     band = next((b for b in BANDS if disk["percent"] >= b), 0)
-    told = st.get("told", 0)
+    told, waiting_notice = st.get("told", 0), st.get("notice")
     while told and disk["percent"] < told - REARM:
         told = next((b for b in BANDS if b < told), 0)
-    pending = st.get("pending")                               # a crossing the owner has not been told about yet
-    if pending and band <= told and not (pending["cleaned"] and now - pending["at"] < NOTICE_KEEP_S):
-        pending = None                                        # it passed by itself, or the news is old
-    if band > told and (not pending or pending["band"] < band):
-        pending = {"band": band, "percent": disk["percent"], "at": now, "cleaned": False}
-    st.update(told=told, pending=pending)
+    if waiting_notice and (now - waiting_notice["at"] >= NOTICE_KEEP_S
+                           or abs(disk["percent"] - waiting_notice["percent"]) > REARM):
+        waiting_notice, told = None, 0        # never delivered and no longer true: whatever holds now is news again
+    crossed = band > told
+    since = (st.get("since") or now) if crossed else None
+
     cleaned, busy = None, False
-    due = force or (pending and not pending["cleaned"]) or now - st.get("cleaned_at", 0) >= CLEAN_EVERY_S.get(band, 0)
-    if band and due:
-        cleaned = clean(c, now, sleep, log)
+    if band and (crossed or force or now - st.get("cleaned_at", 0) >= CLEAN_EVERY_S[band]):
+        before, cleaned = disk, clean(c, now, sleep, log)
         busy = cleaned is None
         if not busy:
-            after, dev = fullest(c)
-            cleaned = {"at": _stamp(now), "freed_bytes": max(0, disk["used_bytes"] - after["used_bytes"]), **cleaned}
-            disk, st["cleaned_at"], doc["cleaned"] = after, now, cleaned
-            if pending:
-                pending["cleaned"] = True
-            _keep(home / STATE, st)
-    waiting = bool(pending) and not pending["cleaned"] and now - pending["at"] < BUSY_WAIT_S and not force
-    tell = bool(pending) and not waiting
-    stale = now - st.get("measured_at", 0) >= MEASURE_EVERY_S \
-        or abs(disk["percent"] - st.get("measured_percent", 0)) >= MEASURE_MOVED
-    if cleaned or force or stale or (tell and not pending.get("measured")):
+            disk, dev = fullest(c)
+            cleaned = {"at": _stamp(now), "freed_bytes": max(0, before["used_bytes"] - disk["used_bytes"]), **cleaned}
+            st["cleaned"] = cleaned
+        st["cleaned_at"] = 0 if busy else now
+    tell = crossed and (not busy or force or now - since >= BUSY_WAIT_S)
+
+    if cleaned or force or tell or now - st.get("measured_at", 0) >= MEASURE_EVERY_S \
+            or abs(disk["percent"] - st.get("measured_percent", 0)) >= MEASURE_MOVED:
         try:
-            doc.update(folders=folders(c, disk, dev)[:15], measured_at=_stamp(now))
-        except (OSError, subprocess.SubprocessError) as e:   # a slow disk: the reading and the notice go without
-            doc["folders"] = []
+            st["folders"] = folders(c, disk, dev)[:15]
+        except Exception as e:  # noqa: BLE001 - a slow disk, say: the reading and the notice go without
+            st["folders"] = []
             if log:
                 log(f"disk space: folders not measured ({str(e)[:160]})")
         st.update(measured_at=now, measured_percent=disk["percent"])
-        if tell:
-            pending["measured"] = True
-    doc.update(schema=SCHEMA, checked_at=_stamp(now), warn_at=sorted(BANDS), **disk)
-    _keep(home / STATE, st)
-    try:
-        _write(home / PUBLIC, doc)
-        _give_agents(c, doc)
-    except Exception as e:  # noqa: BLE001 - the warning matters more than the shared reading, written again next time
-        if log:
-            log(f"disk space: the reading was not saved ({str(e)[:160]})")
-    out = {"state": "busy" if busy else "ok", **doc, "cleaned_now": cleaned}
     if tell:
-        title, text = notice(pending["band"], pending["percent"], disk, doc["folders"],
-                             doc.get("cleaned") if pending["cleaned"] else None)
-        out["notified"] = notify(c, title, text, "high" if pending["band"] >= 90 else "default")
+        title, text = notice(band, before["percent"], disk, st["folders"], cleaned)
+        waiting_notice = {"title": title, "text": text, "priority": "high" if band >= 90 else "default",
+                          "percent": disk["percent"], "at": now}
+        told, since = band, None
+    st.update(at=now, told=told, since=since, notice=waiting_notice)
+    _remember(record, st)
+
+    doc = {"schema": SCHEMA, "checked_at": _stamp(now), "warn_at": sorted(BANDS), **disk, "folders": st["folders"],
+           "measured_at": _stamp(st["measured_at"]), **({"cleaned": st["cleaned"]} if "cleaned" in st else {})}
+    _share(c, doc, log)
+    out = {"state": "busy" if busy else "ok", **doc, "cleaned_now": cleaned}
+    if waiting_notice:
+        out["notified"] = notify(c, waiting_notice["title"], waiting_notice["text"], waiting_notice["priority"])
         if out["notified"]:
-            st.update(told=pending["band"], pending=None)
-            _keep(home / STATE, st)
+            _remember(record, {**st, "notice": None})
         if log:
-            log(f"disk space: {title}" + ("" if out["notified"] else " (Notifications didn't take it; tried again)"))
+            log(f"disk space: {waiting_notice['title']}"
+                + ("" if out["notified"] else " (Notifications didn't take it; tried again)"))
     return out
 
 

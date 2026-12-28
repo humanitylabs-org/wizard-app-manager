@@ -2,6 +2,7 @@
 
 The shell scripts run for real on a scratch box; only Docker, the disk's fullness and Notifications are stand-ins.
 """
+import contextlib
 import json
 import os
 import subprocess
@@ -57,7 +58,7 @@ def box(tmp_path, monkeypatch):
     monkeypatch.setattr(gateway_keys, "RuntipiFiles", RuntipiFiles)
     monkeypatch.setattr(ds, "_commands", lambda: b.commands)
     monkeypatch.setattr(agent_link, "_docker", lambda: ["false"])
-    monkeypatch.setattr(ds, "_clear_docker", lambda *a: None)
+    monkeypatch.setattr(ds, "_clear_docker", lambda *a: iter(()))
     dev = os.stat(user).st_dev
     monkeypatch.setattr(ds, "fullest", lambda c: (
         {"percent": b.percent, "total_bytes": 100 * ds.GB, "used_bytes": b.percent * ds.GB,
@@ -142,15 +143,34 @@ def test_each_band_tells_once_and_counts_again_only_after_a_real_drop(box):
     assert box.sent[1][0] == "Your Wizard's disk is almost full: 91%" and box.sent[1][2] == "high"
 
 
-def test_a_notice_that_did_not_arrive_is_sent_again_without_clearing_again(box):
+def test_a_notice_that_did_not_arrive_is_sent_again_word_for_word_and_nothing_else_is_done(box, monkeypatch):
+    put(box.user / ".cache/uv/a")
+    real = ds.clean
+    def clean(*a):                                       # the clearing brings the disk below the threshold
+        done, box.percent = real(*a), 60
+        return done
+    monkeypatch.setattr(ds, "clean", clean)
     box.percent, box.takes = 80, False
     box.check()
     later = put(box.user / ".cache/uv/new")
-    box.takes, box.percent = True, 60                    # the clearing itself brought it down: still news
+    (box.home / "disk-space.json").unlink()              # the agents' reading is output only
+    monkeypatch.setattr(ds, "notice", None)
+    monkeypatch.setattr(ds, "clean", None)
+    box.takes = True
     box.check(NOW + 300)
-    assert len(box.sent) == 2 and later.exists() and box.sent[1][0] == "Your Wizard's disk was 80% full, now 60%"
+    assert box.sent[0] == box.sent[1] and box.sent[1][0] == "Your Wizard's disk was 80% full, now 60%"
     box.check(NOW + 600)
-    assert len(box.sent) == 2
+    assert len(box.sent) == 2 and later.exists()
+
+
+@pytest.mark.parametrize("percent, after, title", [
+    (60, 300, None), (82, 300, "filling up: 82%"), (88, ds.NOTICE_KEEP_S, "filling up: 88%")])
+def test_a_notice_that_never_arrived_and_is_no_longer_true_is_written_anew(box, percent, after, title):
+    box.percent, box.takes = 88, False
+    box.check()
+    box.percent, box.takes = percent, True
+    box.check(NOW + after)
+    assert [s[0] for s in box.sent[1:]] == ([f"Your Wizard's disk is {title}"] if title else [])
 
 
 def test_while_no_notice_gets_through_the_folders_are_not_measured_every_time(box, monkeypatch):
@@ -172,14 +192,48 @@ def test_a_disk_too_slow_to_measure_still_gets_its_warning(box, monkeypatch):
     assert len(box.sent) == 1 and "Biggest" not in box.sent[0][1]
 
 
-def test_a_disk_too_full_to_write_on_still_warns_and_only_once(box, monkeypatch):
+@pytest.mark.parametrize("earlier", [False, True])
+def test_a_disk_too_full_to_write_on_still_warns_the_same_way_and_only_once(box, monkeypatch, earlier):
+    if earlier:                                          # else the switch was turned on when it was already full
+        box.check(NOW - 300)
+
     def full(*a):
         raise OSError(28, "No space left on device")
     monkeypatch.setattr(ds, "_write", full)
-    box.percent = 100
-    for i in range(3):
+    box.percent, box.takes = 100, False
+    assert box.check()["state"] == "ok" and box.check(NOW + 300)["notified"] is False
+    box.takes = True
+    for i in range(2, 5):
         box.check(NOW + i * 300)
-    assert len(box.sent) == 1 and box.sent[0][2] == "high"
+    assert len(box.sent) == 3 and len(set(box.sent)) == 1 and box.sent[0][2] == "high"
+    box.on = False                                       # what is only in memory goes too
+    box.check()
+    assert not list(box.home.glob("disk-space*")) and not ds._records.get(box.home / "disk-space-state.json")
+
+
+def test_what_another_wam_process_told_is_not_told_again(box):
+    box.check(NOW - 300)
+    mine = dict(ds._records)
+    box.percent = 80
+    box.check()                                          # `wam disk space --check` in a terminal
+    ds._records.update(mine)                             # the watch still remembers the time before
+    box.check(NOW + 300)
+    assert len(box.sent) == 1
+
+
+def test_a_backup_can_start_between_the_steps_and_during_the_waits(box, monkeypatch):
+    written = put(box.user / ".cache/uv/a", at=time.time())
+    agent = put(box.data / "wizardapps/hermes-agent/data/home/.cache/uv/c")
+    box.percent, held = 80, []
+
+    def sleep(seconds):
+        lock = schedule.lock(box.c)
+        lock.__enter__()                                 # refused if the clearing still held it
+        held.append(lock)
+    ds.check(box.c, now=NOW, notify=lambda c, title, text, priority: box.sent.append(text) or True, sleep=sleep)
+    held[0].__exit__(None, None, None)
+    assert len(held) == 1 and written.exists() and agent.exists()
+    assert "tool caches (an update or backup started)" in box.sent[0]
 
 
 def test_what_could_not_be_looked_at_is_said(box):
@@ -294,6 +348,7 @@ def test_an_old_image_goes_only_when_the_registry_still_has_it(monkeypatch, tmp_
     monkeypatch.setattr(ds.subprocess, "run", run)
     monkeypatch.setattr(agent_link, "_docker", lambda: ["docker"])
     rep = ds.Report()
-    ds._clear_docker(tmp_path, tmp_path, rep, NOW)
+    monkeypatch.setattr(ds, "_quiet_box", lambda c: contextlib.nullcontext(True))
+    assert ds._drive(None, ds._clear_docker(tmp_path, tmp_path, rep, NOW))
     assert [a for a in calls if a[:2] == ["image", "rm"]] == [["image", "rm", "ghcr.io/o/a@sha256:i2"]]
     assert rep.cleared == {"old app versions": 5}
