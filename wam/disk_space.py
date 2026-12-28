@@ -99,6 +99,17 @@ def _write(p: Path, doc: dict) -> None:
     tmp.replace(p)
 
 
+_unsaved: dict[Path, dict] = {}      # a full disk takes no new file: what was told is then remembered here
+
+
+def _keep(p: Path, st: dict) -> None:
+    try:
+        _write(p, st)
+        _unsaved.pop(p, None)
+    except OSError:
+        _unsaved[p] = dict(st)
+
+
 def _stamp(now: float) -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
 
@@ -205,7 +216,7 @@ def folders(c, disk: dict, dev: int) -> list[dict]:
         except OSError:
             return False
 
-    if here(root):
+    if here(root / "app-data"):
         try:
             inside = app_data_dir()
         except Exception:  # noqa: BLE001 - no runtipi container right now: read what this user can
@@ -217,8 +228,10 @@ def folders(c, disk: dict, dev: int) -> list[dict]:
                 add(f"{names.get(app) or app} (app data)", n, "app", app=app)
             elif kept:
                 add("Data kept from removed apps", n, "system")
+    if here(root / "media"):
         for rel, n in _du_runtipi(1, "/data/media", root / "media"):
             add(f"Files › {rel}", n, "files")
+    if here(root / "backups"):
         add("App update backups", sum(n for _, n in _du_runtipi(1, "/data/backups", root / "backups")), "system")
     if here(user):
         skip = {root.resolve(), home.resolve()}
@@ -486,6 +499,7 @@ def turned_off(c) -> None:
         _give_agents(c, None)
         for p in (Path(c.home) / PUBLIC, Path(c.home) / LOCK, state):
             p.unlink(missing_ok=True)
+        _unsaved.pop(state, None)
 
 
 def _notify(c, title: str, message: str, priority: str) -> bool:
@@ -512,7 +526,7 @@ def check(c, now: float | None = None, force: bool = False, notify=_notify, slee
 
 def _check(c, now: float, force: bool, notify, sleep, log) -> dict:
     home = Path(c.home)
-    st, doc = _load(home / STATE), _load(home / PUBLIC)
+    st, doc = dict(_unsaved.get(home / STATE) or _load(home / STATE)), _load(home / PUBLIC)
     disk, dev = fullest(c)
     band = next((b for b in BANDS if disk["percent"] >= b), 0)
     told = st.get("told", 0)
@@ -535,7 +549,7 @@ def _check(c, now: float, force: bool, notify, sleep, log) -> dict:
             disk, st["cleaned_at"], doc["cleaned"] = after, now, cleaned
             if pending:
                 pending["cleaned"] = True
-            _write(home / STATE, st)
+            _keep(home / STATE, st)
     waiting = bool(pending) and not pending["cleaned"] and now - pending["at"] < BUSY_WAIT_S and not force
     tell = bool(pending) and not waiting
     stale = now - st.get("measured_at", 0) >= MEASURE_EVERY_S \
@@ -551,13 +565,13 @@ def _check(c, now: float, force: bool, notify, sleep, log) -> dict:
         if tell:
             pending["measured"] = True
     doc.update(schema=SCHEMA, checked_at=_stamp(now), warn_at=sorted(BANDS), **disk)
-    _write(home / STATE, st)                                  # before the notice: a crash never sends it twice
-    _write(home / PUBLIC, doc)
+    _keep(home / STATE, st)
     try:
+        _write(home / PUBLIC, doc)
         _give_agents(c, doc)
-    except Exception as e:  # noqa: BLE001 - the warning matters more than the agents' copy, written again next time
+    except Exception as e:  # noqa: BLE001 - the warning matters more than the shared reading, written again next time
         if log:
-            log(f"disk space: the agents' reading was not updated ({str(e)[:160]})")
+            log(f"disk space: the reading was not saved ({str(e)[:160]})")
     out = {"state": "busy" if busy else "ok", **doc, "cleaned_now": cleaned}
     if tell:
         title, text = notice(pending["band"], pending["percent"], disk, doc["folders"],
@@ -565,7 +579,7 @@ def _check(c, now: float, force: bool, notify, sleep, log) -> dict:
         out["notified"] = notify(c, title, text, "high" if pending["band"] >= 90 else "default")
         if out["notified"]:
             st.update(told=pending["band"], pending=None)
-            _write(home / STATE, st)
+            _keep(home / STATE, st)
         if log:
             log(f"disk space: {title}" + ("" if out["notified"] else " (Notifications didn't take it; tried again)"))
     return out

@@ -172,6 +172,16 @@ def test_a_disk_too_slow_to_measure_still_gets_its_warning(box, monkeypatch):
     assert len(box.sent) == 1 and "Biggest" not in box.sent[0][1]
 
 
+def test_a_disk_too_full_to_write_on_still_warns_and_only_once(box, monkeypatch):
+    def full(*a):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(ds, "_write", full)
+    box.percent = 100
+    for i in range(3):
+        box.check(NOW + i * 300)
+    assert len(box.sent) == 1 and box.sent[0][2] == "high"
+
+
 def test_what_could_not_be_looked_at_is_said(box):
     box.percent, box.container_down = 80, True
     box.check()
