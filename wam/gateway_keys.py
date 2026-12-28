@@ -215,6 +215,20 @@ def host_gateway_home(home: Path | None) -> Path | None:
     return None
 
 
+def give_service(c, name: str, doc: dict | None) -> None:
+    """A small JSON file `name` for the Agent Service alone, in its own home inside Runtipi; None takes it away. A
+    Service that runs on the host reads the Wizard home, which the caller writes itself."""
+    from . import app_rename, inbox_tokens
+    service = inbox_tokens.service_home(Path(c.runtipi_root), home=Path(c.home))
+    if service is None or service == Path(c.home):
+        return
+    files, path = RuntipiFiles(Path(c.runtipi_root)), service / name
+    if doc is None:
+        app_rename._ok(app_rename._sh('rm -f "$1"', files._inner(path)), f"remove {path}")
+    elif owner := files.stat(service):
+        files.write(path, json.dumps(doc).encode(), 0o600, *owner[1:])
+
+
 def _store(a: dict) -> str:
     """The store an installed app came from (registry `urn` is `<id>:<store>`); no urn counts as Wizard Apps."""
     return str(a.get("urn") or f"_:{STORE}").partition(":")[2]

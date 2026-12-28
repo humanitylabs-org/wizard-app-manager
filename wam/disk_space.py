@@ -516,24 +516,11 @@ def notice(band: int, before: int, disk: dict, rows: list[dict], cleaned: dict |
     return title, " ".join(parts)
 
 
-def _give_agents(c, doc: dict | None) -> None:
-    """The reading in the Agent Service's own home, for it alone; None takes it away. A Service that runs on the host
-    reads the Wizard home's copy."""
-    from . import app_rename, inbox_tokens
-    from .gateway_keys import RuntipiFiles
-    service = inbox_tokens.service_home(Path(c.runtipi_root), home=Path(c.home))
-    if service is None or service == Path(c.home):
-        return
-    files, path = RuntipiFiles(Path(c.runtipi_root)), service / PUBLIC
-    if doc is None:
-        app_rename._ok(_inside('rm -f "$1"', files._inner(path)), f"remove {path}")
-    elif owner := files.stat(service):
-        files.write(path, json.dumps(doc).encode(), 0o600, *owner[1:])
-
-
 def _share(c, doc: dict, log) -> None:
-    """The reading for the owner's account and for agents. The warning matters more: a failure is only logged."""
-    for put in (lambda: _write(Path(c.home) / PUBLIC, doc), lambda: _give_agents(c, doc)):
+    """The reading for the owner's account and for agents (the Service's own home). The warning matters
+    more: a failure is only logged."""
+    from . import gateway_keys
+    for put in (lambda: _write(Path(c.home) / PUBLIC, doc), lambda: gateway_keys.give_service(c, PUBLIC, doc)):
         try:
             put()
         except Exception as e:  # noqa: BLE001 - written again at the next check
@@ -546,7 +533,8 @@ def turned_off(c) -> None:
     home = Path(c.home)
     state = home / STATE
     if state in _records or any((home / n).exists() for n in (STATE, PUBLIC)):
-        _give_agents(c, None)
+        from . import gateway_keys
+        gateway_keys.give_service(c, PUBLIC, None)
         for name in (PUBLIC, LOCK, STATE):
             (home / name).unlink(missing_ok=True)
         _records.pop(state, None)

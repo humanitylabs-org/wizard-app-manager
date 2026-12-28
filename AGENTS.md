@@ -43,6 +43,7 @@ Measured on 20 Nov 2026 against upstream `v4.12.0`. If upstream merges start to 
 |---|---|---|---|
 | `wam/` | 106 files, ~37k lines | `wam` CLI: app install/update/backup/restore, registry, release pins | stays (the thin Wizard layer); if it keeps growing, its own Python package repo that this repo installs |
 | `wam/disk_space.py` | 1 file, ~670 lines | clears regenerable caches and warns the owner before the disk fills (WAM#1887). Here because it needs `wam serve`'s watches, the update, backup and restore locks and the app registry | stays with `wam/` |
+| `wam/tailnet_phones.py` | 1 file, ~100 lines | gives the Agent Service the owner's phones for Settings > Devices (wizard-agent-service#1055). Here because only the host can ask its Tailscale, and it needs `wam serve`'s watches | stays with `wam/` |
 | `get.sh`, `install.sh`, `os.md`, `scripts/` (11 added files, e.g. `setup-private-access.sh`, `prepare-named-user.sh`) | ~2.9k lines | the WizardOS installer behind `aiwizards.com/os.sh` | wizard-os (or a `wizard-installer` repo) |
 | `wizard-cli/` | 5 files, ~2.4k lines | the `wizard` CLI (a copy of wizard-os `tools/`, see `SOURCE.json`) | wizard-os `tools/` (its upstream) |
 | `wizard-views/` | 10 files, ~5k lines | App Manager views loaded by the shell | wizard-ux |

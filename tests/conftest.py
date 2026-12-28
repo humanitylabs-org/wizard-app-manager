@@ -75,6 +75,8 @@ def _no_real_host_dashboard(request, tmp_path, monkeypatch):
         monkeypatch.setattr(app_routes, "start_watch", lambda *a, **k: None)
     from wam import disk_space   # WAM#1887: `wam serve` must not read or clear the real box's disk
     monkeypatch.setattr(disk_space, "start_watch", lambda *a, **k: None)
+    from wam import tailnet_phones   # wizard-agent-service#1055: `wam serve` must not read the real box's tailnet
+    monkeypatch.setattr(tailnet_phones, "start_watch", lambda *a, **k: None)
     # WAM#1278: `wam doctor` asks the real Tailscale where apps open; tests of that row inject a tailnet.
     from wam import own_address
     if request.module.__name__.rsplit(".", 1)[-1] != "test_own_address":
