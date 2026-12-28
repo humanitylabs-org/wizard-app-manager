@@ -103,6 +103,15 @@ def test_below_the_threshold_nothing_is_cleared_or_said(box):
     assert all(p.exists() for p in kept) and box.sent == []
 
 
+def test_the_agents_reading_follows_a_big_change_and_is_not_measured_every_time(box, monkeypatch):
+    measured = []
+    monkeypatch.setattr(ds, "folders", lambda c, disk, dev: measured.append(disk["percent"]) or [])
+    for i, box.percent in enumerate((50, 51, 60, 61, 40)):
+        box.check(NOW + i * 300)
+        assert json.loads((box.home / "disk-space.json").read_text())["percent"] == box.percent
+    assert measured == [50, 60, 40]
+
+
 def test_off_touches_nothing_and_takes_the_reading_away(box):
     kept, share = caches(box), box.data / "wizard-os/disk-space.json"
     box.check()

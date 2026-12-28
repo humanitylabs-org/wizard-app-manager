@@ -34,7 +34,8 @@ BANDS = (90, 75)                     # percent full, highest first
 REARM = 5                            # a band counts again once usage fell this far below it
 WATCH_EVERY_S = 300.0
 CLEAN_EVERY_S = {90: 3600, 75: 6 * 3600}
-MEASURE_EVERY_S = 24 * 3600          # the folder sizes behind the agents' tool
+MEASURE_EVERY_S = 24 * 3600          # the folder sizes behind the agents' tool; sooner when the disk moved this much:
+MEASURE_MOVED = 3
 BUSY_WAIT_S = 1800                   # an update or backup is running: clean after it, but warn after this long anyway
 SETTLE_TRIES, SETTLE_S = 3, 40       # a cache written in the last minute gets this long to settle
 STALE_WORK_S = 24 * 3600
@@ -513,9 +514,11 @@ def _check(c, now: float, force: bool, notify, sleep, log) -> dict:
             if pending:
                 pending["cleaned"] = True
     waiting = bool(pending) and not pending["cleaned"] and now - pending["at"] < BUSY_WAIT_S and not force
-    if cleaned or force or (pending and not waiting) or now - st.get("measured_at", 0) >= MEASURE_EVERY_S:
+    stale = now - st.get("measured_at", 0) >= MEASURE_EVERY_S \
+        or abs(disk["percent"] - st.get("measured_percent", 0)) >= MEASURE_MOVED
+    if cleaned or force or (pending and not waiting) or stale:
         doc.update(folders=folders(c, disk, dev)[:15], measured_at=_stamp(now))
-        st["measured_at"] = now
+        st.update(measured_at=now, measured_percent=disk["percent"])
     doc.update(schema=SCHEMA, checked_at=_stamp(now), warn_at=sorted(BANDS), **disk)
     _write(home / STATE, st, 0o600)                           # before the notice: a crash never sends it twice
     for p in _shares(c):
