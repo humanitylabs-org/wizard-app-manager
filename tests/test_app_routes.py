@@ -124,6 +124,27 @@ def test_a_repair_never_publishes_an_app_that_had_no_address(published):
     assert published.cfg == before
 
 
+def test_a_stopped_app_keeps_its_address_through_another_apps_repair(published):
+    links_file, apps_file = published.c.home / "links.json", published.c.home / "apps.json"
+    reg = json.loads(apps_file.read_text())
+    reg["apps"][2]["status"] = "stopped"                    # files
+    apps_file.write_text(json.dumps(reg))
+    del published.handlers()[CAL]
+    assert app_routes.heal(published.c, now=1.0)["missing"] == []
+    assert {link["id"]: link.get("open") for link in json.loads(links_file.read_text())["links"]}["files"] == "/files/"
+    # started again: the registry is rebuilt from the recipe and links.json, and the app still opens in Wizard
+    assert published.write_registry(published.c)["apps"][2]["view"]["url"] == "/files/"
+
+
+def test_the_shell_is_found_when_its_record_does_not_say_so(published):
+    apps_file = published.c.home / "apps.json"
+    reg = json.loads(apps_file.read_text())
+    del reg["apps"][0]["provides"]
+    apps_file.write_text(json.dumps(reg))
+    del published.handlers()[CAL]
+    assert app_routes.heal(published.c, now=1.0)["missing"] == []
+
+
 @pytest.mark.parametrize("state", ["NeedsLogin", "Stopped", "unknown"])
 def test_signed_out_or_unreadable_tailscale_changes_nothing(published, state):
     del published.handlers()[CAL]

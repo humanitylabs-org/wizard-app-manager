@@ -286,13 +286,16 @@ def publish(reg: dict, home: Path, shell_ids: set[str] | None = None, apply: boo
 
 
 def shell_ids(reg: dict) -> set[str]:
-    return {a["id"] for a in reg.get("apps") or [] if "shell" in (a.get("provides") or [])}
+    """The apps that are the Wizard itself (shell, Agent Service), never opened as an app page."""
+    from .cli import is_shell
+    return {a["id"] for a in reg.get("apps") or [] if is_shell(a, a["id"])}
 
 
 def republish(home: Path, api_port: int = 7790) -> dict | None:
     """Publish the already published apps again, for a route that got lost (app_routes.py); None without a registry.
     It is read under the lock: an install that just finished publishing is in it, so its app can't be dropped here.
-    An app still at its loopback address was never published; that stays up to its install or `wam links`."""
+    An app still at its loopback address was never published; that stays up to its install or `wam links`. An
+    installed app this run doesn't publish (stopped) keeps its saved link, so it still opens once it is started."""
     with _publish_lock(home):
         try:
             reg = json.loads((home / "apps.json").read_text())
@@ -301,7 +304,7 @@ def republish(home: Path, api_port: int = 7790) -> dict | None:
         prev = _previous_links(home)
         reg["apps"] = [a for a in reg.get("apps") or [] if a["id"] in prev
                        or not str((a.get("view") or {}).get("url") or "").startswith("http://")]
-        return _publish(reg, home, shell_ids(reg), True, api_port)
+        return _publish(reg, home, shell_ids(reg), True, api_port, keep_unlisted=True)
 
 
 def registry_addresses(home: Path) -> dict[str, str]:
@@ -330,7 +333,7 @@ def _same_origin_before(home: Path, prev: dict[str, dict], known: dict[str, str]
 
 
 def _publish(reg: dict, home: Path, shell_ids: set[str] | None, apply: bool, api_port: int,
-             known: dict[str, str] | None = None) -> dict:
+             known: dict[str, str] | None = None, keep_unlisted: bool = False) -> dict:
     prev = _previous_links(home)
     before = _same_origin_before(home, prev, known)
     ts = tailnet()
@@ -522,6 +525,9 @@ def _publish(reg: dict, home: Path, shell_ids: set[str] | None, apply: bool, api
                 result["errors"]["devices"] = "Private devices route unavailable; existing routes left untouched"
     if not apply:
         return {**result, "dry_run": True}
+    if keep_unlisted:
+        installed, listed = {a["id"] for a in reg.get("apps") or []}, {r["id"] for r in rows}
+        result["links"] += [link for i, link in prev.items() if i in installed - listed]
     home.mkdir(parents=True, exist_ok=True)
     tmp = home / "links.json.tmp"
     tmp.write_text(json.dumps(result, indent=2) + "\n")

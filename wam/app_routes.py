@@ -34,8 +34,9 @@ def missing(home: Path) -> list[tuple[str, int, str]]:
         reg = json.loads((Path(home) / "apps.json").read_text())
     except (OSError, ValueError):
         return []
-    pages = links.pages(reg)
-    shell = next((r["port"] for r in pages if r["id"] in links.shell_ids(reg)), None)
+    shells = links.shell_ids(reg)
+    pages = links.shell_first(links.pages(reg), shells)
+    shell = next((r["port"] for r in pages if r["id"] in shells), None)
     urls = {a["id"]: str((a.get("view") or {}).get("url") or "") for a in reg.get("apps") or []}
     opens = {r["id"]: u for r in pages if (u := urls[r["id"]]).startswith("/") and not u.startswith("//")}
     if not shell or not opens:
