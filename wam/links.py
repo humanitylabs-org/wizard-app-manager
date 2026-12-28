@@ -290,13 +290,17 @@ def shell_ids(reg: dict) -> set[str]:
 
 
 def republish(home: Path, api_port: int = 7790) -> dict | None:
-    """Publish again from the saved registry, for a route that got lost (app_routes.py); None without one. The registry
-    is read under the lock: an install that just finished publishing is in it, so its app can't be dropped here."""
+    """Publish the already published apps again, for a route that got lost (app_routes.py); None without a registry.
+    It is read under the lock: an install that just finished publishing is in it, so its app can't be dropped here.
+    An app still at its loopback address was never published; that stays up to its install or `wam links`."""
     with _publish_lock(home):
         try:
             reg = json.loads((home / "apps.json").read_text())
         except (OSError, ValueError):
             return None
+        prev = _previous_links(home)
+        reg["apps"] = [a for a in reg.get("apps") or [] if a["id"] in prev
+                       or not str((a.get("view") or {}).get("url") or "").startswith("http://")]
         return _publish(reg, home, shell_ids(reg), True, api_port)
 
 

@@ -114,6 +114,16 @@ def test_an_app_that_was_never_published_is_not_published_by_the_watch(box):
     assert box.writes == []
 
 
+def test_a_repair_never_publishes_an_app_that_had_no_address(published):
+    reg = json.loads((published.c.home / "apps.json").read_text())
+    reg["apps"].append({**reg["apps"][1], "id": "contacts", "view": {"url": "http://127.0.0.1:8822/"}})
+    (published.c.home / "apps.json").write_text(json.dumps(reg))
+    before = json.loads(json.dumps(published.cfg))
+    del published.handlers()[CAL]
+    assert app_routes.heal(published.c, now=1.0)["missing"] == []
+    assert published.cfg == before
+
+
 @pytest.mark.parametrize("state", ["NeedsLogin", "Stopped", "unknown"])
 def test_signed_out_or_unreadable_tailscale_changes_nothing(published, state):
     del published.handlers()[CAL]
