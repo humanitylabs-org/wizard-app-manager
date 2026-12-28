@@ -285,6 +285,21 @@ def publish(reg: dict, home: Path, shell_ids: set[str] | None = None, apply: boo
         return _publish(reg, home, shell_ids, apply, api_port, known)
 
 
+def shell_ids(reg: dict) -> set[str]:
+    return {a["id"] for a in reg.get("apps") or [] if "shell" in (a.get("provides") or [])}
+
+
+def republish(home: Path, api_port: int = 7790) -> dict | None:
+    """Publish again from the saved registry, for a route that got lost (app_routes.py); None without one. The registry
+    is read under the lock: an install that just finished publishing is in it, so its app can't be dropped here."""
+    with _publish_lock(home):
+        try:
+            reg = json.loads((home / "apps.json").read_text())
+        except (OSError, ValueError):
+            return None
+        return _publish(reg, home, shell_ids(reg), True, api_port)
+
+
 def registry_addresses(home: Path) -> dict[str, str]:
     """Same-origin launcher addresses in the owner's apps.json right now ({id: "/messenger/"}). Callers that rebuild
     the registry before publishing (write_registry replaces view.url with loopback when links.json is missing) read

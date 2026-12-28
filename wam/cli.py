@@ -2928,6 +2928,13 @@ def doctor(c: Config, fix: bool = False) -> list[tuple[str, bool | None, str]]:
             out.append(row)
     except Exception as e:  # noqa: BLE001 - a doctor row, never a crash
         out.append(("App pages open inside Wizard windows", None, str(e)[:120]))
+    try:   # wizard-calendar#138: an app whose route on the Wizard's address got lost can't open from a phone
+        from . import app_routes
+        row = app_routes.doctor_row(c.home)
+        if row:
+            out.append(row)
+    except Exception as e:  # noqa: BLE001 - a doctor row, never a crash
+        out.append((app_routes.ROW, None, str(e)[:120]))
     try:   # wizard-ux#1768: a phone update feed that falls behind, or a mirror that stopped running, shows here
         from . import phone_sync
         row = phone_sync.doctor_row(c.home, runtipi_root=c.runtipi_root)
@@ -4887,6 +4894,8 @@ def main(argv: list[str] | None = None) -> int:
             runtipi_up.start_watch(c)
             from . import store_routes   # WAM#1392: Store/Updates routes follow a Tailscale sign-in after setup
             store_routes.start_watch(c)
+            from . import app_routes   # wizard-calendar#138: an app whose Serve route got lost opens again by itself
+            app_routes.start_watch(c)
             srv = ThreadingHTTPServer((c.bind, c.port), Handler)
             print(f"wizard-app-manager API on http://{c.bind}:{c.port} (index {c.index})", flush=True)
             srv.serve_forever()
