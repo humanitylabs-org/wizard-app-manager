@@ -244,6 +244,115 @@ def permissions_ok(value: object) -> bool:
             and len(set(value)) == len(value))
 
 
+# The app's listing (spec/WIZARD_MD.md "Listing", rule 8f): what the Store page and the app's first-open screen show.
+LISTING_IMAGE_BYTES = 400_000
+NO_LISTING_NOTE = "no listing: the Store page shows only the summary"
+
+
+def _listing_text(value: object, limit: int, lines: bool = False) -> bool:
+    """1 to `limit` characters of plain text, not blank, no control characters; line breaks only when `lines`."""
+    if not isinstance(value, str) or not value.strip() or len(value) > limit:
+        return False
+    return not re.search(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", value.replace("\n", "") if lines else value)
+
+
+def _repo_file(repo: Path, rel: object) -> Path | None:
+    """The file at a relative path inside the repo; None when missing, outside the repo or reached through a symlink."""
+    if not isinstance(rel, str) or not rel or "\0" in rel or Path(rel).is_absolute():
+        return None
+    p = repo / rel
+    try:
+        return p if p.is_file() and p.resolve() == repo.resolve() / rel else None
+    except (OSError, RuntimeError):
+        return None
+
+
+def _is_listing_image(path: Path) -> bool:
+    """PNG, JPEG or WebP by its first bytes, whatever the file is called."""
+    with path.open("rb") as f:
+        head = f.read(12)
+    return head.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")) or (head[:4] == b"RIFF" and head[8:12] == b"WEBP")
+
+
+def listing_results(repo: Path, d: dict) -> list[tuple[str, bool, str]]:
+    """Rule 8f: one named result per rule for the file `listing:` names; empty when the app has no listing."""
+    if "listing" not in d:
+        return []
+    out: list[tuple[str, bool, str]] = []
+    path = _repo_file(repo, d["listing"])
+    out.append(("listing file exists", path is not None,
+                f"{repr(d['listing'])[:80]}: must be the relative path of a real file in this repo"))
+    if path is None:
+        return out
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        problem = "" if isinstance(doc, dict) else "not a JSON object"
+    except (ValueError, RecursionError) as e:
+        doc, problem = None, str(e)[:120]
+    out.append(("listing parses as a JSON object", not problem, problem))
+    if problem:
+        return out
+
+    def items(key: str) -> list:
+        return doc[key] if isinstance(doc.get(key), list) else []
+
+    def listed(name: str, key: str, low: int, high: int, item_ok=None) -> None:
+        """One rule for a list field: its length, and each item when `item_ok` is given."""
+        bad = [str(n) for n, i in enumerate(items(key), 1) if item_ok and not item_ok(i)]
+        found = f"{len(doc[key])} items" if isinstance(doc.get(key), list) else f"{key} is not a list"
+        ok = isinstance(doc.get(key), list) and low <= len(doc[key]) <= high and not bad
+        out.append((name, ok, found + (f"; item {', '.join(bad)} breaks a rule" if bad else "")))
+
+    def pair(first: str, first_max: int, second: str, second_max: int, lines: bool = False):
+        return lambda i: (isinstance(i, dict) and _listing_text(i.get(first), first_max)
+                          and _listing_text(i.get(second), second_max, lines))
+
+    version, headline = doc.get("listing"), doc.get("headline")
+    out.append(("listing version is 1", type(version) is int and version == 1, repr(version)[:60]))
+    out.append(("listing headline is one line of 1-80 chars", _listing_text(headline, 80),
+                f"{len(headline)} chars" if isinstance(headline, str) else repr(headline)[:60]))
+    listed("listing about is 1-3 paragraphs of 1-400 chars", "about", 1, 3, lambda p: _listing_text(p, 400, lines=True))
+
+    shots = items("screenshots")
+    listed("listing has 2-6 screenshots", "screenshots", 2, 6)
+    captions = [str(n) for n, s in enumerate(shots, 1) if not (isinstance(s, dict) and _listing_text(s.get("caption"), 80))]
+    out.append(("listing screenshot captions are one line of 1-80 chars", not captions, "item " + ", ".join(captions)))
+    missing, wrong, big = [], [], []
+    for shot in shots:
+        name = shot.get("file") if isinstance(shot, dict) else None
+        # A bare file name: the picture sits in the same folder as the listing file.
+        bare = isinstance(name, str) and "/" not in name and "\\" not in name
+        image = _repo_file(repo, str(Path(d["listing"]).parent / name)) if bare else None
+        if image is None:
+            missing.append(repr(name)[:60])
+            continue
+        if not _is_listing_image(image):
+            wrong.append(name)
+        if image.stat().st_size > LISTING_IMAGE_BYTES:
+            big.append(f"{name} is {image.stat().st_size:,} bytes")
+    out.append(("listing screenshots exist next to the listing file", not missing, ", ".join(missing)))
+    out.append(("listing screenshots are PNG, JPEG or WebP", not wrong, ", ".join(wrong)))
+    out.append(("listing screenshots are at most 400 KB", not big, ", ".join(big)))
+
+    if "connect" in doc:
+        listed("listing connect is 1-16 items with name (1-40 chars) and how (1-80)", "connect", 1, 16, pair("name", 40, "how", 80))
+    listed("listing has 2-6 facts with q (1-60 chars) and a (1-320)", "facts", 2, 6, pair("q", 60, "a", 320, lines=True))
+    personal = d.get("personal_data")
+    if personal is True or (isinstance(personal, str) and personal.strip()):
+        out.append(("listing of an app with personal_data has at least 2 facts", len(items("facts")) >= 2,
+                    f"{len(items('facts'))} facts: say at least where the data is kept and what the agent can see"))
+    return out
+
+
+def notes(repo: Path) -> list[str]:
+    """Things worth telling the app's author that never fail the check."""
+    try:
+        d = front_matter((repo / "wizard.md").read_text())
+    except (OSError, ValueError, yaml.YAMLError):
+        return []
+    return [] if "listing" in d else [NO_LISTING_NOTE]
+
+
 HOME_SCREEN_KEYS = {"offline", "position_keys", "route_state"}
 HOME_SCREEN_ROUTE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,39}")
 
@@ -549,6 +658,7 @@ def check(repo: Path, github: str | None = None) -> list[tuple[str, bool, str]]:
     if d.get("icon") is not None:
         ic = repo / str(d.get("icon"))
         rule("icon exists (png/jpg)", ic.is_file() and ic.suffix.lower() in {".png", ".jpg", ".jpeg"}, str(d.get("icon")))
+    out += listing_results(repo, d)
     comp = repo / str(rt.get("compose") or "")
     if rt.get("compose") and comp.is_file():
         risks = compose_risks(comp.read_text())
@@ -606,6 +716,8 @@ def main() -> int:
     results = check(Path(args[0]), gh)
     for name, ok, detail in results:
         print(f"{'PASS' if ok else 'FAIL'}  {name}" + (f"  ({detail})" if detail and not ok else ""))
+    for note in notes(Path(args[0])):
+        print(f"NOTE  {note}")
     passed = all(ok for _, ok, _ in results)
     print("COMPATIBLE" if passed else "NOT COMPATIBLE")
     return 0 if passed else 1
