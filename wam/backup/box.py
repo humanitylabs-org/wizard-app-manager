@@ -48,6 +48,8 @@ PER_MACHINE = {"api-token", "mcp-token", "runtipi-operator.json", "agent-runtime
                "alongside-off.json", "alongside-host.json", "linked.json",
                # Runtipi's own CLI key here; `wam serve` writes it again within a minute, also in the middle of an import
                "runtipi-cli-key",
+               # how full this box's own disk is, written every few minutes (disk_space.py)
+               "disk-space.json", "disk-space-state.json", "disk-space.lock",
                "app-manager.json", "github-token", "github-login", "host-dashboard.env",
                # this box's own install: the Wizard Builder release the agents mount, the wam shim, and the record of
                # which Wizard release/pins were installed here (a restore must not replace them with another box's)
