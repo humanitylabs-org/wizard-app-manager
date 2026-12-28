@@ -628,7 +628,7 @@ def _check(c, now: float, force: bool, notify, sleep, log) -> dict:
             _remember(record, {**st, "notice": None})
         if log:
             log(f"disk space: {waiting_notice['title']}"
-                + ("" if out["notified"] else " (Notifications didn't take it; tried again)"))
+                + ("" if out["notified"] else " (Notifications didn't take it; trying again at the next check)"))
     return out
 
 
