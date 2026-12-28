@@ -203,6 +203,10 @@ def test_an_old_image_goes_only_when_the_registry_still_has_it(monkeypatch, tmp_
             out = "i1 i2 i3"
         elif a[0] == "inspect":
             out = "i1"
+        elif a[:2] == ["image", "rm"]:
+            rc = 1                                       # Docker's answer when the tag took the digest along
+        elif a == ["image", "inspect", "i2"]:
+            rc = 1
         elif a[:2] == ["image", "inspect"]:
             out = json.dumps([{"Id": i, "RepoDigests": [f"ghcr.io/o/a@sha256:{i}"], "Created": "2020-01-01T00:00:00Z",
                                "Size": 5} for i in ("i1", "i2", "i3")])

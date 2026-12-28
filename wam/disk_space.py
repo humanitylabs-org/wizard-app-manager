@@ -395,8 +395,8 @@ def _clear_docker(root: Path, home: Path, rep: Report, now: float) -> None:
             break
         # Only what can be downloaded again: the registry must have exactly this image today.
         if all(run("manifest", "inspect", d, timeout=30).returncode == 0 for d in i["RepoDigests"]):
-            refs = [*(t for t in i.get("RepoTags") or [] if "@" not in t), *i["RepoDigests"]]
-            if run("image", "rm", *refs).returncode == 0:
+            run("image", "rm", *(t for t in i.get("RepoTags") or [] if "@" not in t), *i["RepoDigests"])
+            if run("image", "inspect", i["Id"]).returncode:      # removing the last tag can already take the digest along
                 rep.done("old app versions", i.get("Size") or 0)
 
 
