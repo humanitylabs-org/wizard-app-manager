@@ -37,7 +37,8 @@ CLEAN_EVERY_S = {90: 3600, 75: 6 * 3600}
 MEASURE_EVERY_S = 24 * 3600          # the folder sizes behind the agents' tool; sooner when the disk moved this much:
 MEASURE_MOVED = 3
 BUSY_WAIT_S = 1800                   # an update or backup is running: clean after it, but warn after this long anyway
-SETTLE_TRIES, SETTLE_S = 3, 40       # a cache written in the last minute gets this long to settle
+SETTLE_WAITS, SETTLE_S = 2, 40       # caches written in the last minute get this long to settle, all together
+NOTICE_KEEP_S = 86400                # a notice Notifications didn't take is offered this long
 STALE_WORK_S = 24 * 3600
 IMAGE_KEEP_S = 2 * 86400             # an image fetched more recently may belong to an update or a rollback
 IMAGE_KEEP_BUILT_S = 7 * 86400       # Docker doesn't always say when it was fetched: then its build date
@@ -254,6 +255,7 @@ class Report:
     def __init__(self) -> None:
         self.cleared: dict[str, int] = {}
         self.kept: dict[str, str] = {}
+        self.waits = SETTLE_WAITS
 
     def done(self, name: str, n: int) -> None:
         if n > 0:
@@ -281,12 +283,9 @@ def _commands(proc: Path = Path("/proc")) -> str:
 
 
 def _clear(run, parent: str, name: str, label: str, rep: Report, sleep) -> None:
-    for attempt in range(SETTLE_TRIES):
-        p = run(CLEAR_SH, parent, name)
-        if p.returncode != 5:
-            break
-        if attempt < SETTLE_TRIES - 1:
-            sleep(SETTLE_S)
+    while (p := run(CLEAR_SH, parent, name)).returncode == 5 and rep.waits:
+        rep.waits -= 1
+        sleep(SETTLE_S)
     if p.returncode == 0:
         rep.done(label, int(p.stdout.split()[-1]) * 1024)
     elif p.returncode == 5:
@@ -299,12 +298,12 @@ def _clear_caches(rep: Report, sleep) -> None:
     """Tool caches of the owner's account, then of every agent (their files belong to other users: as root)."""
     from .app_rename import app_data_dir
     running, user = _commands(), Path.home()
-    mine = {rel: f"{user}/{rel}/" in running for _, rel in CACHES}
     for label, rel in CACHES:
-        if mine[rel]:
+        if f"{user}/{rel}/" in running:
             rep.kept[label] = "in use"
         else:
-            _clear(_here, str((user / rel).parent), Path(rel).name, label, rep, sleep)
+            place = user.resolve() / rel
+            _clear(_here, str(place.parent), place.name, label, rep, sleep)
     base = app_data_dir()
     others = running.replace(f"{user}/", "")
     listed = _inside(HOMES_SH, base, *AGENT_HOMES)
@@ -357,7 +356,8 @@ def old_images(images: list[dict], used: set[str], named: str, now: float) -> li
     """Images that are an older version of one a container uses: from the same registry repository, used by no
     container, named in no recipe, and not fetched lately. Anything else (an image the owner built or pulled) stays."""
     def repos(i: dict) -> set[str]:
-        return {d.split("@", 1)[0] for d in i.get("RepoDigests") or []}
+        return {d.split("@", 1)[0] for d in i.get("RepoDigests") or []} \
+            | {t.split("@", 1)[0] if "@" in t else t.rpartition(":")[0] for t in i.get("RepoTags") or []}
 
     ours = {r for i in images if i["Id"] in used for r in repos(i) if "." in r.split("/", 1)[0]}
     out = []
@@ -365,7 +365,7 @@ def old_images(images: list[dict], used: set[str], named: str, now: float) -> li
         refs = [*(i.get("RepoTags") or []), *(i.get("RepoDigests") or [])]
         fetched = _epoch((i.get("Metadata") or {}).get("LastTagTime") or "")
         since, keep = (fetched, IMAGE_KEEP_S) if fetched > 0 else (_epoch(i.get("Created") or ""), IMAGE_KEEP_BUILT_S)
-        if (i["Id"] not in used and repos(i) and repos(i) <= ours and now - since >= keep
+        if (i["Id"] not in used and i.get("RepoDigests") and repos(i) <= ours and now - since >= keep
                 and not any(r.split("@", 1)[-1] in named for r in refs) and i["Id"] not in named):
             out.append(i)
     return out
@@ -499,8 +499,10 @@ def _check(c, now: float, force: bool, notify, sleep, log) -> dict:
     told = st.get("told", 0)
     while told and disk["percent"] < told - REARM:
         told = next((b for b in BANDS if b < told), 0)
-    pending = st.get("pending") if band > told else None      # a crossing the owner has not been told about yet
-    if band > told and (pending or {}).get("band") != band:
+    pending = st.get("pending")                               # a crossing the owner has not been told about yet
+    if pending and band <= told and not (pending["cleaned"] and now - pending["at"] < NOTICE_KEEP_S):
+        pending = None                                        # it passed by itself, or the news is old
+    if band > told and (not pending or pending["band"] < band):
         pending = {"band": band, "percent": disk["percent"], "at": now, "cleaned": False}
     st.update(told=told, pending=pending)
     last = st.get("cleaned_at", 0)

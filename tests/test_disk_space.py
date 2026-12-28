@@ -138,9 +138,9 @@ def test_a_notice_that_did_not_arrive_is_sent_again_without_clearing_again(box):
     box.percent, box.takes = 80, False
     box.check()
     later = put(box.user / ".cache/uv/new")
-    box.takes = True
+    box.takes, box.percent = True, 60                    # the clearing itself brought it down: still news
     box.check(NOW + 300)
-    assert len(box.sent) == 2 and later.exists()
+    assert len(box.sent) == 2 and later.exists() and box.sent[1][0] == "Your Wizard's disk was 80% full, now 60%"
     box.check(NOW + 600)
     assert len(box.sent) == 2
 
@@ -153,7 +153,7 @@ def test_a_cache_in_use_stays_and_is_named(box):
     box.check()
     assert not uv.exists() and agent.exists() and fresh.exists()
     assert "npm cache (in use)" in box.sent[0][1] and "agents' uv cache (in use)" in box.sent[0][1]
-    assert len(box.slept) == ds.SETTLE_TRIES - 1
+    assert len(box.slept) == ds.SETTLE_WAITS
 
 
 def test_a_link_an_agent_made_never_leads_the_clearing_elsewhere(box):
@@ -178,6 +178,15 @@ def test_while_the_box_is_busy_nothing_is_cleared_but_the_warning_still_comes(bo
     assert not cache.exists() and len(box.sent) == 1
 
 
+def test_a_spike_that_passes_while_the_box_is_busy_says_nothing(box):
+    box.percent = 80
+    with maintain._lease(box.home):
+        box.check()
+        box.percent = 60
+        box.check(NOW + 2 * ds.BUSY_WAIT_S)
+    assert box.sent == []
+
+
 def test_without_a_view_of_every_program_no_cache_is_called_unused(tmp_path):
     (tmp_path / "7").mkdir()
     (tmp_path / "7/cmdline").write_bytes(b"uvx\0tool")
@@ -193,7 +202,8 @@ def test_only_older_versions_of_an_apps_own_image_count_as_old():
         return {"Id": f"sha256:{n}", "RepoDigests": [f"{repo}@sha256:{n}d"], "Metadata": {"LastTagTime": tagged},
                 **more}
     rows = [image("used"), image("old"), image("named"), image("recent", tagged="2027-01-14T00:00:00Z"),
-            image("other", repo="ghcr.io/me/mine"), {**image("built"), "RepoDigests": []},
+            image("other", repo="ghcr.io/me/mine"),
+            image("tagged", RepoTags=["my-build:1"]), {**image("built"), "RepoDigests": []},
             image("nodate", tagged="0001-01-01T00:00:00Z", Created="2027-01-12T00:00:00Z")]
     assert [i["Id"] for i in ds.old_images(rows, {"sha256:used"}, "image: x@sha256:namedd", NOW)] == ["sha256:old"]
 
