@@ -454,7 +454,7 @@ def notice(band: int, before: int, disk: dict, rows: list[dict], cleaned: dict |
     if cleaned and cleaned["kept"]:
         parts.append("Not cleared: " + ", ".join(f"{r['name']} ({r['reason']})" for r in cleaned["kept"]) + ".")
     parts.append("Your own files were not touched.")
-    if now >= band:
+    if now >= min(BANDS):
         parts.append("Remove what you no longer need, or ask your Wizard to help you make room.")
     return title, " ".join(parts)
 
