@@ -415,20 +415,26 @@ def withdrawn_ids(rows=None, home: Path | None = None, fetch=_get, gh=None) -> l
         return []
 
 
-def is_on(tid: str, home: Path | None = None, pages: Pages | None = None, timeout: float = 10) -> bool:
-    """Whether the owner turned feature switch `tid` on, for box-side code gated on a switch (#400). Reads the same
-    look.json `tweaks` map as listing(); always False on For everyone (except an owner setting: wizard-ux#2665) and
-    whenever look.json can't be read. `timeout`: seconds for the Pages read; a caller on a hot path (updates.status)
-    passes a short one."""
+def state(tid: str, home: Path | None = None, pages: Pages | None = None, timeout: float = 10) -> bool | None:
+    """Whether the owner turned feature switch `tid` on; None when that can't be read right now (the Agent Service is
+    restarting), for code that must not take a failed read for "off". Always False on For everyone (except an owner
+    setting: wizard-ux#2665)."""
     try:
         if not ID.fullmatch(tid):
             return False
         if _channel(home) != "latest" and not owner_setting(tid, home, lambda u: _get(u, min(timeout, 8))):
             return False
         doc, _ = (pages or _pages(home, timeout)).get()
-        return _readable(doc) and _tweaks(doc).get(tid, {}).get("on") is True
+        return _tweaks(doc).get(tid, {}).get("on") is True if _readable(doc) else None
     except (SwitchError, OSError, ValueError):
-        return False
+        return None
+
+
+def is_on(tid: str, home: Path | None = None, pages: Pages | None = None, timeout: float = 10) -> bool:
+    """`state()` for box-side code gated on a switch (#400), where a failed read counts as off. Reads the same
+    look.json `tweaks` map as listing(). `timeout`: seconds for the Pages read; a caller on a hot path
+    (updates.status) passes a short one."""
+    return state(tid, home, pages, timeout) is True
 
 
 def set_switch(tid: str, on: bool, home: Path | None = None, fetch=_get, pages: Pages | None = None,

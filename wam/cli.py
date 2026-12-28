@@ -44,6 +44,8 @@ Wizard additions:
   wam maintain [run|setup|remove|history] [--os-security off|check|patch]
                                 nightly system maintenance: OS security patches for any Linux (check by default;
                                 patch installs fixes while quiet, never restarts or reboots), history in Health
+  wam disk space [--json] [--check]  how full the disk is and what uses it; --check clears caches and tells the owner now
+                                (by itself every few minutes while the switch wizard/disk-space is on, WAM#1887)
   wam alongside [--detect|--off] [--hermes-home DIR] [--shell-port N] [--share-history|--no-share-history]
                 [--share-sessions|--no-share-sessions]
                                 run next to this box's existing Hermes: it fills the agent spot (never migrated).
@@ -4504,8 +4506,12 @@ def main(argv: list[str] | None = None) -> int:
                     help="remount Hermes's session files in the Agent Service if Hermes replaced them (the timer)")
     dk = sub.add_parser("disk", help="disk encryption: status (read-only: encrypted, sealed to the security chip, "
                                      "recovery key); reseal (sudo, at the box, after a deliberate firmware or Secure "
-                                     "Boot change). wizard-os spec/DISK_ENCRYPTION.md")
-    dk.add_argument("action", choices=("status",)); dk.add_argument("--json", action="store_true")
+                                     "Boot change). wizard-os spec/DISK_ENCRYPTION.md. space: how full the "
+                                     "disk is and what uses it")
+    dk.add_argument("action", choices=("status", "space")); dk.add_argument("--json", action="store_true")
+    dk.add_argument("--check", action="store_true",
+                    help="space: clear caches and tell the owner now, as the box does by itself every few minutes "
+                         "while the switch wizard/disk-space is on")
     tsh = sub.add_parser("tailscale", help="the box's Tailscale against the minimum safe version (status, default), "
                                            "or update: the owner-safe package upgrade + restart (as administrator)")
     tsh.add_argument("action", nargs="?", choices=("status", "update"), default="status")
@@ -4564,6 +4570,9 @@ def main(argv: list[str] | None = None) -> int:
     rn.add_argument("--repo", metavar="OWNER/NAME", help="take the new release from this repo (the app moved to its own "
                                                          "repo); default: the old app's own source")
     args = ap.parse_args(argv)
+    if args.cmd == "disk" and args.action == "space":
+        from . import disk_space
+        return disk_space.command(Config(), args.check, args.json)
     if args.cmd == "disk":
         from . import disk
         res = disk.status(registry.home())
@@ -4895,6 +4904,8 @@ def main(argv: list[str] | None = None) -> int:
             store_routes.start_watch(c)
             from . import app_routes   # wizard-calendar#138: an app whose Serve route got lost opens again by itself
             app_routes.start_watch(c)
+            from . import disk_space   # WAM#1887: clear caches and warn the owner before the disk fills (switch)
+            disk_space.start_watch(c)
             srv = ThreadingHTTPServer((c.bind, c.port), Handler)
             print(f"wizard-app-manager API on http://{c.bind}:{c.port} (index {c.index})", flush=True)
             srv.serve_forever()
