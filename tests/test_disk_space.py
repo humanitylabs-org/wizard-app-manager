@@ -87,7 +87,7 @@ def test_past_the_threshold_caches_go_the_owners_files_stay_and_one_notice_names
     assert not [p for p in gone if p.exists()] and all(p.exists() for p in kept)
     (title, text, priority), = box.sent
     assert title == "Your Wizard's disk is filling up: 80%" and priority == "default"
-    for words in ("Files: holiday.mp4", "Messenger (app data)", "Your own files were not touched."):
+    for words in ("Files › holiday.mp4", "Messenger (app data)", "Your own files were not touched."):
         assert words in text
     assert {r["name"] for r in out["cleaned"]["cleared"]} == {
         "uv cache", "npm cache", "agents' uv cache", "agents' npm cache", "old browser metrics",

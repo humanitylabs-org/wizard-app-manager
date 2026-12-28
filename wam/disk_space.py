@@ -216,7 +216,7 @@ def folders(c, disk: dict, dev: int) -> list[dict]:
             elif kept:
                 add("Data kept from removed apps", n, "system")
         for rel, n in _du_runtipi(1, "/data/media", root / "media"):
-            add(f"Files: {rel}", n, "files")
+            add(f"Files › {rel}", n, "files")
         add("App update backups", sum(n for _, n in _du_runtipi(1, "/data/backups", root / "backups")), "system")
     if here(user):
         skip = {root.resolve(), home.resolve()}
@@ -225,7 +225,7 @@ def folders(c, disk: dict, dev: int) -> list[dict]:
         except OSError:
             own = []
         for path, n in _du(own):
-            add(f"Home folder: {Path(path).name}", n, "home")
+            add(f"Home folder › {Path(path).name}", n, "home")
         add("WizardOS itself", sum(n for _, n in _du([home])), "system")
     if here(Path("/var/lib/docker")):
         from .agent_link import _docker
