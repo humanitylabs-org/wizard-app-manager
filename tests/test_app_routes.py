@@ -79,11 +79,14 @@ def published(box):
 
 def test_a_lost_route_is_put_back_and_the_others_are_not_touched(published):
     before = dict(published.handlers())
+    files = [published.c.home / n for n in ("apps.json", "links.json")]
+    saved = [(f.read_bytes(), f.stat().st_mtime_ns) for f in files]
     del published.handlers()[CAL]
     said = []
     out = app_routes.heal(published.c, now=1000.0, log=said.append)
     assert published.handlers() == before
-    assert out == {"restored": [("wizard-calendar", 8796, CAL)], "missing": []}
+    assert [r[:3] for r in out["restored"]] == [("wizard-calendar", 8796, CAL)] and out["missing"] == []
+    assert [(f.read_bytes(), f.stat().st_mtime_ns) for f in files] == saved   # addresses aren't rewritten
     assert [a[4] for a in published.writes] == [f"--set-path={CAL}"]
     assert "wizard-calendar" in said[0] and "put back" in said[0]
 
@@ -96,6 +99,7 @@ def test_nothing_is_written_while_every_route_is_there(published):
 
 def test_every_address_the_wizard_opens_at_is_covered(published):
     published.cfg["TCP"]["443"] = {"HTTPS": True}
+    assert app_routes.heal(published.c, now=1.0) is None                 # a port the Wizard isn't served on
     published.handlers(443)["/"] = {"Proxy": "http://127.0.0.1:8796"}     # the phone's address, added later
     assert {r[:2] for r in app_routes.missing(published.c.home)} == {("wizard-calendar", 443), ("files", 443)}
     assert app_routes.heal(published.c, now=1.0)["missing"] == []
@@ -145,19 +149,77 @@ def test_the_shell_is_found_when_its_record_does_not_say_so(published):
     assert app_routes.heal(published.c, now=1.0)["missing"] == []
 
 
-@pytest.mark.parametrize("state", ["NeedsLogin", "Stopped", "unknown"])
-def test_signed_out_or_unreadable_tailscale_changes_nothing(published, state):
+@pytest.mark.parametrize("state", ["missing", "NeedsLogin", "Stopped"])
+def test_a_box_that_is_not_signed_in_has_nothing_to_repair(published, state):
     del published.handlers()[CAL]
     published.state = state
-    assert app_routes.heal(published.c, now=1.0) is None
-    assert published.writes == []
+    assert app_routes.heal(published.c, now=1.0) is None and published.writes == []
+    assert app_routes.doctor_row(published.c.home) is None
 
 
-def test_unreadable_serve_changes_nothing(published, monkeypatch):
+def test_unreadable_tailscale_changes_nothing_and_is_not_called_fine(published, monkeypatch):
+    del published.handlers()[CAL]
+    published.state = "unknown"
+    assert app_routes.heal(published.c, now=1.0) is None and published.writes == []
+    assert "not checked" in app_routes.doctor_row(published.c.home)[2]
+    published.state = "Running"
+
     def unreadable():
-        raise links.ServeUnavailable("no")
+        raise links.ServeUnavailable("tailscaled busy")
     monkeypatch.setattr(links, "serve_status", unreadable)
     assert app_routes.heal(published.c, now=1.0) is None and published.writes == []
+    assert "tailscaled busy" in app_routes.doctor_row(published.c.home)[2]
+
+
+def test_tailscale_going_away_halfway_is_never_reported_as_put_back(published, monkeypatch):
+    saved = (published.c.home / "links.json").read_bytes()
+    del published.handlers()[CAL], published.handlers()["/files/"]
+    real, said = links.serve_status, []
+
+    def gone_after_the_first_write():
+        if published.writes:
+            raise links.ServeUnavailable("could not read Tailscale Serve configuration")
+        return real()
+    monkeypatch.setattr(links, "serve_status", gone_after_the_first_write)
+    out = app_routes.heal(published.c, now=1.0, log=said.append)
+    assert out["restored"] == [] and {r.app for r in out["missing"]} == {"files", "wizard-calendar"}
+    assert len(published.writes) == 1 and not any("put back" in m for m in said)
+    assert (published.c.home / "links.json").read_bytes() == saved
+
+
+def test_the_wizard_itself_turned_off_in_serve_is_not_half_turned_on(published):
+    published.cfg.update(TCP={}, Web={})          # `tailscale serve reset`
+    assert app_routes.heal(published.c, now=1.0) is None and published.writes == []
+
+
+def test_a_shell_whose_own_link_was_never_saved_keeps_working(published):
+    """Its Serve write failed at install, so links.json has no shell and apps.json has its loopback page."""
+    links_file, apps_file = published.c.home / "links.json", published.c.home / "apps.json"
+    saved = json.loads(links_file.read_text())
+    saved["links"] = [link for link in saved["links"] if link["id"] != "wizard-ux"]
+    links_file.write_text(json.dumps(saved))
+    published.write_registry(published.c)
+    assert json.loads(apps_file.read_text())["apps"][0]["view"]["url"].startswith("http://127.0.0.1")
+    before = [links_file.read_bytes(), apps_file.read_bytes()]
+    del published.handlers()[CAL]
+    assert [r.app for r in app_routes.heal(published.c, now=1.0)["restored"]] == ["wizard-calendar"]
+    assert [links_file.read_bytes(), apps_file.read_bytes()] == before
+
+
+def test_an_owner_proof_app_goes_back_through_its_edge_or_not_at_all(published, monkeypatch):
+    from wam import owner_proof
+    apps_file = published.c.home / "apps.json"
+    reg = json.loads(apps_file.read_text())
+    reg["apps"][1]["owner_proof"] = {"version": 1}
+    apps_file.write_text(json.dumps(reg))
+    monkeypatch.setattr(owner_proof, "enabled", lambda home: True)
+    monkeypatch.setattr(owner_proof, "edge_target", lambda home, app_id: None)
+    del published.handlers()[CAL]
+    out = app_routes.heal(published.c, now=1.0)
+    assert published.writes == [] and "owner edge" in out["missing"][0].why
+    monkeypatch.setattr(owner_proof, "edge_target", lambda home, app_id: "unix:/x/cal.sock")
+    assert app_routes.heal(published.c, now=1000.0)["missing"] == []
+    assert published.handlers()[CAL] == {"Proxy": "unix:/x/cal.sock"}
 
 
 def test_a_refused_write_is_tried_again_with_growing_pauses_and_says_why(published):
@@ -168,7 +230,7 @@ def test_a_refused_write_is_tried_again_with_growing_pauses_and_says_why(publish
         if app_routes.heal(published.c, now=float(now), log=said.append):
             tried.append(now - 1000)
     assert tried[:5] == [0, 60, 180, 420, 900] and tried[-1] - tried[-2] == app_routes.RETRY_MAX_S
-    assert "still missing" in said[0] and "tailscaled busy" in said[0]
+    assert "no route" in said[0] and "tailscaled busy" in said[0]
     published.serve_fails = False
     assert app_routes.heal(published.c, now=9000.0)["missing"] == []
 
@@ -183,34 +245,17 @@ def test_a_pause_for_one_app_never_holds_back_another(published):
     assert {CAL, "/files/"} <= set(published.handlers())
 
 
-def test_a_repair_leaves_the_registry_and_the_links_as_they_were(published):
-    files = [published.c.home / n for n in ("apps.json", "links.json")]
-    before = [json.loads(f.read_text()) for f in files]
-    del published.handlers()[CAL]
-    app_routes.heal(published.c, now=1.0)
-    assert [json.loads(f.read_text()) for f in files] == before
-
-
-def test_an_app_installed_while_the_repair_waits_keeps_its_address(published, monkeypatch):
-    """The install holds the link lock; the repair must read the registry only once it has the lock."""
+def test_an_install_that_finishes_first_is_not_done_twice(published, monkeypatch):
+    """The install holds the link lock and puts the route back itself; the repair looks again once it has the lock."""
     from contextlib import contextmanager
-    real = links._publish_lock
+    lost = published.handlers().pop(CAL)
 
     @contextmanager
     def install_finishes_first(home):
-        monkeypatch.setattr(links, "_publish_lock", real)
-        reg = registry()
-        reg["apps"].append({**reg["apps"][1], "id": "contacts", "view": {"url": "http://127.0.0.1:8822/"}})
-        links.publish(reg, home, {"wizard-ux"})
-        (home / "apps.json").write_text(json.dumps(links.apply_to_registry(reg, home)))
-        del published.handlers()[CAL]
-        with real(home):
-            yield
-    del published.handlers()[CAL]
+        published.handlers()[CAL] = lost
+        yield
     monkeypatch.setattr(links, "_publish_lock", install_finishes_first)
-    assert app_routes.heal(published.c, now=1.0)["missing"] == []
-    saved = json.loads((published.c.home / "links.json").read_text())["links"]
-    assert {"contacts", "wizard-calendar", "files"} <= {link["id"] for link in saved}
+    assert app_routes.heal(published.c, now=1.0) is None and published.writes == []
 
 
 def test_a_running_backup_import_is_left_alone(published, tmp_path):
