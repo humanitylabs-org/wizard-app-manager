@@ -4904,6 +4904,8 @@ def main(argv: list[str] | None = None) -> int:
             store_routes.start_watch(c)
             from . import app_routes   # wizard-calendar#138: an app whose Serve route got lost opens again by itself
             app_routes.start_watch(c)
+            from . import tailnet_phones   # wizard-agent-service#1055: Settings > Devices lists the owner's phones
+            tailnet_phones.start_watch(c)
             from . import disk_space   # WAM#1887: clear caches and warn the owner before the disk fills (switch)
             disk_space.start_watch(c)
             srv = ThreadingHTTPServer((c.bind, c.port), Handler)
