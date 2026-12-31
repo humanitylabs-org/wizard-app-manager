@@ -31,6 +31,7 @@ else (a file that does not parse, a clash) is reported and left exactly as it wa
 from __future__ import annotations
 
 import contextlib
+import itertools
 import json
 import os
 import shutil
@@ -134,7 +135,8 @@ def _load(path: Path):
 
 
 def _rewrite(path: Path, doc: dict, stamp: str) -> dict:
-    """Keep the original beside it, then write `doc` (or move the whole file aside when nothing is left)."""
+    """Keep the original beside it, then write `doc` (or move the whole file aside when nothing is left). The comment
+    lines on top stay: some App Manager files are recognised by them (WHOLE_FILE_HEADERS)."""
     from .network import dump_yaml
     services = doc.get("services")
     if isinstance(services, dict):
@@ -146,8 +148,9 @@ def _rewrite(path: Path, doc: dict, stamp: str) -> dict:
         dst = _aside_name(path, stamp)
         _move(path, dst)
         return {"moved_aside": str(dst)}
+    head = "".join(itertools.takewhile(lambda line: line.startswith("#"), _read(path).splitlines(keepends=True)))
     kept = _keep_original(path, stamp)
-    _write(path, dump_yaml(doc))
+    _write(path, head + dump_yaml(doc))
     return {"rewritten": str(path), "original": str(kept)}
 
 

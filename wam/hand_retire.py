@@ -125,17 +125,23 @@ def _restart(c, rt, store: str, app_id: str) -> str | None:
     return f"it does not start ({res['error']})" if res.get("error") else None
 
 
-def _crash_loops(urn: str) -> bool:
-    """A container that lives a few seconds is often seen `running`: its restart count tells."""
+def _container_trouble(urn: str) -> str | None:
+    """What a container list alone hides: one that lives a few seconds is often seen `running` (its restart count
+    tells), and one that failed for good stays `exited` beside the others. A one-shot job that ended well is fine."""
     from .agent_link import _docker
+    run = {"capture_output": True, "text": True, "timeout": 30, "check": False}
     try:
-        ids = subprocess.run(_docker() + ["ps", "-aq", "--filter", f"label=runtipi.appurn={urn}"], capture_output=True,
-                             text=True, timeout=30).stdout.split()
-        out = subprocess.run(_docker() + ["inspect", "-f", "{{.RestartCount}}", *ids], capture_output=True, text=True,
-                             timeout=30).stdout.split() if ids else []
+        ids = subprocess.run([*_docker(), "ps", "-aq", "--filter", f"label=runtipi.appurn={urn}"], **run).stdout.split()
+        rows = subprocess.run([*_docker(), "inspect", "-f", "{{.RestartCount}} {{.State.Status}} {{.State.ExitCode}}",
+                               *ids], **run).stdout.splitlines() if ids else []
     except (OSError, subprocess.SubprocessError):
-        return False
-    return any(n.isdigit() and int(n) >= CRASHES for n in out)
+        return None
+    for restarts, state, code in (r.split() for r in rows if len(r.split()) == 3):
+        if int(restarts) >= CRASHES:
+            return "a container keeps restarting"
+        if state in ("exited", "dead") and code != "0":
+            return f"a container stopped with an error (exit code {code})"
+    return None
 
 
 def _unhealthy(c, rt, store: str, app_id: str, answered: bool | None) -> str | None:
@@ -144,8 +150,7 @@ def _unhealthy(c, rt, store: str, app_id: str, answered: bool | None) -> str | N
     urn = f"{app_id}:{store}"
     why = app_updates.verify(c, rt, urn, app_id, {"status": "running", "version": 0},
                              {"status": "running", "to": 0, "running": 1, "endpoint_ok": answered})
-    if not why and _crash_loops(urn):
-        why = "a container keeps restarting"
+    why = why or _container_trouble(urn)
     if not why and (status := ho._status(rt, urn)) != "running":
         why = f"it is {status or 'not readable'}"
     return why

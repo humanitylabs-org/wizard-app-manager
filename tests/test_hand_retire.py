@@ -36,7 +36,7 @@ class Box:
         monkeypatch.setattr(app_updates, "baseline", lambda *a: True)
         monkeypatch.setattr(app_updates, "verify", lambda c, rt, urn, app, res, before: None if self.up(app) else
                             "its health check fails (http://x)")
-        monkeypatch.setattr(hr, "_crash_loops", lambda urn: False)
+        monkeypatch.setattr(hr, "_container_trouble", lambda urn: None)
 
     def add(self, app, text, status="running"):
         p = ho.override_path(self.root, STORE, app)
@@ -253,3 +253,22 @@ def test_a_root_owned_user_config_is_changed_through_the_runtipi_container(box, 
     inner = "/data/user-config/wizardapps/tg-style/docker-compose.yml"
     assert ran[0] == ("cp", inner, inner + ".hand-S") and ran[1][:2] == ("write", inner) and b"runpy" not in ran[1][2]
     assert out["original"].endswith(".hand-S")
+
+
+def test_an_app_manager_file_with_a_hand_command_stays_recognised(box):
+    head = "# WAM private-provider internal bootstrap\n"
+    p = box.add("tg-style", head + "services:\n  tg-style:\n    command: x\n    networks: !override [private]\n")
+    assert box.run()[0]["retired"]
+    after = p.read_text()
+    assert after.startswith(head) and "command" not in after and "private" in after
+    assert box.run() == [] and p.read_text() == after
+
+
+@pytest.mark.parametrize("rows, trouble", [("0 running 0\n0 exited 0\n", None), ("3 running 0\n", "keeps restarting"),
+                                           ("0 running 0\n0 exited 1\n", "exit code 1")])
+def test_a_container_that_failed_beside_running_ones_counts(monkeypatch, rows, trouble):
+    from wam import agent_link
+    monkeypatch.setattr(agent_link, "_docker", lambda: ["docker"])
+    monkeypatch.setattr(hr.subprocess, "run", lambda argv, **k: SimpleNamespace(stdout="a b" if "ps" in argv else rows))
+    got = hr._container_trouble("x:wizardapps")
+    assert got is None if trouble is None else trouble in got
