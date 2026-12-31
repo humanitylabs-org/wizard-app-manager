@@ -516,7 +516,8 @@ def _helper_run(argv: list[str], what: str) -> str:
     """Run a throwaway container; its output, or SystemExit with Docker's reason."""
     import subprocess
     try:
-        r = subprocess.run(argv, capture_output=True, text=True, timeout=300)
+        # The output may name files, and a file name can be any bytes.
+        r = subprocess.run(argv, capture_output=True, text=True, errors="backslashreplace", timeout=300)
     except subprocess.TimeoutExpired:
         raise SystemExit(f"{what}: Docker did not finish within 5 minutes") from None
     if r.returncode:

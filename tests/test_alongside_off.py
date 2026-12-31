@@ -280,6 +280,22 @@ def test_a_real_error_still_fails_the_hand_over(tmp_path, files, outside):
     assert r.returncode == 1 and "No space left" in r.stderr
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root opens every folder")
+def test_a_folder_outside_the_namespace_that_cannot_be_opened_is_named_and_skipped(tmp_path, files):
+    (files / "a b").chmod(0)
+    try:
+        r, log = _hand_over(tmp_path, outside=True)
+    finally:
+        (files / "a b").chmod(0o755)
+    assert (r.returncode, r.stderr) == (0, "")
+    assert f"{files}/a b" in r.stdout.splitlines() and f"chgrp {files}/a b" not in log
+
+
+def test_a_file_name_that_is_not_utf8_does_not_stop_the_switch():
+    out = alongside._helper_run(["printf", r"/give/0/caf\351\n"], "x")
+    assert out == "/give/0/caf\\xe9\n"
+
+
 def test_files_of_another_host_user_are_named_and_do_not_stop_the_switch(box, monkeypatch, capsys):
     stub = alongside._helper_run
 
