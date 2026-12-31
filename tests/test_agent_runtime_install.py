@@ -215,6 +215,26 @@ def test_hand_installed_helper_and_alongside_boxes_are_left_alone(box, source):
     assert not bb.override_path(box["rt"], STORE, AS).exists()
 
 
+def test_a_kept_helper_says_how_to_change_to_wizardos_own(box, source):
+    # #1915: "left exactly as it is" gave the owner no next step. The printed move-aside commands must work as written.
+    p = ar.paths(box["home"], box["wiz"])
+    (p["units"] / f"{ar.UNIT}.d").mkdir(parents=True)
+    (p["units"] / ar.UNIT).write_text("[Service]\nExecStart=/usr/bin/python3 by-hand\n")
+    reason = _install(box)["reason"]
+    assert "WizardOS updates never change it" in reason and reason.endswith("&& wam agent-runtime")
+    steps = [s for s in reason.split(" && ") if s.startswith("mv ")]
+    assert len(steps) == 2
+    for step in steps:
+        subprocess.run(shlex.split(step), check=True)
+    assert (p["units"] / f"{ar.UNIT}.by-hand").read_text().endswith("by-hand\n")
+    assert _install(box)["state"] == "ready"
+
+
+def test_an_alongside_box_is_told_updates_bring_no_helper(box, source):
+    res = _install(box, alongside_box=True)
+    assert res["state"] == "skipped" and "install and change no helper here" in res["reason"] and "adb" in res["reason"]
+
+
 def test_skips_without_one_agent_service_or_when_switched_off(box, source, monkeypatch):
     assert ar.install(box["wiz"], box["rt"], [], STORE, home=box["home"], systemctl=box["sc"], reads_unix=lambda *a: True)["state"] == "skipped"
     monkeypatch.setenv("WIZARD_AGENT_RUNTIME", "0")

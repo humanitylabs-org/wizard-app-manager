@@ -36,6 +36,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import socket
 import time
@@ -316,6 +317,17 @@ def hand_installed(p: dict) -> bool:
         return True
 
 
+def kept_reason(p: dict) -> str:
+    """Why a hand-installed helper stays, and how its owner changes to WizardOS's own (#1915, #1917)."""
+    unit = p["units"] / UNIT
+    old = [unit, *(d for d in [unit.with_name(UNIT + ".d")] if d.is_dir())]   # a drop-in would override our unit too
+    away = " && ".join(f"mv {shlex.quote(str(f))} {shlex.quote(str(f) + '.by-hand')}" for f in old)
+    return (f"a hand-installed {UNIT} exists; left exactly as it is. WizardOS updates never change it, so newer tools "
+            "(the USB phone) may not work through it. To use WizardOS's own helper instead, first check no agent still "
+            f"needs the old one (its agents are not moved over), then: systemctl --user disable --now {UNIT} && {away} "
+            "&& wam agent-runtime")
+
+
 def agent_home(runtipi_root: Path, store: str) -> Path:
     """The containerised main agent's home on the host (its /opt/data), where it writes the files it sends."""
     return Path(runtipi_root) / "app-data" / store / AGENT_APP / "data"
@@ -452,13 +464,15 @@ def install(wizard_home: Path, runtipi_root: Path, app_ids, store: str = "wizard
     if os.environ.get("WIZARD_AGENT_RUNTIME", "").strip() == "0":
         return done("skipped", reason="WIZARD_AGENT_RUNTIME=0")
     if alongside_box:
-        return done("skipped", reason="alongside box: its Agent Service runs on the host and keeps its own runtime setup")
+        return done("skipped", reason=("alongside box: WizardOS updates install and change no helper here; one you installed yourself "
+                                       "stays as it is. Your agent runs on this box, so it can use the box's own tools "
+                                       "(adb for a USB phone) directly"))
     ids = sorted(app_ids)
     if len(ids) != 1:
         return done("skipped", reason=f"needs exactly one installed Agent Service app, found {ids or 'none'}")
     app_id = ids[0]
     if hand_installed(p):
-        return done("kept", app=app_id, reason=f"a hand-installed {UNIT} exists; left exactly as it is")
+        return done("kept", app=app_id, reason=kept_reason(p))
     ok = (reads_unix or service_reads_unix)(store, app_id)
     if not ok:
         # Never point an Agent Service at a socket it can't read: it would not start at all. Take back a block an
