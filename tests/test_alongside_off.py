@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from wam import alongside, alongside_off, claude_login, cli
+from wam import agent_runtime, alongside, alongside_off, claude_login, cli
 from wam.backup import dockercli
 
 AS, UX, CLAUDE, STORE = "wizard-agent-service", "wizard-ux", "wizard-claude", cli.STORE
@@ -101,7 +101,8 @@ def test_rootless_state_goes_back_to_the_recipe_user_between_stop_and_start(box)
     assert out["next"] == "wam bootstrap"
     receipt = json.loads((box.home / "release.json").read_text())
     assert receipt == {"release": "0.3.1", "mode": "fresh", "status": "pinned"}
-    assert alongside.load(box.home) is None and record(box) == {"apps": {}, "media": None, "agent_key": True}
+    assert alongside.load(box.home) is None and record(box) == {
+        "apps": {}, "media": None, "agent_key": True, "runtime": True}
 
 
 def test_rootful_hands_back_from_the_owners_own_uid_and_skips_uid_1000(box):
@@ -218,8 +219,68 @@ def test_the_agent_service_gets_the_container_agents_key(box, monkeypatch):
     assert cli.share_agent_key(box.c, box.rt) is True   # the next run still restarts the service on the new key
     assert box.rt.reqs == [("PATCH", f"/app-lifecycle/{AS}:{STORE}/update-config",
                             {"port": 8797, "WIZARD_HERMES_API_KEY": "container-key"})]
-    assert box.log == [("restart", AS)] and not (box.home / alongside_off.FILE).exists()
+    assert box.log == [("restart", AS)]
+    assert record(box) == {"apps": {}, "media": None, "agent_key": False, "runtime": True}
     assert cli.share_agent_key(box.c, box.rt) is False   # once: an owner's later key is his
+
+
+@pytest.fixture
+def runtime(box, monkeypatch):
+    """The switched box's next bootstrap step; `answers` is what each `wam agent-runtime` install gives."""
+    off(box)
+    calls, answers = [], []
+
+    def install(home, root, ids, store, alongside_box, apply, switched):
+        assert switched   # only here may a hand-installed helper be set aside
+        calls.append((list(ids), alongside_box, apply))
+        return dict(answers.pop(0))
+    monkeypatch.setattr(agent_runtime, "install", install)
+    lifecycle = cli.app_lifecycle
+    monkeypatch.setattr(cli, "app_lifecycle", lambda c, verb, urn: lifecycle(c, verb, urn.split(":")[0]))
+    box.log.clear()
+    return SimpleNamespace(calls=calls, answers=answers, run=lambda: cli.switched_agent_runtime(box.c, box.rt))
+
+
+def test_the_switch_installs_the_runtime_helper_once_and_restarts_the_service(box, runtime):
+    runtime.answers += [{"state": "ready", "app": AS, "override_changed": True}]
+    assert runtime.run()["restart"] == "recreated"
+    assert runtime.calls == [([AS], False, True)] and [v[0] for v in box.log] == ["restart"]
+    assert record(box) == {"apps": {}, "media": None, "agent_key": True, "runtime": False}
+    assert runtime.run() is None and len(runtime.calls) == 1   # later updates leave it to the installer's own step
+
+
+def test_a_helper_that_failed_is_tried_again_by_the_next_bootstrap(runtime, capsys):
+    runtime.answers += [{"state": "failed", "app": AS, "reason": "could not fetch"},
+                        {"state": "skipped", "app": AS, "reason": "could not be read"}, {"state": "ready", "app": AS}]
+    assert cli.runtime_failed(runtime.run()) and "could not fetch" in capsys.readouterr().err
+    assert runtime.run()["state"] == "skipped"
+    assert runtime.run()["state"] == "ready" and runtime.run() is None
+
+
+def test_a_service_that_did_not_restart_is_restarted_by_the_next_bootstrap(box, runtime, monkeypatch):
+    works = cli.app_lifecycle
+    monkeypatch.setattr(cli, "app_lifecycle", lambda *a: {"error": "restart did not finish"})
+    runtime.answers += [{"state": "ready", "app": AS, "override_changed": True}, {"state": "ready", "app": AS}]
+    assert cli.runtime_failed(runtime.run())
+    monkeypatch.setattr(cli, "app_lifecycle", works)
+    assert runtime.run()["restart"] == "recreated" and runtime.run() is None
+
+
+def test_a_hand_installed_helper_is_named_and_left_alone(box, runtime, capsys):
+    runtime.answers += [{"state": "kept", "app": AS, "reason": "a hand-installed helper exists"}]
+    assert runtime.run()["state"] == "kept" and box.log == []
+    assert "a hand-installed helper exists" in capsys.readouterr().err and runtime.run() is None
+
+
+def test_a_box_that_never_switched_gets_no_extra_runtime_step(box, monkeypatch):
+    monkeypatch.setattr(agent_runtime, "install", lambda *a, **k: pytest.fail("not this box"))
+    assert cli.switched_agent_runtime(box.c, box.rt) is None
+
+
+def test_bootstrap_exits_non_zero_when_the_switch_has_no_helper(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "bootstrap", lambda c: {"failed": {}, "agent_runtime": {"state": "failed", "reason": "x"}})
+    assert cli.main(["bootstrap"]) == 1
+    capsys.readouterr()
 
 
 @pytest.mark.parametrize("failed, code", [({}, 0), ({"files": "image pull denied"}, 1)])

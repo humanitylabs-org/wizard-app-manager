@@ -6,9 +6,11 @@ runs as its recipe's user again (1000:1000), which can't chmod files it doesn't 
 
 `begin` records what has to go back (<wizard home>/alongside-off.json) before the first change; `finish` stops each
 app, hands its folders to the recipe's user and starts it again; `sync_agent_key` gives the Agent Service the new
-container agent's API key. Each part leaves the record once done, so an interrupted switch, or one made while the App
-Manager was down, is completed by the next `wam bootstrap` or `wam app update`. A box switched off before this existed
-has no record: `stranded` recognises it by its Agent Service state still belonging to the owner.
+container agent's API key; `wam bootstrap` also installs the agent runtime helper, which alongside mode never had, so
+the Agent Service can make agents and reach a USB phone right after the switch (#1917). Each part leaves the record
+once done, so an interrupted switch, or one made while the App Manager was down, is completed by the next `wam
+bootstrap` or `wam app update`. A box switched off before this existed has no record: `stranded` recognises it by its
+Agent Service state still belonging to the owner.
 """
 from __future__ import annotations
 
@@ -75,7 +77,7 @@ def host_hermes(home: Path) -> str | None:
 def save(home: Path, rec: dict) -> None:
     """Write what is left; nothing left removes the record."""
     p = _path(home)
-    if not rec.get("apps") and not rec.get("media") and not rec.get("agent_key"):
+    if not rec.get("apps") and not rec.get("media") and not rec.get("agent_key") and not rec.get("runtime"):
         p.unlink(missing_ok=True)
         return
     tmp = p.with_suffix(".tmp")
@@ -138,7 +140,7 @@ def begin(home: Path, runtipi_root: Path, store: str, roles: dict[str, str]) -> 
     # The shell (UX) writes no data; it is listed so it restarts on the app network like the others.
     apps = {a: ({} if r == "shell" else _service_part(runtipi_root, store, a, uid)) for a, r in roles.items()}
     apps.update(_claude_apps(runtipi_root, store))
-    rec = {"apps": apps, "media": {"from": uid, "to": STOCK_USER}, "agent_key": True}
+    rec = {"apps": apps, "media": {"from": uid, "to": STOCK_USER}, "agent_key": True, "runtime": True}
     _path(home).unlink(missing_ok=True)
     tmp = _path(home).with_suffix(".tmp")
     tmp.write_text(json.dumps(rec, indent=2) + "\n")
@@ -167,7 +169,8 @@ def stranded(home: Path, runtipi_root: Path, store: str, roles: dict[str, str]) 
             apps[app_id] = part
     if not apps:
         return None
-    return {"apps": apps, "media": {"from": next(iter(apps.values()))["from"], "to": STOCK_USER}, "agent_key": True}
+    return {"apps": apps, "media": {"from": next(iter(apps.values()))["from"], "to": STOCK_USER}, "agent_key": True,
+            "runtime": True}
 
 
 def give(folders: list[Path], part: dict, images: list[str], what: str) -> list[str]:

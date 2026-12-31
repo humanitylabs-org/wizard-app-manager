@@ -230,6 +230,51 @@ def test_a_kept_helper_says_how_to_change_to_wizardos_own(box, source):
     assert _install(box)["state"] == "ready"
 
 
+def _by_hand(b):
+    """The reported box (#1917): an old helper on a port, its drop-in, and a token only the owner may read."""
+    p = ar.paths(b["home"], b["wiz"])
+    (p["units"] / f"{ar.UNIT}.d").mkdir(parents=True)
+    (p["units"] / f"{ar.UNIT}.d/x.conf").write_text("[Service]\n")
+    (p["units"] / ar.UNIT).write_text("[Service]\nExecStart=/usr/bin/python3 by-hand\n")
+    p["own"].mkdir(parents=True)
+    p["token"].write_text("a" * 64 + "\n")
+    p["token"].chmod(0o600)
+    return p
+
+
+def test_the_switch_sets_aside_a_hand_installed_helper_nobody_uses(box, source):
+    p = _by_hand(box)
+    (p["units"] / f"{ar.UNIT}.by-hand").write_text("older\n")
+    res = _install(box, switched=True, uses_helper=lambda store, app: False)
+    assert res["state"] == "ready" and ar.healthy(p) and ar.MARKER in (p["units"] / ar.UNIT).read_text()
+    assert ("disable", "--now", ar.UNIT) in box["sc"].calls
+    kept = [p["units"] / f"{ar.UNIT}.by-hand2", p["units"] / f"{ar.UNIT}.d.by-hand"]
+    assert res["set_aside"] == [str(k) for k in kept] and str(kept[0]) in ar.describe(res)
+    assert kept[0].read_text().endswith("by-hand\n") and (kept[1] / "x.conf").is_file()
+    assert (p["units"] / f"{ar.UNIT}.by-hand").read_text() == "older\n"
+    # The Agent Service runs as another user now: it must be able to read the token, and start again to do so.
+    assert stat.S_IMODE(p["token"].stat().st_mode) == 0o644 and res["token_replaced"] is True
+    assert p["token"].read_text() == "a" * 64 + "\n" and _install(box)["token_replaced"] is False
+
+
+@pytest.mark.parametrize("switched, uses, state", [
+    (True, True, "kept"), (False, False, "kept"), (True, None, "skipped")])   # None: can't tell, tried again
+def test_a_hand_installed_helper_in_use_or_outside_the_switch_is_kept(box, source, switched, uses, state):
+    p = _by_hand(box)
+    assert _install(box, switched=switched, uses_helper=lambda store, app: uses)["state"] == state
+    assert (p["units"] / ar.UNIT).read_text().endswith("by-hand\n") and box["sc"].calls == []
+
+
+@pytest.mark.parametrize("env, uses", [
+    ('["A=1"]', False), ('["WIZARD_AGENT_RUNTIME_URL="]', False), ('["WIZARD_AGENT_RUNTIME_URL=http://x"]', True),
+    ("", None)])
+def test_whether_the_service_names_a_helper_is_read_from_its_container(tmp_path, env, uses):
+    docker = tmp_path / "docker"
+    docker.write_text(f"#!/bin/sh\n[ -n '{env}' ] || exit 1\necho '{env}'\n")
+    docker.chmod(0o755)
+    assert ar.service_uses_helper(STORE, AS, [str(docker)]) is uses
+
+
 def test_an_alongside_box_is_told_updates_bring_no_helper(box, source):
     res = _install(box, alongside_box=True)
     assert res["state"] == "skipped" and "install and change no helper here" in res["reason"] and "adb" in res["reason"]

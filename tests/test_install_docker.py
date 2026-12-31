@@ -167,6 +167,20 @@ def test_failed_default_apps_are_reported_as_degraded(tmp_path):
     assert p.returncode == 3
 
 
+@pytest.mark.parametrize("state, notes", [
+    ("kept", ["agent runtime helper: a hand-installed helper stays"]), ("ready", [])])
+def test_a_hand_installed_runtime_helper_is_a_note_not_a_fault(tmp_path, state, notes):   # #1917
+    def helper(home):
+        (home / ".wizard-os").mkdir(parents=True, exist_ok=True)
+        (home / ".wizard-os/agent-runtime.json").write_text(
+            json.dumps({"state": state, "reason": "a hand-installed helper stays"}))
+    boot = json.dumps({"installed": [], "failed": {"browser": "timeout"}})
+    p, *_, outcome = sandbox(tmp_path, before=helper, BOOTSTRAP_OUT=boot, BOOTSTRAP_RC="1")
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert outcome["notes"] == notes and outcome["degraded"] == ["some default apps did not install: browser: timeout"]
+    assert ("Note: agent runtime helper: a hand-installed" in p.stdout) == bool(notes)
+
+
 def test_an_app_manager_that_never_answers_fails_the_install(tmp_path):
     p, home, root, calls, outcome = sandbox(tmp_path, HEALTH="down", WIZARD_HEALTH_TRIES="2")
     assert p.returncode == 1, p.stdout + p.stderr
