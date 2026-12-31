@@ -1,0 +1,16 @@
+{
+  "version": "0.3.1018",
+  "latest_since": "2026-12-31T23:04:11Z",
+  "promoted_at": "2026-12-31T23:43:13Z",
+  "upgrade_test": {
+    "from": "0.3.1017",
+    "to": "0.3.1018",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.1018.md"
+  },
+  "fast_track": {
+    "classification": "fix",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-app-manager#1940 Recommended fix: a box on an old Runtipi 4.10 base gets 4.12 and can move to stock Runtipi). Installed upgrade 0.3.1017 -> 0.3.1018 passed on a disposable KVM guest (public os.sh): 306 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-app-manager#1940 [fix] Recommended fix: a box on an old Runtipi 4.10 base gets 4.12 and can move to sto; wizard-app-manager#1941 [maintenance] Maintenance: mirror WizardOS 0.3.1014 onto latest (release train); wizard-app-manager#1942 [maintenance] Maintenance: mirror WizardOS 0.3.1015 onto latest (release train); wizard-app-manager#1943 [maintenance] Maintenance: mirror WizardOS 0.3.1016 onto latest (release train); wizard-app-manager#1944 [maintenance] Maintenance: mirror WizardOS 0.3.1017 onto latest (release train). Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
