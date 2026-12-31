@@ -510,8 +510,13 @@ def install(wizard_home: Path, runtipi_root: Path, app_ids, store: str = "wizard
         return done("skipped", reason=f"needs exactly one installed Agent Service app, found {ids or 'none'}")
     app_id = ids[0]
     by_hand = hand_installed(p)
-    if by_hand and not (switched and (uses_helper or service_uses_helper)(store, app_id) is False):
-        return done("kept", app=app_id, reason=kept_reason(p))
+    if by_hand:
+        uses = (uses_helper or service_uses_helper)(store, app_id) if switched else True
+        if uses is None:   # not "kept": that would end the switch, and the next bootstrap can tell
+            return done("skipped", app=app_id, reason="its Agent Service could not be read, so your hand-installed "
+                        "helper was left as it is; 'wam bootstrap' tries again")
+        if uses:
+            return done("kept", app=app_id, reason=kept_reason(p))
     ok = (reads_unix or service_reads_unix)(store, app_id)
     if not ok:
         # Never point an Agent Service at a socket it can't read: it would not start at all. Take back a block an

@@ -250,8 +250,10 @@ def test_the_switch_installs_the_runtime_helper_once_and_restarts_the_service(bo
 
 
 def test_a_helper_that_failed_is_tried_again_by_the_next_bootstrap(runtime, capsys):
-    runtime.answers += [{"state": "failed", "app": AS, "reason": "could not fetch"}, {"state": "ready", "app": AS}]
+    runtime.answers += [{"state": "failed", "app": AS, "reason": "could not fetch"},
+                        {"state": "skipped", "app": AS, "reason": "could not be read"}, {"state": "ready", "app": AS}]
     assert cli.runtime_failed(runtime.run()) and "could not fetch" in capsys.readouterr().err
+    assert runtime.run()["state"] == "skipped"
     assert runtime.run()["state"] == "ready" and runtime.run() is None
 
 

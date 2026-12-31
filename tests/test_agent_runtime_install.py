@@ -257,10 +257,11 @@ def test_the_switch_sets_aside_a_hand_installed_helper_nobody_uses(box, source):
     assert p["token"].read_text() == "a" * 64 + "\n" and _install(box)["token_replaced"] is False
 
 
-@pytest.mark.parametrize("switched, uses", [(True, True), (True, None), (False, False)])
-def test_a_hand_installed_helper_in_use_or_outside_the_switch_is_kept(box, source, switched, uses):
+@pytest.mark.parametrize("switched, uses, state", [
+    (True, True, "kept"), (False, False, "kept"), (True, None, "skipped")])   # None: can't tell, tried again
+def test_a_hand_installed_helper_in_use_or_outside_the_switch_is_kept(box, source, switched, uses, state):
     p = _by_hand(box)
-    assert _install(box, switched=switched, uses_helper=lambda store, app: uses)["state"] == "kept"
+    assert _install(box, switched=switched, uses_helper=lambda store, app: uses)["state"] == state
     assert (p["units"] / ar.UNIT).read_text().endswith("by-hand\n") and box["sc"].calls == []
 
 
