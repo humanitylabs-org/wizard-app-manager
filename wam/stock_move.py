@@ -40,6 +40,8 @@ import subprocess
 import time
 from pathlib import Path
 
+from . import runtipi_base
+
 STORE = "wizardapps"
 STATE = "stock-move.json"                 # in the Wizard home: the last move and what it saved
 SAVE_DIR = "state/wizard-stock-move"      # under the Runtipi root (mounted in the runtipi container): one folder per move
@@ -52,6 +54,11 @@ BUSY_MAX = 3600                           # a marker left by a killed run stops 
 
 class MoveRefused(RuntimeError):
     """The move would lose something; nothing was changed."""
+
+
+class MoveLater(MoveRefused):
+    """Refused only because the box still runs an older Hermes engine than the release being installed, and that
+    release's approved promotion moves it later in this same run: the installer asks again after that (#1918)."""
 
 
 # ------------------------------------------------------------------ the box (real one: through Docker)
@@ -139,12 +146,6 @@ def _tipi(folder: Path) -> int | None:
 
 
 STOCK_BASE = "v4.12."                      # the Runtipi release the stock store is generated and tried for
-
-
-def base_version(root: Path) -> str:
-    """The Runtipi release this box's runtipi-cli installed (TIPI_VERSION in Runtipi's .env)."""
-    m = re.search(r"^TIPI_VERSION=['\"]?([^'\"\s]+)", _read(Path(root) / ".env") or "", re.M)
-    return m.group(1) if m else ""
 
 
 def fork_box(root: Path) -> bool:
@@ -284,20 +285,36 @@ def strip_manager(path: Path, stamp: str | None = None) -> bool:
 
 # ------------------------------------------------------------------ to stock
 
-def check(root: Path, home: Path, box, url: str, stamp: str) -> tuple[dict, Path]:
+def _release_moves_hermes_to(commit: str) -> bool:
+    """The release being installed pins the engine at `commit` as an approved promotion (James's lock), so the
+    ordinary update step (`release_updates`) brings this box there. The move itself never does."""
+    from .hermes_promotion import promotion
+    from .release_pins import load
+    try:
+        doc = load()
+        pin = ((doc.get("default_apps") or {}).get("agent") or {}).get("commit")
+    except (ValueError, OSError, KeyError, TypeError, AttributeError):
+        return False
+    return bool(commit and pin == commit and promotion(doc))
+
+
+def check(root: Path, home: Path, box, url: str, stamp: str, base: str | None = None) -> tuple[dict, Path]:
     """Download the stock store into the Wizard home (the owner's own folder: Runtipi's repos folder can be
-    root-owned) and compare it with what is installed. Changes nothing on the box."""
-    base = base_version(root)
+    root-owned) and compare it with what is installed. Changes nothing on the box. `base`: the Runtipi release the
+    installer brings the box to before the move (wam/runtipi_base.py), when it isn't there yet."""
+    if not (base and runtipi_base.due(root, base)):
+        base = runtipi_base.installed(root)
     if not base.startswith(STOCK_BASE):
         raise MoveRefused(f"this box stays on the App Manager: its Runtipi base is {base or 'unknown'}, and the stock "
-                          f"Wizard store runs on Runtipi {STOCK_BASE} (update the box first)")
+                          f"Wizard store runs on Runtipi {STOCK_BASE}x (a WizardOS update brings an older base there)")
     clone = Path(home) / f"stock-move-store-{stamp}"
     clone_store(url, clone)
     p = plan(root, clone, installed(box), read=getattr(box, "read", None))
     why = refusal(p)
     if why:
+        later = not p["missing"] and _release_moves_hermes_to(_commit(clone / "apps" / HERMES))
         shutil.rmtree(clone, ignore_errors=True)
-        raise MoveRefused(f"this box stays on the App Manager: {why}")
+        raise (MoveLater if later else MoveRefused)(f"this box stays on the App Manager: {why}")
     return p, clone
 
 

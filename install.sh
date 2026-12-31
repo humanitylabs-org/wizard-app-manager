@@ -39,6 +39,7 @@ retry_curlrc() {
 # on that channel moves on this update (STOCK_BY=release), and one the release moved goes back once a release drops it.
 read -r STOCK STOCK_BY <<<"$(cd "$HERE" && python3 -c 'from wam import stock_runtipi as s; print(*s.installer_choice())' 2>/dev/null || echo 0)"
 STOCK="${STOCK:-0}"; STOCK_BY="${STOCK_BY:-}"
+STOCK_ASKED="${WIZARD_STOCK_RUNTIPI:-}"
 case "$STOCK_BY" in release) export WIZARD_STOCK_RUNTIPI="$STOCK" ;; esac
 [ "$STOCK_BY" != held ] || echo "note: this release moves For testers boxes to stock Runtipi; this box stays on the App Manager for now ($HOME/.wizard-os/stock-move-held.json says why) and tries again with the next release."
 # Moving an existing box (wizard-os#822, wam/stock_move.py): WIZARD_STOCK_RUNTIPI=1 on a box that runs the App Manager
@@ -75,6 +76,16 @@ else
   bash "$HERE/scripts/setup-private-access.sh"
 fi
 
+# The Runtipi release this run needs as its base, or nothing when the image doesn't say. runtipi-cli must be the Runtipi
+# the App Manager image is built on (wizard-app-manager#867): a 4.12 runtipi-cli signs its tokens with 4.12's CLI key,
+# which a 4.10-based App Manager rejects, so every stock `runtipi-cli app stop/start` answered 401 on boxes whose image
+# was older than the CLI. A Wizard image tag names its base (`v4.12.0-wizard.<n>-<sha>`; a release's digest-only image
+# is looked up in WIZARD_RELEASE_PINS). Stock: the Runtipi release itself, CLI and image alike.
+base_wanted() {
+  if [ -n "${WIZARD_RUNTIPI_VERSION:-}" ]; then echo "$WIZARD_RUNTIPI_VERSION"
+  elif [ "$STOCK" = 1 ]; then echo v4.12.0
+  else (cd "$HERE" && python3 -m wam.release_pins --runtipi-base "$IMAGE" 2>/dev/null) || true; fi
+}
 if [ ! -f "$RUNTIPI_ROOT/.env" ]; then
   echo "No install at $RUNTIPI_ROOT; installing the base (Runtipi) first, box-only"
   source "$HERE/scripts/ensure-base-docker.sh"
@@ -98,16 +109,8 @@ YML
   # latest one without a token (60 calls an hour per IP). When that limit is used up it gets nothing back, exits 1
   # after printing only "Installing runtipi..." and the whole install failed with no reason. With a version it never
   # calls the API; the download itself comes from github.com releases, which that limit does not cover.
-  # The base's runtipi-cli must be the Runtipi the App Manager image is built on (wizard-app-manager#867): a 4.12
-  # runtipi-cli signs its tokens with 4.12's CLI key, which a 4.10-based App Manager rejects, so every stock
-  # `runtipi-cli app stop/start` answered 401 on boxes whose image was older than the CLI. A Wizard image tag names
-  # its base (`v4.12.0-wizard.<n>-<sha>`; a release's digest-only image is looked up in WIZARD_RELEASE_PINS); the
-  # fallback is the base .github/workflows/image.yml builds today.
-  if [ "$STOCK" = 1 ]; then   # stock: the Runtipi release itself, CLI and image alike
-    RUNTIPI_BASE_VERSION="${WIZARD_RUNTIPI_VERSION:-v4.12.0}"
-  else
-    RUNTIPI_BASE_VERSION="${WIZARD_RUNTIPI_VERSION:-$(cd "$HERE" && python3 -m wam.release_pins --runtipi-base "$IMAGE" 2>/dev/null || true)}"
-  fi
+  # Which one: base_wanted above; the fallback is the base .github/workflows/image.yml builds today.
+  RUNTIPI_BASE_VERSION="$(base_wanted)"
   RUNTIPI_BASE_VERSION="${RUNTIPI_BASE_VERSION:-v4.12.0}"
   base_failed() {
     rm -rf "$ENVF" "$SETUP_DIR"
@@ -159,9 +162,16 @@ release_move_held() {
   (cd "$HERE" && "$PY" -c 'import sys; from wam import stock_runtipi as s; s.hold(reason=sys.argv[1])' "$1") || true
   STOCK=0; MOVE=""; export WIZARD_STOCK_RUNTIPI=0
 }
+# The stock store carries the engine at the release's pin, and a move never moves the engine. A box this release still
+# has to bring to that approved engine updates on the App Manager first and moves at the end of the same run (#1918).
+MOVE_LATER=""
 if [ "$MOVE" = to-stock ]; then
-  mv_err="$(mktemp)"
-  if ! (cd "$HERE" && "$PY" -m wam stock-move check >/dev/null 2>"$mv_err"); then
+  mv_err="$(mktemp)"; mv_rc=0
+  (cd "$HERE" && "$PY" -m wam stock-move check --base "$(base_wanted)" >/dev/null 2>"$mv_err") || mv_rc=$?
+  if [ "$mv_rc" = 3 ] && [ -z "${WIZARD_STOCK_AGAIN:-}" ]; then
+    echo "note: this box moves to stock Runtipi at the end of this run, after its approved Hermes update."
+    MOVE_LATER=1; STOCK=0; MOVE=""; export WIZARD_STOCK_RUNTIPI=0
+  elif [ "$mv_rc" != 0 ]; then
     cat "$mv_err" >&2
     if [ "$STOCK_BY" = release ]; then
       release_move_held "$(tail -n 3 "$mv_err" | tr '\n' ' ')"
@@ -173,6 +183,29 @@ if [ "$MOVE" = to-stock ]; then
     fi
   fi
   rm -f "$mv_err"
+fi
+# A box installed on an older Runtipi gets the base this run needs first (wizard-app-manager#1918, wam/runtipi_base.py):
+# runtipi-cli, docker-compose.yml, VERSION and .env, with its settings, apps and database kept. The containers follow
+# below. When it can't, its files are put back: a move to stock Runtipi waits, any other update goes on as before.
+BASE_NOTE=""
+KEEP=(--no-recreate)
+BASE_TO="$(base_wanted)"
+if [ -n "$BASE_TO" ]; then
+  base_err="$(mktemp)"
+  if base_out="$(cd "$HERE" && "$PY" -m wam runtipi-base "$BASE_TO" 2>"$base_err")"; then
+    case "$base_out" in *'"upgraded": true'*) KEEP=(); echo "Runtipi base updated to $BASE_TO (apps, data and settings kept)." ;; esac
+  else
+    BASE_NOTE="the Runtipi base could not be updated to $BASE_TO: $(tail -n 3 "$base_err" | tr '\n' ' ')"
+    if [ "$MOVE" = to-stock ] && [ "$STOCK_BY" = release ]; then
+      release_move_held "$BASE_NOTE"
+    elif [ "$MOVE" = to-stock ]; then
+      rm -f "$base_err"
+      echo "WizardOS install stopped before changing the box: $BASE_NOTE" >&2; exit 1
+    else
+      echo "note: $BASE_NOTE" >&2
+    fi
+  fi
+  rm -f "$base_err"
 fi
 # An existing sudo user who isn't in the docker group yet (Runtipi's setup installs Docker but doesn't add
 # the user) gets "permission denied" from plain `docker`. Use sudo for Docker then.
@@ -188,7 +221,7 @@ OVR="$RUNTIPI_ROOT/user-config/tipi-compose.yml"
 if [ "$MOVE" = to-stock ]; then
   # Saves what the way back needs, points `wizardapps` at the stock store and takes the App Manager image out of the
   # override; Runtipi's own image then replaces it below (app containers keep running). `finish` later does the apps.
-  (cd "$RUNTIPI_ROOT" && "${DOCKER[@]}" compose -p runtipi -f docker-compose.yml -f user-config/tipi-compose.yml up -d --no-recreate --wait runtipi-db runtipi-queue)
+  (cd "$RUNTIPI_ROOT" && "${DOCKER[@]}" compose -p runtipi -f docker-compose.yml -f user-config/tipi-compose.yml up -d "${KEEP[@]}" --wait runtipi-db runtipi-queue)
   if ! (cd "$HERE" && "$PY" -m wam stock-move to-stock); then
     if [ "$STOCK_BY" = release ]; then
       (cd "$HERE" && WIZARD_STOCK_RUNTIPI=0 "$PY" -m wam stock-move undo >/dev/null) || true   # idempotent
@@ -200,14 +233,14 @@ if [ "$MOVE" = to-stock ]; then
 fi
 if [ "$STOCK" = 1 ]; then
   [ -f "$OVR" ] || printf 'services: {}\n' > "$OVR"
-  (cd "$RUNTIPI_ROOT" && "${DOCKER[@]}" compose -p runtipi -f docker-compose.yml -f user-config/tipi-compose.yml up -d --no-recreate --wait runtipi-db runtipi-queue)
+  (cd "$RUNTIPI_ROOT" && "${DOCKER[@]}" compose -p runtipi -f docker-compose.yml -f user-config/tipi-compose.yml up -d "${KEEP[@]}" --wait runtipi-db runtipi-queue)
   RUNNING_APPS="$("${DOCKER[@]}" exec runtipi-db psql -U tipi -d tipi -Atc "SELECT app_name || ':' || app_store_slug FROM app WHERE status = 'running'" 2>/dev/null || true)"
   if [ "$MOVE" = to-stock ]; then
     "${DOCKER[@]}" ps -aq --filter label=com.docker.compose.project=runtipi --filter label=com.docker.compose.service=wizard-release-index \
       | xargs -r "${DOCKER[@]}" rm -f >/dev/null
     (cd "$RUNTIPI_ROOT" && "${DOCKER[@]}" compose -p runtipi -f docker-compose.yml -f user-config/tipi-compose.yml up -d --no-deps runtipi)
   fi
-  (cd "$RUNTIPI_ROOT" && "${DOCKER[@]}" compose -p runtipi -f docker-compose.yml -f user-config/tipi-compose.yml up -d --no-recreate --no-deps runtipi runtipi-reverse-proxy)
+  (cd "$RUNTIPI_ROOT" && "${DOCKER[@]}" compose -p runtipi -f docker-compose.yml -f user-config/tipi-compose.yml up -d "${KEEP[@]}" --no-deps runtipi runtipi-reverse-proxy)
   mkdir -p "$HOME/.wizard-os"
   (cd "$HERE" && "$PY" -c 'import sys; from wam import stock_runtipi as s; print("stock Runtipi: Wizard store", s.box_store_url()); s.write_marker(store=s.box_store_url(), by=s.marker_by(sys.argv[1]))' "$STOCK_BY")
 else
@@ -225,7 +258,7 @@ fi
 # wam#95: the runtime records (.env, database files, app records) can survive while the base containers are gone
 # (Docker reinstalled, containers removed). Start the database and queue from those records before anything talks to
 # them; --no-recreate leaves running ones exactly as they are, so a rerun on a healthy box changes nothing.
-(cd "$RUNTIPI_ROOT" && "${DOCKER[@]}" compose -p runtipi -f docker-compose.yml -f user-config/tipi-compose.yml up -d --no-recreate --wait runtipi-db runtipi-queue)
+(cd "$RUNTIPI_ROOT" && "${DOCKER[@]}" compose -p runtipi -f docker-compose.yml -f user-config/tipi-compose.yml up -d "${KEEP[@]}" --wait runtipi-db runtipi-queue)
 # Apps the owner left running, read before the App Manager starts: its status sync marks an app whose containers are
 # gone as stopped, which would lose that intent. `wam recover` restarts these; apps the owner stopped stay stopped.
 RUNNING_APPS="$("${DOCKER[@]}" exec runtipi-db psql -U tipi -d tipi -Atc "SELECT app_name || ':' || app_store_slug FROM app WHERE status = 'running'" 2>/dev/null || true)"
@@ -249,7 +282,7 @@ if [ -n "${WIZARD_RELEASE_PINS:-}" ]; then
 fi
 (cd "$RUNTIPI_ROOT" && "${DOCKER[@]}" compose -p runtipi -f docker-compose.yml -f user-config/tipi-compose.yml up -d "${RECREATE[@]}" --no-deps runtipi)
 # The reverse proxy answers the health check below; recreate it only when it is missing (wam#95).
-(cd "$RUNTIPI_ROOT" && "${DOCKER[@]}" compose -p runtipi -f docker-compose.yml -f user-config/tipi-compose.yml up -d --no-recreate --no-deps runtipi-reverse-proxy)
+(cd "$RUNTIPI_ROOT" && "${DOCKER[@]}" compose -p runtipi -f docker-compose.yml -f user-config/tipi-compose.yml up -d "${KEEP[@]}" --no-deps runtipi-reverse-proxy)
 fi
 
 # 2) wam command + box-only API service
@@ -302,6 +335,7 @@ FAILED=()
 DEGRADED=()
 NOTES=()      # worth knowing, nothing to repair: printed at the end and kept in the outcome record
 OUTCOME="$HOME/.wizard-os/install-outcome.json"
+[ -z "$BASE_NOTE" ] || NOTES+=("$BASE_NOTE")
 
 # Complete OS-owned skill, tooling and assets, never a private Hermes skill.
 "$HOME/.local/bin/wam" builder-bundle install || FAILED+=("could not install the stock Wizard builder bundle")
@@ -511,6 +545,19 @@ if [ "${WIZARD_MODE:-fresh}" = "alongside" ] && [ "$healthy" = 1 ]; then
   sd="$("$HOME/.local/bin/wam" store-data 2>/dev/null || true)"
   printf '%s' "$sd" | python3 -c 'import json,sys; sys.exit(json.load(sys.stdin).get("state") not in ("ready", "skipped"))' 2>/dev/null \
     || DEGRADED+=("the App Store data service could not be set up (wam store-data)")
+fi
+if [ -n "$MOVE_LATER" ]; then   # the engine is where the store has it now: run again, this time as the move
+  mv_err="$(mktemp)"
+  if [ ${#FAILED[@]} -eq 0 ] && (cd "$HERE" && "$PY" -m wam stock-move check >/dev/null 2>"$mv_err"); then
+    rm -f "$mv_err"
+    echo "This box is up to date on the App Manager; moving it to stock Runtipi now."
+    if [ -n "$STOCK_ASKED" ]; then export WIZARD_STOCK_RUNTIPI="$STOCK_ASKED"; else unset WIZARD_STOCK_RUNTIPI; fi
+    export WIZARD_STOCK_AGAIN=1
+    exec bash "$HERE/install.sh"
+  fi
+  mv_why="$(tail -n 3 "$mv_err" | tr '\n' ' ')"; rm -f "$mv_err"
+  if [ "$STOCK_BY" = release ]; then release_move_held "${mv_why:-this update did not finish}"
+  else DEGRADED+=("this box did not move to stock Runtipi: ${mv_why:-this update did not finish}"); fi
 fi
 PENDING=()
 # Before the deferred Hermes restart, Hermes has not loaded the link (or the API key the link added), so the checks

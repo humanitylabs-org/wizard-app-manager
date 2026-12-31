@@ -22,7 +22,7 @@ def sandbox(tmp_path, docker_access=True, before=None, **extra_env):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     for name in ("bash", "sh", "cat", "mkdir", "cp", "chmod", "rm", "date", "dirname", "seq", "grep", "cut", "sed",
-                 "mv", "mktemp", "find", "env"):
+                 "mv", "mktemp", "find", "env", "tail", "tr", "xargs"):
         (bin_dir / name).symlink_to(shutil.which(name))
     calls = tmp_path / "calls"
 
@@ -79,6 +79,15 @@ case "$*" in *setup.runtipi.io*)
   if [ "${3:-}" = bootstrap ]; then
     if [ -n "${BOOTSTRAP_OUT:-}" ]; then printf '%s\\n' "$BOOTSTRAP_OUT"; else echo '{"installed": [], "failed": {}}'; fi
     exit "${BOOTSTRAP_RC:-0}"
+  fi
+  if [ "${3:-} ${4:-}" = "stock-move check" ] && [ -n "${CHECK_RCS:-}" ]; then    # one exit code per call
+    n=$(grep -c "stock-move check" "$CALLS"); rc=$(echo "$CHECK_RCS" | cut -d" " -f"$n")
+    [ "$rc" = 0 ] || echo "the engine is behind" >&2
+    exit "$rc"
+  fi
+  if [ "${3:-}" = runtipi-base ]; then
+    [ -z "${BASE_ERR:-}" ] || { echo "$BASE_ERR" >&2; exit 2; }
+    printf '{\n  "upgraded": %s\n}\n' "${BASE_UPGRADED:-false}"
   fi
   if [ "${3:-}" = troubleshooter ]; then exit "${TROUBLESHOOTER_RC:-0}"; fi
   if [ "${3:-}" = recover ]; then
@@ -480,3 +489,87 @@ def test_runtipi_base_names_the_image_s_runtipi():
     assert runtipi_base("ghcr.io/x/wam@sha256:" + "b" * 64, doc) is None
     assert runtipi_base("ghcr.io/x/wam:latest", doc) is None
     assert runtipi_base("", None) is None
+
+
+BASE_IMAGE = "ghcr.io/humanitylabs-org/wizard-app-manager:v4.12.0-wizard.1610-8a32ed51"
+
+
+@pytest.mark.parametrize("upgraded", ["true", "false"])
+def test_an_update_brings_an_old_runtipi_base_along(tmp_path, upgraded):
+    """#1918: only a fresh install picked the base, so a box installed on Runtipi 4.10 kept it forever."""
+    p, home, root, calls, outcome = sandbox(tmp_path, WAM_IMAGE=BASE_IMAGE, BASE_UPGRADED=upgraded)
+    assert p.returncode == 0, p.stdout + p.stderr
+    log = calls.read_text().splitlines()
+    at = log.index("wam -m wam runtipi-base v4.12.0")
+    ups = [i for i, l in enumerate(log) if " up -d " in l]
+    assert at < ups[0]
+    # New base files: Compose recreates what they change. Otherwise running containers stay as they are.
+    assert [("--no-recreate" in log[i]) for i in (ups[0], ups[-1])] == [upgraded == "false"] * 2
+    assert ("Runtipi base updated to v4.12.0" in p.stdout) == (upgraded == "true")
+
+
+def test_an_update_goes_on_when_the_base_cannot_move(tmp_path):
+    p, home, root, calls, outcome = sandbox(tmp_path, WAM_IMAGE=BASE_IMAGE, BASE_ERR="docker version 27.5.1 is old")
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert outcome["status"] == "ok" and "docker version 27.5.1 is old" in json.dumps(outcome["notes"])
+
+
+def _fork(home):
+    (home / "runtipi/user-config/tipi-compose.yml").write_text(f"services:\n  runtipi:\n    image: {BASE_IMAGE}\n")
+
+
+def test_a_move_to_stock_gets_its_base_first(tmp_path):
+    p, home, root, calls, outcome = sandbox(tmp_path, before=_fork, WIZARD_STOCK_RUNTIPI="1", BASE_UPGRADED="true")
+    assert p.returncode == 0, p.stdout + p.stderr
+    log = calls.read_text().splitlines()
+    steps = [log.index("wam -m wam " + x) for x in ("stock-move check --base v4.12.0", "runtipi-base v4.12.0",
+                                                    "stock-move to-stock", "stock-move finish")]
+    assert steps == sorted(steps)
+
+
+def test_a_chosen_move_to_stock_stops_when_the_base_cannot_move(tmp_path):
+    p, home, root, calls, _ = sandbox(tmp_path, before=_fork, WIZARD_STOCK_RUNTIPI="1", BASE_ERR="no route to host")
+    assert p.returncode == 1 and "no route to host" in p.stderr
+    assert "to-stock" not in calls.read_text() and " up -d " not in calls.read_text()
+
+
+def test_a_release_move_waits_when_the_base_cannot_move(tmp_path):
+    pins = REPO / f"releases/{(REPO / 'releases/latest').read_text().strip()}.json"
+    assert "latest" in json.loads(pins.read_text())["stock_runtipi"]["channels"]
+    p, home, root, calls, _ = sandbox(tmp_path, before=_fork, WIZARD_RELEASE_PINS=str(pins), WIZARD_CHANNEL="latest",
+                                      WAM_IMAGE=BASE_IMAGE, BASE_ERR="no route to host")
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "no route to host" in json.loads((home / ".wizard-os/stock-move-held.json").read_text())["reason"]
+    assert "to-stock" not in calls.read_text()
+
+
+def _wam_steps(calls):
+    return [l.removeprefix("wam -m wam ") for l in calls.read_text().splitlines()
+            if l.startswith("wam -m wam ") and l.split()[3] in ("stock-move", "bootstrap", "runtipi-base")]
+
+
+@pytest.mark.parametrize("by", ["release", "owner"])
+def test_a_box_behind_on_its_engine_updates_first_and_moves_in_the_same_run(tmp_path, by):
+    """#1918: oscar-main ran the Hermes recipe before the release's. The move never moves the engine, so the ordinary
+    update brings it to the release's approved one, and only then the box moves."""
+    pins = REPO / f"releases/{(REPO / 'releases/latest').read_text().strip()}.json"
+    env = {"WIZARD_RELEASE_PINS": str(pins), "WIZARD_CHANNEL": "latest"} if by == "release" else {"WIZARD_STOCK_RUNTIPI": "1"}
+    p, home, root, calls, outcome = sandbox(tmp_path, before=_fork, WAM_IMAGE=BASE_IMAGE, CHECK_RCS="3 0 0", **env)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert _wam_steps(calls) == [
+        "stock-move check --base v4.12.0", "runtipi-base v4.12.0", "bootstrap", "stock-move check",
+        "stock-move check --base v4.12.0", "runtipi-base v4.12.0", "stock-move to-stock", "stock-move finish", "bootstrap"]
+    assert outcome["status"] == "ok" and not (home / ".wizard-os/stock-move-held.json").exists()
+    assert json.loads((home / ".wizard-os/stock-runtipi.json").read_text()).get("by") == (by if by == "release" else None)
+
+
+@pytest.mark.parametrize("by", ["release", "owner"])
+def test_a_box_whose_engine_stays_behind_is_updated_and_says_so(tmp_path, by):
+    pins = REPO / f"releases/{(REPO / 'releases/latest').read_text().strip()}.json"
+    env = {"WIZARD_RELEASE_PINS": str(pins), "WIZARD_CHANNEL": "latest"} if by == "release" else {"WIZARD_STOCK_RUNTIPI": "1"}
+    p, home, root, calls, outcome = sandbox(tmp_path, before=_fork, WAM_IMAGE=BASE_IMAGE, CHECK_RCS="3 3", **env)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert _wam_steps(calls)[-1] == "stock-move check" and "to-stock" not in calls.read_text()
+    said = json.loads((home / ".wizard-os/stock-move-held.json").read_text())["reason"] if by == "release" \
+        else "; ".join(outcome["degraded"])
+    assert "the engine is behind" in said
