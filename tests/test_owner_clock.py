@@ -36,6 +36,7 @@ def box(tmp_path, monkeypatch):
     b.set = lambda zone, **more: b.settings.write_text(json.dumps({"schema": 1, "clock": {"timezone": zone}, **more}))
     b.zones = lambda: {a: json.loads((f / oc.FILE).read_text())["time_zone"] for a, f in b.apps.items()}
     oc._given.clear()
+    oc._device.clear()
     return b
 
 
@@ -50,7 +51,9 @@ def test_every_app_and_wam_itself_follow_the_owners_zone(box):
     assert oc.share(box.c, NOW)
     assert box.zones() == {"wizard-calendar": BKK, "morning-report": BKK}
     assert (box.apps["morning-report"] / oc.FILE).stat().st_mode & 0o777 == 0o644
+    calls = box.calls
     assert not oc.share(box.c, NOW + 30)
+    assert box.calls == calls + 1                                  # it reads the settings and touches no app
     box.set(NYC, owner_clock={"source": "owner"})
     assert oc.share(box.c, NOW + 60)
     assert box.zones() == {"wizard-calendar": NYC, "morning-report": NYC}
@@ -97,6 +100,39 @@ def test_without_a_choice_the_devices_zone_counts_and_without_any_nothing_is_wri
     updates.set_timezone(NYC, box.home)
     assert oc.share(box.c, NOW + 30)
     assert json.loads(box.settings.read_text())["owner_clock"] == {"source": "device", "before": ""}
+    assert set(box.zones().values()) == {NYC}
+
+
+def test_a_device_abroad_is_followed_once_its_zone_has_settled(box):
+    def at(seconds):
+        oc.share(box.c, NOW + seconds)
+        return set(box.zones().values())
+    updates.set_timezone(BKK, box.home)
+    assert at(0) == {BKK}
+    assert updates.owner_zone(box.home) == (BKK, "device")          # so the shell keeps sending the device's zone
+    updates.set_timezone(NYC, box.home)
+    assert at(60) == {BKK}
+    updates.set_timezone(BKK, box.home)                              # the computer at home spoke in between
+    assert at(120) == {BKK}
+    updates.set_timezone(NYC, box.home)
+    assert at(180) == {BKK} and at(180 + oc.SETTLED_S) == {NYC}
+    assert updates.owner_zone(box.home) == (NYC, "device")
+    assert json.loads(box.settings.read_text())["owner_clock"] == {"source": "device", "before": BKK}
+
+
+def test_a_setting_saved_meanwhile_is_not_lost(box, monkeypatch):
+    box.set(BKK)
+    calendar_env(box, NYC)
+    real = RuntipiFiles.stat
+
+    def stat(self, p):
+        box.set(BKK, saved_meanwhile=1)
+        return real(self, p)
+    monkeypatch.setattr(RuntipiFiles, "stat", stat)
+    oc.share(box.c, NOW)
+    assert json.loads(box.settings.read_text())["saved_meanwhile"] == 1
+    monkeypatch.setattr(RuntipiFiles, "stat", real)
+    oc.share(box.c, NOW + 30)
     assert set(box.zones().values()) == {NYC}
 
 

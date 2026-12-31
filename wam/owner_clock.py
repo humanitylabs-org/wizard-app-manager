@@ -5,9 +5,9 @@ zone of its own (`CALENDAR_TIMEZONE`, only changeable by hand) and the Morning R
 gives every installed app `/wizard/owner-clock.json` ({"schema", "time_zone"}), in the folder each app already has
 mounted read-only, and keeps the same file in the Wizard home for `wam` itself and for scripts on this machine.
 
-A box whose owner never set a zone takes one over: the one set by hand for Calendar, else the one a device sent
-(updates.json). `owner_clock` in settings.json says which, and the zone before. A zone the owner set himself
-("owner") always stays.
+A box whose owner never set a zone takes one over: the one set by hand for Calendar, else the one his device sent
+(updates.json), which it keeps following when he travels. `owner_clock` in settings.json says which, and the zone
+before. A zone the owner set himself ("owner") always stays.
 """
 from __future__ import annotations
 
@@ -28,6 +28,9 @@ _PUT = ('new=$(cat); for d in "$@"; do [ -d "$d" ] && [ ! -L "$d" ] || continue;
         'printf "%s\\n" "$new" > "$t" && chmod 644 "$t" && mv -f "$t" "$f" || { rm -f "$t"; bad=1; }; done; '
         '[ -z "$bad" ]')
 
+SETTLED_S = 3600.0     # a device's next zone counts after an hour: a phone abroad and a computer at home take turns
+
+_device: dict[Path, tuple[str, float]] = {}   # Wizard home -> the zone its devices send now, since when
 _given: dict[Path, tuple[str, tuple, float]] = {}   # Wizard home -> zone, app folders, when
 
 
@@ -36,13 +39,26 @@ def valid(zone) -> str | None:
     return zone if _zone(zone) else None
 
 
-def saved(home: Path) -> str | None:
-    """The zone the watch last saved in the Wizard home."""
+def saved(home: Path) -> tuple[str, str] | None:
+    """The zone the watch last saved in the Wizard home, and whose word it is: "device", else "owner"."""
     try:
         doc = json.loads((Path(home) / FILE).read_text())
     except (OSError, ValueError):
         return None
-    return valid(doc.get("time_zone")) if isinstance(doc, dict) else None
+    zone = valid(doc.get("time_zone")) if isinstance(doc, dict) else None
+    return (zone, "device" if doc.get("source") == "device" else "owner") if zone else None
+
+
+def _device_zone(home: Path, zone: str | None, now: float) -> str | None:
+    """The zone the owner's device sent, when it should replace `zone` (at once when there is none)."""
+    from . import updates
+    sent = valid(updates._settings(home).get("timezone"))
+    if not sent or sent == zone:
+        _device.pop(home, None)
+        return None
+    if _device.get(home, ("", 0.0))[0] != sent:
+        _device[home] = (sent, now)
+    return sent if not zone or now - _device[home][1] >= SETTLED_S else None
 
 
 def _calendar_zone(root: Path) -> str | None:
@@ -68,9 +84,8 @@ def _service_files(c):
     return home / "settings.json", gateway_keys.RuntipiFiles(Path(c.runtipi_root))
 
 
-def owner_zone(c) -> str | None:
-    """The owner's zone now, taken over from Calendar or a device when he never set one himself."""
-    from . import updates
+def owner_zone(c, now: float) -> tuple[str | None, str]:
+    """The owner's zone now and who set it, taken over from Calendar or a device when he never set one himself."""
     path, files = _service_files(c)
     raw = files.read(path)
     read = json.loads(raw) if raw else {"schema": 1}
@@ -79,21 +94,22 @@ def owner_zone(c) -> str | None:
     doc: dict = read
     clock, by = (v if isinstance(v, dict) else {} for v in (doc.get("clock"), doc.get("owner_clock")))
     zone = valid(clock.get("timezone"))
-    if by.get("source") in ("owner", "calendar"):
-        return zone
+    was = str(by.get("source") or "")
+    if was in ("owner", "calendar"):
+        return zone, was
     found, source = _calendar_zone(Path(c.runtipi_root)), "calendar"
-    if not found and not zone:
-        found, source = valid(updates._settings(c.home).get("timezone")), "device"
+    if not found and (not zone or was == "device"):
+        found, source = _device_zone(Path(c.home), zone, now), "device"
     if not found:
-        return zone
+        return zone, was
     owner = files.stat(path) or files.stat(path.parent)
-    if owner is None:          # the Service has no home yet
-        return zone
+    if owner is None or files.read(path) != raw:          # no Service home yet, or it just saved something: next time
+        return zone, was
     # `before` lets a Service that starts only now still move the daily jobs of the earlier zone.
     doc |= {"clock": {**clock, "timezone": found}, "owner_clock": {"source": source, "before": zone or ""}}
     files.write(path, (json.dumps(doc, indent=1) + "\n").encode(), owner[0] if raw else 0o644, *owner[1:])
     print(f"time zone: {found} is now the whole Wizard's (from {source})", flush=True)
-    return found
+    return found, source
 
 
 def _folders(c) -> tuple[str, ...]:
@@ -113,7 +129,7 @@ def share(c, now: float | None = None) -> bool:
     with restore_lock.no_restore(getattr(c, "runtipi_root", None), wait=False) as free:
         if not free:   # a backup import is putting the apps' files back: next time
             return False
-        zone = owner_zone(c)
+        zone, source = owner_zone(c, now)
         if not zone:
             return False
         folders = _folders(c)
@@ -121,8 +137,8 @@ def share(c, now: float | None = None) -> bool:
         if before and before[:2] == (zone, folders) and 0 <= now - before[2] < REWRITE_S:
             return False
         doc = {"schema": SCHEMA, "time_zone": zone}
-        if saved(home) != zone:
-            disk_space._write(home / FILE, doc)
+        if saved(home) != (zone, "device" if source == "device" else "owner"):
+            disk_space._write(home / FILE, {**doc, "source": source})
         if folders:
             put = app_rename._sh(_PUT, *folders, stdin=json.dumps(doc).encode())
             app_rename._ok(put, "give the apps the time zone")
