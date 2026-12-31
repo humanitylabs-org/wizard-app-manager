@@ -6473,3 +6473,9 @@ Channel: on latest only.
 
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1975 (release train). `releases/stable` → 0.3.1018; `promotions/0.3.1018.json` sha256 `85166d4a29e311f377ec85c53793f82fb4286ccdd9d3a871a2830a59add45863`.
 Fast-tracked as **fix** after 0h 39m on For testers (2026-12-31T23:04:11Z → 2026-12-31T23:43:13Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1018.json`. Installed upgrade 0.3.1017 → 0.3.1018 passed: wizard-os docs/acceptance/promote-0.3.1018.md.
+
+## 0.3.1019 provenance
+
+Canonical: wizard-os releases/0.3.1019.json (release train). SHA256: `c6f8f2a0757128026a7e736c8f7a18d60fad55a9b9a520af1eafc613831ca7cd`.
+Latest 0.3.1018 with Wizard UX 2369d9dd -> 9143f658, Agent Service 69921e71 -> 48399ede. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3408 Recommended fix: the desktop AI usage meter keeps its height as the Apps rail expands. Stable stays 0.3.1018 until the installed upgrade test passes.
+Channel: on latest only.
