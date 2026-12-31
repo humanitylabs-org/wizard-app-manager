@@ -6462,3 +6462,9 @@ Channel: on latest only.
 
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1973 (release train). `releases/stable` → 0.3.1017; `promotions/0.3.1017.json` sha256 `f3f5731ee86d0aa88c0ab66f6b6bb5f002712e6d1ae2013bdeb4a1f49cd9c59f`.
 Fast-tracked as **feature** after 0h 42m on For testers (2026-12-31T22:14:29Z → 2026-12-31T22:56:55Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1017.json`. Installed upgrade 0.3.887 → 0.3.1017 passed: wizard-os docs/acceptance/promote-0.3.1017.md.
+
+## 0.3.1018 provenance
+
+Canonical: wizard-os releases/0.3.1018.json (release train). SHA256: `b2f3b2a75516a7a720fa282570800dac7fa8b417a6e51f162d713cc5022b1545`.
+Latest 0.3.1017 with App Manager b882b477 -> 3a6a63f6. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-app-manager#1940 Recommended fix: a box on an old Runtipi 4.10 base gets 4.12 and can move to stock Runtipi. Stable stays 0.3.1017 until the installed upgrade test passes.
+Channel: on latest only.
