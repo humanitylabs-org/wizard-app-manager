@@ -504,14 +504,25 @@ def _why(stderr: str) -> str:
     return why if len(why) <= 240 else "..." + why[-237:]   # the cause ("connection refused") ends the line
 
 
-def _helper_run(argv: list[str], what: str):
+# On rootless Docker container root has no rights over a file whose host owner OR group is outside the user namespace
+# (`sudo cp` leaves group root), so one such file failed a whole hand-over (#1916). A file the box's owner owns is
+# still container root's own, and an owner may set the group to one of its own: after that the chown works.
+# Put before a `chown -R` of the folder named in {0}; a file that stays out of reach is reported by that chown.
+GROUP_REPAIR = ('{{ find {0} -user 0 -group "$(cat /proc/sys/kernel/overflowgid)" -exec chgrp -h 0 {{}} + 2>/dev/null'
+                ' || :; }} && ')
+
+
+def _helper_run(argv: list[str], what: str) -> str:
+    """Run a throwaway container; its output, or SystemExit with Docker's reason."""
     import subprocess
     try:
-        r = subprocess.run(argv, capture_output=True, text=True, timeout=300)
+        # The output may name files, and a file name can be any bytes.
+        r = subprocess.run(argv, capture_output=True, text=True, errors="backslashreplace", timeout=300)
     except subprocess.TimeoutExpired:
         raise SystemExit(f"{what}: Docker did not finish within 5 minutes") from None
     if r.returncode:
         raise SystemExit(f"{what}: {_why(r.stderr)}")
+    return r.stdout
 
 
 def adopt_state(runtipi_root: Path, store: str, app_id: str, image: str, rootless: bool | None = None,
@@ -532,7 +543,7 @@ def adopt_state(runtipi_root: Path, store: str, app_id: str, image: str, rootles
     use = local_image(["docker"], images) or image
     _helper_run(["docker", "run", "--rm", "--pull", "missing", "--network", "none", "--user", "0:0",
                  "--entrypoint", "sh", "-v", f"{data}:/state", use, "-c",
-                 "chown -R 0:1000 /state && chmod -R g+rwX /state"],
+                 GROUP_REPAIR.format("/state") + "chown -R 0:1000 /state && chmod -R g+rwX /state"],
                 f"could not hand {app_id}'s saved state to the owner")
     return True
 
@@ -563,7 +574,8 @@ def adopt_media(runtipi_root: Path, image: str, user: str, fallbacks: tuple | li
                         "--entrypoint", "sh", "-v", f"{media}:/media", use, "-c",
                         "mkdir -p /media/Inbox /media/.wizard-uploads"
                         " && chgrp 1000 /media && chmod g+rwx /media"
-                        f" && chown -R {user} /media/Inbox /media/.wizard-uploads"
+                        f" && {GROUP_REPAIR.format('/media/Inbox /media/.wizard-uploads')}"
+                        f"chown -R {user} /media/Inbox /media/.wizard-uploads"
                         " && chmod -R u+rwX,g+rwX /media/Inbox /media/.wizard-uploads"],
                 "could not give the Agent Service its attachment folders")
     return True
