@@ -26,8 +26,10 @@ curl -fsSL https://aiwizards.com/os.sh | WIZARD_STOCK_RUNTIPI=0 bash   # stock R
 ```
 
 To stock (`wam stock-move check`, `to-stock`, `finish`; the installer runs them):
-- Checked first, nothing changed when refused: the box's Runtipi base must be 4.12, every installed Wizard app must be
-  in the stock store, and hermes-agent must be at the commit the box runs (a move never moves the Hermes engine).
+- A box on an older Runtipi base gets 4.12 first, in the same run (see "The Runtipi base" below).
+- Checked first, nothing changed when refused: the box's Runtipi base must be 4.12 or get there, every installed
+  Wizard app must be in the stock store, and hermes-agent must be at the commit the box runs (a move never moves the
+  Hermes engine).
 - Saves every app folder (`<runtipi>/state/wizard-stock-move/<stamp>/apps`), the fork's store folder
   (`.../<stamp>/repo`), the image override (`tipi-compose.yml.fork-<stamp>`) and each app's version
   (`~/.wizard-os/stock-move.json`).
@@ -50,6 +52,18 @@ Back (`wam stock-move to-fork`, `settle`):
   Manager image back and the restored apps restart.
 - A box installed stock from the start has nothing saved: its apps keep the stock folders.
 
+## The Runtipi base of an existing box (`wam/runtipi_base.py`, #1918)
+
+Every installer run (stock or App Manager) brings a box whose Runtipi base (`TIPI_VERSION` in `<runtipi>/.env`) is older
+than the Runtipi it is about to run to that release, in place: 4.10.2 becomes 4.12.0. `wam runtipi-base <vX.Y.Z>`
+downloads that release's `runtipi-cli` and runs its `prepare`, which rewrites `docker-compose.yml`, `VERSION` and `.env`
+with every setting kept; the installer then recreates the `runtipi` container as on every update. Apps, app-data,
+user-config and the database stay. It runs as the owner, also on rootless Docker, and never moves a base back.
+
+The old files are kept in `~/.wizard-os/runtipi-base/<version>-<stamp>/`. When a step fails (no download, Docker older
+than 28, another Postgres major) they are put back: a move the owner asked for stops with the reason, one a release
+asked for is held for that release, and any other update goes on with a note.
+
 ## Shipping it on a channel (the release setting)
 
 A WizardOS release moves boxes by itself when its `releases/<v>.json` carries
@@ -66,7 +80,7 @@ A WizardOS release moves boxes by itself when its `releases/<v>.json` carries
 - The owner's choice always wins: `WIZARD_STOCK_RUNTIPI=1|0` on the installer, and a box moved by hand (no
   `by: release`) is never moved back by a release. An unpinned run (`WAM_REF`) has no release, so nothing moves.
 - A move the release asked for never stops the update: when the box can't move (an installed app missing from the
-  stock store, a base that isn't 4.12, the Hermes engine would change) or the move fails and is undone, the box
+  stock store, a base that can't be brought to 4.12, the Hermes engine would change) or the move fails and is undone, the box
   updates on the App Manager as before, `~/.wizard-os/stock-move-held.json` says why, and it tries again with the
   next release.
 

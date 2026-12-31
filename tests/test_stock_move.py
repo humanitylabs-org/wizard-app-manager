@@ -207,6 +207,9 @@ def test_only_a_4_12_runtipi_base_moves(box):
     (root / ".env").write_text("TIPI_VERSION=v4.10.2\n")
     with pytest.raises(sm.MoveRefused, match="v4.10.2"):
         sm.to_stock(root, home, fb, URL, stamp="S4")
+    # The installer checks first and then brings the base to 4.12 (wam/runtipi_base.py, #1918).
+    p, clone = sm.check(root, home, fb, URL, "S4", base="v4.12.0")
+    assert p["ok"] and clone.is_dir()
 
 
 def test_a_box_installed_stock_goes_back_without_a_saved_copy(box):

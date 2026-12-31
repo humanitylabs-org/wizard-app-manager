@@ -1676,7 +1676,7 @@ def agent_runtime_cmd(c: Config, args) -> int:
     return 1 if runtime_failed(res) else 0
 
 
-def stock_move_cmd(c: Config, step: str) -> int:
+def stock_move_cmd(c: Config, step: str, base: str | None = None) -> int:
     """`wam stock-move <step>` (wizard-os#822): the installer's steps to move an existing box between the App Manager
     and stock Runtipi (wam/stock_move.py). Prints JSON; a refused move exits 2 with the reason and changes nothing."""
     from . import stock_move as sm, stock_runtipi
@@ -1685,7 +1685,7 @@ def stock_move_cmd(c: Config, step: str) -> int:
     try:
         if step == "check":
             stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-            p, clone = sm.check(c.runtipi_root, c.home, box, stock_runtipi.store_url(), stamp)
+            p, clone = sm.check(c.runtipi_root, c.home, box, stock_runtipi.store_url(), stamp, base=base)
             shutil.rmtree(clone, ignore_errors=True)
             res = p
         elif step == "to-stock":
@@ -4486,6 +4486,10 @@ def main(argv: list[str] | None = None) -> int:
     sm = sub.add_parser("stock-move", help="move this box between the App Manager and stock Runtipi (wizard-os#822; "
                         "the installer runs it)")
     sm.add_argument("step", choices=["check", "to-stock", "finish", "undo", "to-fork", "settle"])
+    sm.add_argument("--base", help="check: the Runtipi release the installer brings this box to first (#1918)")
+    rb = sub.add_parser("runtipi-base", help="bring an older Runtipi base (runtipi-cli and its files) to this release; "
+                        "the installer runs it, then recreates the runtipi container (#1918)")
+    rb.add_argument("version", help="vX.Y.Z")
     ho = sub.add_parser("hand-overrides", help="retire known hand overrides, list every other one (#1582)")
     ho.add_argument("--dry-run", action="store_true")
     ss = sub.add_parser("shell-split", help="move this box from the wizard-shell bundle to the split Agent Service + shell")
@@ -4807,7 +4811,14 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "recover":
             print(json.dumps(recover(c, args.running), indent=2))
         elif args.cmd == "stock-move":
-            return stock_move_cmd(c, args.step)
+            return stock_move_cmd(c, args.step, base=args.base)
+        elif args.cmd == "runtipi-base":
+            from . import runtipi_base
+            try:
+                print(json.dumps(runtipi_base.upgrade(c.runtipi_root, c.home, args.version), indent=2))
+            except runtipi_base.BaseRefused as e:
+                print(str(e), file=sys.stderr)
+                return 2
         elif args.cmd == "runtipi-start":
             from . import runtipi_up
             res = runtipi_up.start(c.home, c.runtipi_root)

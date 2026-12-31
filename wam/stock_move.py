@@ -40,6 +40,8 @@ import subprocess
 import time
 from pathlib import Path
 
+from . import runtipi_base
+
 STORE = "wizardapps"
 STATE = "stock-move.json"                 # in the Wizard home: the last move and what it saved
 SAVE_DIR = "state/wizard-stock-move"      # under the Runtipi root (mounted in the runtipi container): one folder per move
@@ -139,12 +141,6 @@ def _tipi(folder: Path) -> int | None:
 
 
 STOCK_BASE = "v4.12."                      # the Runtipi release the stock store is generated and tried for
-
-
-def base_version(root: Path) -> str:
-    """The Runtipi release this box's runtipi-cli installed (TIPI_VERSION in Runtipi's .env)."""
-    m = re.search(r"^TIPI_VERSION=['\"]?([^'\"\s]+)", _read(Path(root) / ".env") or "", re.M)
-    return m.group(1) if m else ""
 
 
 def fork_box(root: Path) -> bool:
@@ -284,13 +280,15 @@ def strip_manager(path: Path, stamp: str | None = None) -> bool:
 
 # ------------------------------------------------------------------ to stock
 
-def check(root: Path, home: Path, box, url: str, stamp: str) -> tuple[dict, Path]:
+def check(root: Path, home: Path, box, url: str, stamp: str, base: str | None = None) -> tuple[dict, Path]:
     """Download the stock store into the Wizard home (the owner's own folder: Runtipi's repos folder can be
-    root-owned) and compare it with what is installed. Changes nothing on the box."""
-    base = base_version(root)
+    root-owned) and compare it with what is installed. Changes nothing on the box. `base`: the Runtipi release the
+    installer brings the box to before the move (wam/runtipi_base.py), when it isn't there yet."""
+    if not (base and runtipi_base.due(root, base)):
+        base = runtipi_base.installed(root)
     if not base.startswith(STOCK_BASE):
         raise MoveRefused(f"this box stays on the App Manager: its Runtipi base is {base or 'unknown'}, and the stock "
-                          f"Wizard store runs on Runtipi {STOCK_BASE} (update the box first)")
+                          f"Wizard store runs on Runtipi {STOCK_BASE}x (a WizardOS update brings an older base there)")
     clone = Path(home) / f"stock-move-store-{stamp}"
     clone_store(url, clone)
     p = plan(root, clone, installed(box), read=getattr(box, "read", None))
