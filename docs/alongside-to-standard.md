@@ -5,7 +5,7 @@ agent is the `hermes-agent` app in a container. The host Hermes' files are never
 
 ```sh
 wam alongside --off                  # 1. apps get their data back under their own user and restart
-wam bootstrap                        # 2. installs the container main agent (exits 1 when any app failed)
+wam bootstrap                        # 2. installs the main agent and the runtime helper (exits 1 if any failed)
 wam backup move-agent --yes          # 3. history, memory and schedules move into it; jobs stay paused
 wizard unlink                        # 4. the host Hermes lets go of the apps
 hermes gateway stop                  #    and stays off, also after a reboot
@@ -45,6 +45,9 @@ finishes it, for example when the App Manager was down or a disk was full. A box
 such file: it is recognised by its Agent Service state still belonging to the owner, and repaired the same way.
 
 `wam bootstrap` then saves the container agent's API key in the Agent Service, which until then holds the host Hermes'.
+It also installs the release's agent runtime helper and connects the Agent Service to it, so making agents and the USB
+phone work right away (#1917). A `wizard-agent-runtime.service` you installed by hand is left as it is: bootstrap and
+the installer then say so, with the commands that change to WizardOS's own.
 
 A backup made alongside holds the Agent Service's data as the owner's. `wam backup import` hands it to the recipe's user
 when the box it restores onto is a standard one.

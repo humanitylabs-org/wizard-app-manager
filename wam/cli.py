@@ -1486,6 +1486,27 @@ def share_agent_key(c: Config, rt: Runtipi) -> bool:
     return True
 
 
+def switched_agent_runtime(c: Config, rt: Runtipi) -> dict | None:
+    """After alongside mode (#1917): the agent runtime helper, which alongside boxes never get from WizardOS. Without it
+    a switched box could make no agents and reach no USB phone until the next update. None: no switch to finish."""
+    from . import alongside_off
+    from . import agent_runtime as ar
+    rec = alongside_off.load(c.home) if getattr(c, "home", None) else None
+    if not rec or not rec.get("runtime"):
+        return None
+    try:
+        res = install_agent_runtime(c, rt)
+        if res["state"] == "ready" and rec["runtime"] == "restart" and "restart" not in res:   # an earlier one failed
+            res["restart"] = recreate_apps(c, rt, [res["app"]])[res["app"]]
+    except (SystemExit, RuntimeError, RuntipiError, OSError, subprocess.SubprocessError) as e:
+        res = {"state": "failed", "reason": str(e)[:300]}
+    if res["state"] in ("ready", "kept"):
+        alongside_off.save(c.home, {**rec, "runtime": "restart" if runtime_failed(res) else False})
+    if res["state"] != "ready" or runtime_failed(res):
+        print(f"note: {ar.describe(res)}", file=sys.stderr)
+    return res
+
+
 def alongside_backup_room(c: Config) -> dict | None:
     """With nightly backups on, the work space the next one needs now that the host Hermes is the main agent, in
     plain words (#960): a host Hermes too big for this disk is left out of the backup, never the whole backup."""
@@ -1625,21 +1646,32 @@ def private_first_cmd(c: Config, args) -> int:
     return 1 if any(str(v).startswith("error") for v in (res.get("restart") or {}).values()) else 0
 
 
+def install_agent_runtime(c: Config, rt: Runtipi | None, apply: bool = True, restart: bool = True) -> dict:
+    """Install or update the host agent runtime helper, wire the fresh-mode Agent Service to it through a Unix socket,
+    and restart the Agent Service when its settings changed (wizard-agent-service#582)."""
+    from . import agent_runtime as ar
+    ids = [a for a, r in _alongside_apps(c, rt).items() if r in ar.ROLES]
+    res = ar.install(c.home, c.runtipi_root, ids, STORE, alongside_box=bool(alongside.load(c.home)), apply=apply)
+    if (res.get("override_changed") or res.get("token_replaced")) and restart:
+        res["restart"] = (recreate_apps(c, rt, [res["app"]]).get(res["app"]) if rt is not None
+                          else "error: the App Manager could not reach Runtipi; restart this app")
+    return res
+
+
+def runtime_failed(res: dict) -> bool:
+    return res.get("state") == "failed" or str(res.get("restart") or "").startswith("error")
+
+
 def agent_runtime_cmd(c: Config, args) -> int:
-    """`wam agent-runtime` (wizard-agent-service#582): install or update the host agent runtime helper, wire the
-    fresh-mode Agent Service to it through a Unix socket, and restart the Agent Service when its settings changed."""
+    """`wam agent-runtime`."""
     from . import agent_runtime as ar
     try:
         rt = c.runtipi()
     except (RuntipiError, OSError):
         rt = None
-    ids = [a for a, r in _alongside_apps(c, rt).items() if r in ar.ROLES]
-    res = ar.install(c.home, c.runtipi_root, ids, STORE, alongside_box=bool(alongside.load(c.home)), apply=not args.dry_run)
-    if (res.get("override_changed") or res.get("token_replaced")) and not args.no_restart:
-        res["restart"] = (recreate_apps(c, rt, [res["app"]]).get(res["app"]) if rt is not None
-                          else "error: the App Manager could not reach Runtipi; restart this app")
+    res = install_agent_runtime(c, rt, apply=not args.dry_run, restart=not args.no_restart)
     print(json.dumps(res, indent=2) if args.json else ar.describe(res))
-    return 1 if res["state"] == "failed" or str(res.get("restart") or "").startswith("error") else 0
+    return 1 if runtime_failed(res) else 0
 
 
 def stock_move_cmd(c: Config, step: str) -> int:
@@ -2080,6 +2112,7 @@ def _bootstrap(c: Config) -> dict:
     for app_id, why in ((left or {}).get("errors") or {}).items():
         failed.setdefault(app_id, f"not switched out of alongside mode: {why}"[:200])
     relink_fresh_agent(c, rt)
+    runtime = switched_agent_runtime(c, rt)   # #1917: after the release moved the Agent Service it is wired to
     if mode and mode.get("notice") == "pending":   # Notifications may have been installed just now
         settle_connection_mode(c, rt)
     net = network_step(c, rt)   # every installer run (fresh or upgrade) converts/repairs the app networks
@@ -2098,6 +2131,8 @@ def _bootstrap(c: Config) -> dict:
         out["hand_overrides"] = hand
     if fresh:
         out["fresh_install_apps"] = fresh
+    if runtime:
+        out["agent_runtime"] = runtime
     if mode:
         out["connection_mode"] = mode
     if boundary:
@@ -4761,7 +4796,7 @@ def main(argv: list[str] | None = None) -> int:
                 from . import browser_boundary as _bb
                 boot["browser_boundary"]["serve"] = _bb.restart_serve()
             print(json.dumps(boot, indent=2))
-            if boot.get("failed"):
+            if boot.get("failed") or runtime_failed(boot.get("agent_runtime") or {}):
                 return 1
         elif args.cmd == "prefetch":
             from . import recommended

@@ -300,6 +300,7 @@ RUNTIPI_ROOT="$RUNTIPI_ROOT" "$HOME/.local/bin/wam" phone-sync --ensure-timer ||
 # happened (wizard-os#28). FAILED = WizardOS is not usable as installed; DEGRADED = usable, something is missing.
 FAILED=()
 DEGRADED=()
+NOTES=()      # worth knowing, nothing to repair: printed at the end and kept in the outcome record
 OUTCOME="$HOME/.wizard-os/install-outcome.json"
 
 # Complete OS-owned skill, tooling and assets, never a private Hermes skill.
@@ -545,6 +546,11 @@ fi
 if [ "${WIZARD_MODE:-fresh}" = fresh ] && [ "${WAM_NO_BOOTSTRAP:-0}" != 1 ] && [ "$healthy" = 1 ]; then
   "$HOME/.local/bin/wam" agent-runtime \
     || DEGRADED+=("the agent runtime helper is not set up, so new agents (and private first) can't be made ('wam agent-runtime' shows why; ~/.wizard-os/agent-runtime.json)")
+  # A hand-installed helper is the owner's choice, not a fault; still say it: no update ever changes it (#1917).
+  kept="$(python3 -c 'import json,sys
+d = json.load(open(sys.argv[1]))
+print(d["reason"] if d.get("state") == "kept" else "")' "$HOME/.wizard-os/agent-runtime.json" 2>/dev/null || true)"
+  [ -z "$kept" ] || NOTES+=("agent runtime helper: $kept")
 fi
 if [ -n "$RESTART_LATER" ]; then
   pre_restart_doctor "$HOME/.local/bin/wam" doctor || DEGRADED+=("wam doctor reported FAIL lines (above)")
@@ -553,11 +559,12 @@ else
 fi
 
 if [ ${#FAILED[@]} -gt 0 ]; then status=failed; elif [ ${#DEGRADED[@]} -gt 0 ]; then status=degraded; else status=ok; fi
-python3 - "$OUTCOME" "$status" "${WIZARD_MODE:-fresh}" "${#FAILED[@]}" ${FAILED[@]+"${FAILED[@]}"} ${DEGRADED[@]+"${DEGRADED[@]}"} <<'PY' || true
+python3 - "$OUTCOME" "$status" "${WIZARD_MODE:-fresh}" "${#FAILED[@]}" "${#DEGRADED[@]}" \
+  ${FAILED[@]+"${FAILED[@]}"} ${DEGRADED[@]+"${DEGRADED[@]}"} ${NOTES[@]+"${NOTES[@]}"} <<'PY' || true
 import json, os, sys, time
-path, status, mode, nf, rest = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5:]
+path, status, mode, nf, nd, rest = *sys.argv[1:4], int(sys.argv[4]), int(sys.argv[5]), sys.argv[6:]
 rec = {"status": status, "mode": mode, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-       "failed": rest[:nf], "degraded": rest[nf:]}
+       "failed": rest[:nf], "degraded": rest[nf:nf + nd], "notes": rest[nf + nd:]}
 tmp = path + ".tmp"
 with open(tmp, "w") as f:
     json.dump(rec, f, indent=2); f.write("\n")
@@ -597,6 +604,7 @@ fi
 if ! "$HOME/.local/bin/wam" setup-page; then
   echo "note: the setup page is not updated ('wam setup-page' shows why; ~/.wizard-os/setup-page.json)"
 fi
+[ ${#NOTES[@]} -eq 0 ] || { printf 'Note: %s\n' "${NOTES[@]}"; echo; }
 [ ${#PENDING[@]} -eq 0 ] || { printf 'Pending: %s\n' "${PENDING[@]}"; echo; }
 if [ -n "$RESTART_LATER" ] && [ "$status" != failed ]; then
   if [ "${WIZARD_OUTER_INSTALL:-0}" = 1 ]; then
