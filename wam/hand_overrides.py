@@ -462,7 +462,7 @@ CODE_NAMES = {"package.json", "requirements.txt", "pyproject.toml", "Dockerfile"
 WHOLE_FILE_HEADERS = ("# Written by wam (alongside mode)", "# WAM private-provider internal bootstrap")
 SERIOUS_KEYS = ("command", "entrypoint", "build")
 # Unmarked additions the App Manager makes to the agent's engine (wam/agent_link.py, wam/builder_bundle.py)
-WAM_TARGETS = ("/opt/wizard-os/skills", "/opt/wizard-files", "/opt/wizard-builder")
+WAM_TARGETS = ("/opt/wizard-os/skills", "/opt/wizard-files", "/opt/wizard-builder", "/media/Inbox")
 WAM_ENV = ("WIZARD_FILES_ROOT", "WIZARD_BUILDER_ROOT")
 LEFT = "reported only: the owner's agent retires it (move the file aside, then `wam app update <app>`)"
 

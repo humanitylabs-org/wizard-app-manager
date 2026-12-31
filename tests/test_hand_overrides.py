@@ -417,6 +417,7 @@ def test_what_the_app_manager_writes_itself_is_not_listed(tmp_path):
     _override(tmp_path, "hermes-agent", "services:\n  hermes-agent-engine:\n    volumes:\n"
                                         "      - {type: bind, source: /s, target: /opt/wizard-os/skills}\n"
                                         "      - {type: bind, source: /m/a, target: /opt/wizard-files/a}\n"
+                                        "      - {type: bind, source: /m/Inbox, target: /media/Inbox, read_only: true}\n"
                                         "    environment:\n      WIZARD_FILES_ROOT: /opt/wizard-files\n")
     _override(tmp_path, "claude", "# Claude login: written by wam (alongside).\nservices:\n  claude:\n"
                                   "    volumes: ['/h/.claude:/claude']\n    user: '1000:1000'\n"
