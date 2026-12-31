@@ -34,7 +34,8 @@ MEDIA_DIRS = ("Inbox", ".wizard-uploads")   # the two folders alongside.adopt_me
 # Hand what belongs to container uid $1 to $2 (uid:gid) in every folder under /give. On rootless Docker a file whose
 # host owner or group is outside the user namespace reads as the overflow id, and container root has no rights over it.
 # Our own file with such a group gets a group of ours first (alongside.GROUP_REPAIR); what belongs to another host user
-# is left alone and printed (#1916). `reach` skips the folders of such users we may not even open.
+# is left alone and printed (#1916). Container root can always do that on its own file, so when it fails the disk is
+# full or read-only. `reach` skips the folders of other host users we may not even open.
 GIVE = r"""
 if grep -q 4294967295 /proc/self/uid_map; then exec find /give -mindepth 1 -user "$1" -exec chown -h "$2" {} +; fi
 u=$(cat /proc/sys/kernel/overflowuid) g=$(cat /proc/sys/kernel/overflowgid) from=$1 to=$2
@@ -42,7 +43,7 @@ reach() {
   find /give -mindepth 1 -type d \( -user "$u" -o -group "$g" \) \
     ! -exec sh -c '{ cd "$1" && ls; } >/dev/null 2>&1' sh {} \; -prune "$@"
 }
-reach -o -user "$from" -group "$g" -exec chgrp -h 0 {} + 2>/dev/null
+reach -o -user "$from" -group "$g" -exec chgrp -h 0 {} + || [ "$from" != 0 ] || exit 1
 reach -o -user "$from" ! -group "$g" -exec chown -h "$to" {} + || exit 1
 reach -print -o \( -user "$u" -o -user "$from" -group "$g" \) -print
 """

@@ -229,7 +229,7 @@ def test_bootstrap_exits_non_zero_when_an_app_failed(monkeypatch, capsys, failed
     assert json.loads(capsys.readouterr().out)["failed"] == failed
 
 
-def _hand_over(tmp_path, outside=(), chown_fails=False, uid_map="0 1000 1"):
+def _hand_over(tmp_path, outside=(), fails=False, uid_map="0 1000 1"):
     """The real script on this user's own files, as a rootless container would see them: `outside` files read as the
     overflow id. chown and chgrp are stand-ins, because only root may really use them."""
     give, bin_ = tmp_path / "give", tmp_path / "bin"
@@ -238,12 +238,12 @@ def _hand_over(tmp_path, outside=(), chown_fails=False, uid_map="0 1000 1"):
     me = f"{os.getuid()}"
     for tool in ("chown", "chgrp"):
         (bin_ / tool).write_text(f'#!/bin/sh\nfor a in "$@"; do echo "{tool} $a" >> {tmp_path}/log; done\n'
-                                 + ("echo 'No space left on device' >&2; exit 1\n" if chown_fails else ""))
+                                 + ("echo 'No space left on device' >&2; exit 1\n" if fails else ""))
         (bin_ / tool).chmod(0o755)
     (tmp_path / "overflowuid").write_text("4242")
     (tmp_path / "overflowgid").write_text(str(os.getgid()) if outside else "4242")
     script = alongside_off.GIVE.replace("/give", str(give)).replace("/proc/self/", f"{tmp_path}/")
-    script = script.replace("/proc/sys/kernel/", f"{tmp_path}/")
+    script = script.replace("/proc/sys/kernel/", f"{tmp_path}/").replace("!= 0 ]", f"!= {me} ]")   # container root
     r = subprocess.run(["sh", "-c", script, "give", me, "1000:1000"], capture_output=True, text=True,
                        env={**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}"})
     log = tmp_path / "log"
@@ -274,8 +274,9 @@ def test_a_file_with_a_group_outside_the_namespace_gets_our_group_first_and_is_n
     assert not [x for x in log if x.startswith("chown")] and f"{files}/a b/x" in r.stdout.splitlines()
 
 
-def test_a_real_error_still_fails_the_hand_over(tmp_path, files):
-    r, _ = _hand_over(tmp_path, chown_fails=True)
+@pytest.mark.parametrize("outside", [False, True])   # in the chown, in the group repair before it
+def test_a_real_error_still_fails_the_hand_over(tmp_path, files, outside):
+    r, _ = _hand_over(tmp_path, outside, fails=True)
     assert r.returncode == 1 and "No space left" in r.stderr
 
 
