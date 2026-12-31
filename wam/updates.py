@@ -975,6 +975,9 @@ def owner_zone(home: Path | None = None) -> tuple[str, str]:
         z = ((json.loads((h / "settings.json").read_text()).get("clock") or {}).get("timezone"))
     except (OSError, ValueError, AttributeError):
         z = None
+    if not _zone(z):
+        from . import owner_clock   # the Service inside Runtipi keeps its own settings.json (wizard-os#1948)
+        z = owner_clock.saved(h)
     if _zone(z):
         return z, "owner"
     z = _settings(h).get("timezone")

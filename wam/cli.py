@@ -4906,6 +4906,8 @@ def main(argv: list[str] | None = None) -> int:
             app_routes.start_watch(c)
             from . import tailnet_phones   # wizard-agent-service#1055: Settings > Devices lists the owner's phones
             tailnet_phones.start_watch(c)
+            from . import owner_clock   # wizard-os#1948: every app gets the owner's one time zone
+            owner_clock.start_watch(c)
             from . import disk_space   # WAM#1887: clear caches and warn the owner before the disk fills (switch)
             disk_space.start_watch(c)
             srv = ThreadingHTTPServer((c.bind, c.port), Handler)
