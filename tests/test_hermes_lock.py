@@ -45,7 +45,7 @@ def test_app_update_is_paused_before_runtime_access(monkeypatch):
 def test_unpinned_fresh_install_resolves_exact_recipe(monkeypatch):
     monkeypatch.delenv('WIZARD_RELEASE_PINS', raising=False)
     pin = release_pins.resolve('hermes-agent')
-    assert pin['commit'] == 'd347a81b706fb6855e93edbfae92ab8abefe09e3'
+    assert pin['commit'] == '43783c72910ae66ba9b1e25577ac851d0b85fc1f'
     assert pin['repo'] == 'oscarhenrycollins/hermes-agent'
     assert release_pins.resolve('unrelated') is None
 
@@ -197,7 +197,7 @@ def _prevs(lock):
     return rows if isinstance(rows, list) else [rows]
 
 
-@pytest.mark.parametrize('which', [0, 1])
+@pytest.mark.parametrize('which', [0, 1, 2])
 def test_installer_takes_a_release_on_each_replaced_pin(box, which):
     # wizard-app-store#92 / wizard-app-manager#856: the lock moved For testers first, so For everyone's stable snapshot
     # (and For testers' latest until the cut) still pin a replaced pin each. A fresh install of either must not fail.
@@ -217,7 +217,7 @@ def test_installer_takes_a_release_on_the_new_recipe(box):
     assert (box['home'] / 'install-env').exists(), result.stdout + result.stderr
 
 
-@pytest.mark.parametrize('which', [0, 1])
+@pytest.mark.parametrize('which', [0, 1, 2])
 def test_installer_refuses_a_mix(box, which):
     lock = json.loads((box['rel'] / 'hermes-lock.json').read_text())
     prev = _prevs(lock)[which]
@@ -246,7 +246,7 @@ def test_release_pins_accept_each_replaced_recipe_only_as_a_pair():
             hermes_lock.check_release({'hermes': old['hermes'], 'default_apps': {'agent': {**old['agent_recipe'], 'commit': 'a' * 40}}})
 
 
-@pytest.mark.parametrize('which', [0, 1])
+@pytest.mark.parametrize('which', [0, 1, 2])
 def test_a_release_on_a_replaced_recipe_installs_that_recipe(tmp_path, monkeypatch, which):
     from wam import hermes_lock
     lock = hermes_lock.load()
