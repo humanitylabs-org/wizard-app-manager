@@ -137,20 +137,23 @@ def _place_cli(src: Path, root: Path, name: str = "runtipi-cli") -> Path:
 def upgrade(root: Path, home: Path, target: str, fetch=fetch_cli, docker=_docker) -> dict:
     """Move the base to `target` when it is older. {upgraded, from, to}; BaseRefused leaves the box as it was."""
     root, home = Path(root), Path(home)
+    saves = home / SAVE_DIR
+    if (root / NEW_CLI).exists():       # an earlier run was killed half-way: back to its old files, then all steps again
+        old = sorted(saves.glob("v*-*Z"), key=lambda d: d.name.rsplit("-", 1)[1])
+        if old:
+            _put_back(old[-1], root)
+        (root / NEW_CLI).unlink()
     before = installed(root)
     if not parse(target):
         raise BaseRefused(f"'{target}' is not a Runtipi release (vX.Y.Z)")
-    if before == target and (root / NEW_CLI).exists():      # a run killed between `prepare` and its last step
-        os.replace(root / NEW_CLI, root / "runtipi-cli")
-        return {"upgraded": True, "from": before, "to": target}
     if not due(root, target):
         return {"upgraded": False, "from": before, "to": before}
     with tempfile.TemporaryDirectory(prefix="wam-runtipi-base-") as t:
         tmp = Path(t)                                                  # 0700: the settings file below holds passwords
         cli = fetch(target, tmp)
         _own(root)
-        saved = home / SAVE_DIR / f"{before}-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}"
-        saved.mkdir(parents=True, mode=0o700)
+        saved = saves / f"{before}-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}"
+        saved.mkdir(parents=True, exist_ok=True)
         saved.chmod(0o700)
         for f in FILES:
             if (root / f).is_file():

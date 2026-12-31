@@ -96,9 +96,15 @@ def test_a_base_never_moves_back_and_an_unknown_one_stays(box):
         up(box, "latest")
 
 
-def test_a_run_killed_before_the_last_step_is_finished(box):
-    root, _ = box
-    (root / ".env").write_text(OLD_ENV.replace("v4.10.2", "v4.12.0"))
-    (root / rb.NEW_CLI).write_text("new cli")
-    assert up(box)["upgraded"] is True
-    assert (root / "runtipi-cli").read_text() == "new cli" and not (root / rb.NEW_CLI).exists()
+def test_a_run_killed_half_way_starts_over_from_the_old_files(box, monkeypatch):
+    root, home = box
+    was = files(root)
+    with monkeypatch.context() as m:                    # killed: no clean-up runs, unchecked new files stay behind
+        m.setattr(rb, "_put_back", lambda *a: (_ for _ in ()).throw(KeyboardInterrupt()))
+        with pytest.raises(KeyboardInterrupt):
+            up(box, env="")
+    assert "v4.12.0" in (root / ".env").read_text() and (root / rb.NEW_CLI).exists()
+    res = up(box)
+    assert res["upgraded"] is True and files(Path(res["saved"])) == was
+    assert rb.env_lines((root / ".env").read_text())["NGINX_PORT"] == "8480"
+    assert "prepare" in (root / "runtipi-cli").read_text() and not (root / rb.NEW_CLI).exists()
