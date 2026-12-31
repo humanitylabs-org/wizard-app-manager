@@ -95,7 +95,7 @@ def test_rootless_state_goes_back_to_the_recipe_user_between_stop_and_start(box)
     assert f"{box.root}/app-data/{STORE}/{AS}/data:/give/0" in data
     assert f"{box.root}/media/Inbox:/give/0" in media
     for argv in (data, media):   # only what the alongside identity owns: an extra agent's own files stay its own
-        assert argv[-1] == "find /give -mindepth 1 -user 0 -exec chown -h 1000:1000 {} +"
+        assert argv[-4:] == [alongside_off.GIVE, "give", "0", "1000:1000"]
         assert argv[argv.index("--user") + 1] == "0:0" and IMAGE in argv
     assert out["restarted"] == [AS, UX] and "errors" not in out
     assert out["next"] == "wam bootstrap"
@@ -107,7 +107,7 @@ def test_rootless_state_goes_back_to_the_recipe_user_between_stop_and_start(box)
 def test_rootful_hands_back_from_the_owners_own_uid_and_skips_uid_1000(box):
     box.rootless = False
     off(box)
-    assert box.log[1][1][-1] == "find /give -mindepth 1 -user 1234 -exec chown -h 1000:1000 {} +"
+    assert box.log[1][1][-2:] == ["1234", "1000:1000"]
     st = {**json.loads('{"mode": "alongside", "shell": {}}'), "agent": {"uid": 1000, "gid": 1000}}
     alongside.save(box.home, st)
     box.log.clear()
@@ -128,7 +128,7 @@ def test_a_claude_app_run_as_the_owner_is_handed_back_too(box):
     out = off(box)
     assert CLAUDE in out["restarted"]
     give = next(x[1] for x in box.log if x[0] == "give" and any(f"/{CLAUDE}/data:" in a for a in x[1]))
-    assert give[-1].endswith("-user 0 -exec chown -h 1000:1000 {} +")
+    assert give[-2:] == ["0", "1000:1000"]
 
 
 def test_a_failed_hand_over_is_reported_kept_and_finished_by_the_next_bootstrap(box, capsys):
@@ -229,17 +229,77 @@ def test_bootstrap_exits_non_zero_when_an_app_failed(monkeypatch, capsys, failed
     assert json.loads(capsys.readouterr().out)["failed"] == failed
 
 
-def test_the_hand_over_command_changes_only_the_named_owner(tmp_path):
-    """The real find | chown, on files this user owns: chown to oneself is allowed without root."""
-    (tmp_path / "a b").mkdir()
-    (tmp_path / "a b" / "x").write_text("1")
-    (tmp_path / "link").symlink_to("/etc/passwd")
-    me = f"{os.getuid()}:{os.getgid()}"
+def _hand_over(tmp_path, outside=(), chown_fails=False, uid_map="0 1000 1"):
+    """The real script on this user's own files, as a rootless container would see them: `outside` files read as the
+    overflow id. chown and chgrp are stand-ins, because only root may really use them."""
+    give, bin_ = tmp_path / "give", tmp_path / "bin"
+    bin_.mkdir()
+    (tmp_path / "uid_map").write_text(uid_map)
+    me = f"{os.getuid()}"
+    for tool in ("chown", "chgrp"):
+        (bin_ / tool).write_text(f'#!/bin/sh\nfor a in "$@"; do echo "{tool} $a" >> {tmp_path}/log; done\n'
+                                 + ("echo 'No space left on device' >&2; exit 1\n" if chown_fails else ""))
+        (bin_ / tool).chmod(0o755)
+    (tmp_path / "overflowuid").write_text("4242")
+    (tmp_path / "overflowgid").write_text(str(os.getgid()) if outside else "4242")
+    script = alongside_off.GIVE.replace("/give", str(give)).replace("/proc/self/", f"{tmp_path}/")
+    script = script.replace("/proc/sys/kernel/", f"{tmp_path}/")
+    r = subprocess.run(["sh", "-c", script, "give", me, "1000:1000"], capture_output=True, text=True,
+                       env={**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}"})
+    log = tmp_path / "log"
+    return r, sorted(log.read_text().splitlines()) if log.exists() else []
 
-    def run(uid):
-        return subprocess.run(["sh", "-c", f"find {tmp_path} -mindepth 1 -user {uid} -exec chown -h {me} {{}} +"],
-                              capture_output=True, text=True)
-    assert run(os.getuid()).returncode == 0 and run(4242).stderr == ""
+
+@pytest.fixture
+def files(tmp_path):
+    d = tmp_path / "give" / "0" / "a b"
+    d.mkdir(parents=True)
+    (d / "x").write_text("1")
+    (d / "link").symlink_to("/etc/passwd")
+    return tmp_path / "give" / "0"
+
+
+@pytest.mark.parametrize("uid_map", ["0 1000 1", "0 0 4294967295"])
+def test_the_hand_over_changes_only_the_named_owner(tmp_path, files, uid_map):
+    r, log = _hand_over(tmp_path, uid_map=uid_map)
+    want = [files, files / "a b", files / "a b" / "x", files / "a b" / "link"]
+    assert (r.returncode, r.stdout, r.stderr) == (0, "", "")
+    assert log == sorted(["chown -h", "chown 1000:1000", *(f"chown {p}" for p in want)])
+
+
+def test_a_file_with_a_group_outside_the_namespace_gets_our_group_first_and_is_named_when_it_stays(tmp_path, files):
+    """#1916: container root may not chown it before that. The stand-in chgrp changes nothing, so all stay outside."""
+    r, log = _hand_over(tmp_path, outside=True)
+    assert r.returncode == 0 and f"chgrp {files}/a b/x" in log and "chgrp 0" in log
+    assert not [x for x in log if x.startswith("chown")] and f"{files}/a b/x" in r.stdout.splitlines()
+
+
+def test_a_real_error_still_fails_the_hand_over(tmp_path, files):
+    r, _ = _hand_over(tmp_path, chown_fails=True)
+    assert r.returncode == 1 and "No space left" in r.stderr
+
+
+def test_files_of_another_host_user_are_named_and_do_not_stop_the_switch(box, monkeypatch, capsys):
+    stub = alongside._helper_run
+
+    def helper(argv, what):
+        stub(argv, what)
+        return "".join(f"/give/0/f{i}\n" for i in range(5)) if "attachment" in what else ""
+    monkeypatch.setattr(alongside, "_helper_run", helper)
+    out = off(box)
+    assert out["restarted"] == [AS, UX] and "errors" not in out and record(box)["media"] is None
+    assert f"'{box.root}/media/Inbox/f0'" in out["notes"][0] and "and 2 more" in out["notes"][0]
+    assert out["notes"][0] in capsys.readouterr().err
+
+
+def test_turning_alongside_on_repairs_the_group_too(box, monkeypatch):
+    monkeypatch.setattr(cli.alongside, "docker_rootless", lambda: True)
+    alongside.adopt_media(box.root, IMAGE, "0:1000")
+    alongside.adopt_state(box.root, STORE, AS, IMAGE, rootless=True)
+    for _, argv in box.log:
+        assert argv[-1].index("chgrp -h 0 {} +") < argv[-1].index("chown -R 0:1000")
+        assert subprocess.run(["sh", "-n", "-c", argv[-1]]).returncode == 0
+    assert len(box.log) == 2
 
 
 def test_activate_refuses_while_the_original_host_gateway_runs_on_this_box(tmp_path):
@@ -299,7 +359,7 @@ def _restore_box(box, mode, uid):
 def test_a_backup_made_alongside_is_handed_to_the_recipe_user_on_a_standard_box(box):
     put_back, r = _restore_box(box, "full", 0)
     put_back("alongside")   # the archive keeps the source's owners: the service ran as uid 0 there
-    assert [x[1][-1] for x in box.log] == ["find /give -mindepth 1 -user 0 -exec chown -h 1000:1000 {} +"]
+    assert [x[1][-2:] for x in box.log] == [["0", "1000:1000"]]
     assert r.steps == [{"kind": "app_owner", "urn": f"{AS}:{STORE}"}]
 
 
@@ -321,8 +381,7 @@ def test_restored_files_belong_to_the_apps_on_a_standard_box(box, tmp_path, mode
     b = SimpleNamespace(mode=lambda: mode, appdata=SimpleNamespace(image=lambda: "ghcr.io/x/runtipi:1"),
                         runner=SimpleNamespace(container_owner=lambda u, g: (uid, 1000)))
     assert restore._files_owner(b, stage) is None
-    assert [x[1][-1] for x in box.log] == (
-        [f"find /give -mindepth 1 -user {uid} -exec chown -h 1000:1000 {{}} +"] if gives else [])
+    assert [x[1][-2:] for x in box.log] == ([[str(uid), "1000:1000"]] if gives else [])
 
 
 def test_an_import_never_brings_or_replaces_this_boxs_runtipi_key():

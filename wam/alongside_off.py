@@ -16,6 +16,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import yaml
@@ -28,6 +29,23 @@ STOCK_USER = "1000:1000"
 # The app folders an app writes in (the recipe's other mounts are wam's own or read-only).
 APP_DIRS = ("data", "wizard-requests")
 MEDIA_DIRS = ("Inbox", ".wizard-uploads")   # the two folders alongside.adopt_media handed over
+
+
+# Hand what belongs to container uid $1 to $2 (uid:gid) in every folder under /give. On rootless Docker a file whose
+# host owner or group is outside the user namespace reads as the overflow id, and container root has no rights over it.
+# Our own file with such a group gets a group of ours first (alongside.GROUP_REPAIR); what belongs to another host user
+# is left alone and printed (#1916). `reach` skips the folders of such users we may not even open.
+GIVE = r"""
+if grep -q 4294967295 /proc/self/uid_map; then exec find /give -mindepth 1 -user "$1" -exec chown -h "$2" {} +; fi
+u=$(cat /proc/sys/kernel/overflowuid) g=$(cat /proc/sys/kernel/overflowgid) from=$1 to=$2
+reach() {
+  find /give -mindepth 1 -type d \( -user "$u" -o -group "$g" \) \
+    ! -exec sh -c '{ cd "$1" && ls; } >/dev/null 2>&1' sh {} \; -prune "$@"
+}
+reach -o -user "$from" -group "$g" -exec chgrp -h 0 {} + 2>/dev/null
+reach -o -user "$from" ! -group "$g" -exec chown -h "$to" {} + || exit 1
+reach -print -o \( -user "$u" -o -user "$from" -group "$g" \) -print
+"""
 
 
 def _path(home: Path) -> Path:
@@ -151,12 +169,13 @@ def stranded(home: Path, runtipi_root: Path, store: str, roles: dict[str, str]) 
     return {"apps": apps, "media": {"from": next(iter(apps.values()))["from"], "to": STOCK_USER}, "agent_key": True}
 
 
-def give(folders: list[Path], part: dict, images: list[str], what: str) -> bool:
+def give(folders: list[Path], part: dict, images: list[str], what: str) -> list[str]:
     """Hand everything in `folders` that belongs to container uid `from` to `to`, with a throwaway container of an
-    image already on the box. Files of any other identity (an agent's own home) are left alone. Safe to repeat."""
+    image already on the box. Files of any other identity (an agent's own home) are left alone. Safe to repeat.
+    Returns what stays behind because it belongs to another user of this machine, also said on stderr."""
     folders = [f for f in folders if f.is_dir()]
     if not folders or part["from"] == part["to"].split(":")[0]:
-        return False
+        return []
     if not re.fullmatch(r"\d+", part["from"]) or not re.fullmatch(r"\d+:\d+", part["to"]):
         raise SystemExit(f"{what}: bad owner in {FILE}")
     for f in folders:
@@ -169,19 +188,28 @@ def give(folders: list[Path], part: dict, images: list[str], what: str) -> bool:
     argv = docker()
     use = alongside.local_image(argv, images) or images[0]
     mounts = [x for i, f in enumerate(folders) for x in ("-v", f"{f}:/give/{i}")]
-    alongside._helper_run(argv + ["run", "--rm", "--pull", "missing", "--network", "none", "--user", "0:0",
-                                  "--entrypoint", "sh", *mounts, use, "-c",
-                                  f"find /give -mindepth 1 -user {part['from']} -exec chown -h {part['to']} {{}} +"],
-                          what)
-    return True
+    out = alongside._helper_run(argv + ["run", "--rm", "--pull", "missing", "--network", "none", "--user", "0:0",
+                                        "--entrypoint", "sh", *mounts, use, "-c", GIVE, "give",
+                                        part["from"], part["to"]], what)
+    left = [str(folders[int(m[1])]) + m[2] for m in re.finditer(r"^/give/(\d+)(.*)$", out or "", re.M)]
+    if left:
+        print(f"note: {left_note(left)}", file=sys.stderr)
+    return left
 
 
-def give_app(runtipi_root: Path, store: str, app_id: str, part: dict, images: list[str]) -> bool:
+def left_note(left: list[str]) -> str:
+    """Paths are quoted: a file name is whatever someone called it."""
+    more = f" and {len(left) - 3} more" if len(left) > 3 else ""
+    return (f"left as they are, because they belong to another user of this machine: {', '.join(map(repr, left[:3]))}"
+            f"{more}. To let your apps change them, give them the same owner as the other files there (sudo chown)")
+
+
+def give_app(runtipi_root: Path, store: str, app_id: str, part: dict, images: list[str]) -> list[str]:
     base = Path(runtipi_root) / "app-data" / store / app_id
     return give([base / d for d in APP_DIRS], part, images, f"could not hand {app_id} its saved data back")
 
 
-def give_media(runtipi_root: Path, part: dict, images: list[str]) -> bool:
+def give_media(runtipi_root: Path, part: dict, images: list[str]) -> list[str]:
     media = alongside.host_media_root(runtipi_root)
     return give([media / d for d in MEDIA_DIRS], part, images, "could not hand the attachment folders back")
 
@@ -206,8 +234,9 @@ def receipt_fresh(home: Path) -> bool:
 def finish(home: Path, rec: dict, *, runtipi_root: Path, store: str, is_up, stop, start, images, only=None) -> dict:
     """Do what is left in `rec`, app by app: stop, hand the data over, start. `is_up(id)`: it runs or tries to;
     `stop(id)` / `start(id)` raise when they fail; `images(id)`: its images, any on the box will do.
-    Returns {"restarted": [...], "errors": {id: why}}; what failed stays in the record for the next run."""
-    out: dict = {"restarted": [], "errors": {}}
+    Returns {"restarted": [...], "errors": {id: why}, "notes": [...]}; what failed stays in the record for
+    the next run."""
+    out: dict = {"restarted": [], "errors": {}, "notes": []}
     ids = [a for a in sorted(rec["apps"], key=lambda a: rec["apps"][a] == {}) if only is None or a in only]
     spare: list[str] = []
     for app_id in ids:
@@ -220,11 +249,13 @@ def finish(home: Path, rec: dict, *, runtipi_root: Path, store: str, is_up, stop
             if part["up"]:
                 stop(app_id)
             if part.get("from"):
-                give_app(runtipi_root, store, app_id, part, images(app_id))
+                left = give_app(runtipi_root, store, app_id, part, images(app_id))
                 media = rec.get("media")
                 if media:   # while nothing writes there
-                    give_media(runtipi_root, media, spare)
+                    left += give_media(runtipi_root, media, spare)
                     rec["media"] = None
+                if left:
+                    out["notes"].append(left_note(left))
             if part["up"]:
                 start(app_id)
                 out["restarted"].append(app_id)
