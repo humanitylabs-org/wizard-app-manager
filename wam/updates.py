@@ -970,7 +970,10 @@ def _zone(name):
 
 def owner_zone(home: Path | None = None) -> tuple[str, str]:
     """(zone name, where it came from: "owner" | "device" | "box")."""
+    from . import owner_clock
     h = _home(home)
+    if found := owner_clock.saved(h):   # what the whole Wizard uses, from the Service's own settings (wizard-os#1948)
+        return found
     try:
         z = ((json.loads((h / "settings.json").read_text()).get("clock") or {}).get("timezone"))
     except (OSError, ValueError, AttributeError):
