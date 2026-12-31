@@ -1495,14 +1495,14 @@ def switched_agent_runtime(c: Config, rt: Runtipi) -> dict | None:
     if not rec or not rec.get("runtime"):
         return None
     try:
-        res = install_agent_runtime(c, rt)
+        res = install_agent_runtime(c, rt, switched=True)
         if res["state"] == "ready" and rec["runtime"] == "restart" and "restart" not in res:   # an earlier one failed
             res["restart"] = recreate_apps(c, rt, [res["app"]])[res["app"]]
     except (SystemExit, RuntimeError, RuntipiError, OSError, subprocess.SubprocessError) as e:
         res = {"state": "failed", "reason": str(e)[:300]}
     if res["state"] in ("ready", "kept"):
         alongside_off.save(c.home, {**rec, "runtime": "restart" if runtime_failed(res) else False})
-    if res["state"] != "ready" or runtime_failed(res):
+    if res["state"] != "ready" or res.get("set_aside") or runtime_failed(res):
         print(f"note: {ar.describe(res)}", file=sys.stderr)
     return res
 
@@ -1646,12 +1646,14 @@ def private_first_cmd(c: Config, args) -> int:
     return 1 if any(str(v).startswith("error") for v in (res.get("restart") or {}).values()) else 0
 
 
-def install_agent_runtime(c: Config, rt: Runtipi | None, apply: bool = True, restart: bool = True) -> dict:
+def install_agent_runtime(c: Config, rt: Runtipi | None, apply: bool = True, restart: bool = True,
+                          switched: bool = False) -> dict:
     """Install or update the host agent runtime helper, wire the fresh-mode Agent Service to it through a Unix socket,
     and restart the Agent Service when its settings changed (wizard-agent-service#582)."""
     from . import agent_runtime as ar
     ids = [a for a, r in _alongside_apps(c, rt).items() if r in ar.ROLES]
-    res = ar.install(c.home, c.runtipi_root, ids, STORE, alongside_box=bool(alongside.load(c.home)), apply=apply)
+    res = ar.install(c.home, c.runtipi_root, ids, STORE, alongside_box=bool(alongside.load(c.home)), apply=apply,
+                     switched=switched)
     if (res.get("override_changed") or res.get("token_replaced")) and restart:
         res["restart"] = (recreate_apps(c, rt, [res["app"]]).get(res["app"]) if rt is not None
                           else "error: the App Manager could not reach Runtipi; restart this app")

@@ -230,7 +230,8 @@ def runtime(box, monkeypatch):
     off(box)
     calls, answers = [], []
 
-    def install(home, root, ids, store, alongside_box, apply):
+    def install(home, root, ids, store, alongside_box, apply, switched):
+        assert switched   # only here may a hand-installed helper be set aside
         calls.append((list(ids), alongside_box, apply))
         return dict(answers.pop(0))
     monkeypatch.setattr(agent_runtime, "install", install)

@@ -26,7 +26,8 @@ hand-provisioned boxes had it, so on a standard install every agent creation fai
   can't read their private folders from outside it. Inside it the owner is root over exactly those uids, a right
   the owner already has through Docker, and every uid reads as the containers see it;
 - leaves alone a hand-installed helper (a unit this command did not write) and alongside boxes, whose Agent Service
-  runs on the host network and keeps whatever its owner set up.
+  runs on the host network and keeps whatever its owner set up. Only the switch from alongside to standard sets such a
+  helper aside, and only when the switched Agent Service no longer names it (#1917).
 
 WIZARD_AGENT_RUNTIME=0 skips it. Status lands in ~/.wizard-os/agent-runtime.json.
 """
@@ -234,13 +235,17 @@ def ensure_token(p: dict) -> bool:
     """The helper's bearer token, made once (32 random bytes, hex). Its folder is 0700; the file is 0644 so the Agent
     Service's container user can read its own read-only mount of it, whatever host uid it maps to. True when it was
     (re)made: a new file is a new inode, so the running helper (token in memory) and the Agent Service (a bind mount
-    of the old inode) both have to start again to see it."""
+    of the old inode) both have to start again to see it. Also True when a good token was private to the owner (a
+    hand-installed helper's, #1917): the Agent Service, another user in standard mode, could not read it at start."""
     t = p["token"]
     t.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(t.parent, 0o700)
     try:
         if _HEX.fullmatch(t.read_text().strip()):
-            return False
+            if t.stat().st_mode & 0o004:
+                return False
+            os.chmod(t, 0o644)
+            return True
     except OSError:
         pass
     tmp = t.with_name(t.name + ".tmp")
@@ -315,6 +320,35 @@ def hand_installed(p: dict) -> bool:
         return f.is_file() and MARKER not in f.read_text()
     except OSError:
         return True
+
+
+def service_uses_helper(store: str, app_id: str, docker: list[str] | None = None) -> bool | None:
+    """Whether the Agent Service's container names any helper (WIZARD_AGENT_RUNTIME_URL). None when it can't be told."""
+    if docker is None:
+        from .network import docker_cmd
+        docker = docker_cmd()
+    try:
+        r = _run([*docker, "inspect", "-f", "{{json .Config.Env}}", f"{app_id}_{store}-{app_id}-1"], 60)
+        env = json.loads(r.stdout) if r.returncode == 0 else None
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    return any(re.match(r"WIZARD_AGENT_RUNTIME_URL=.", e) for e in env) if isinstance(env, list) else None
+
+
+def set_aside(p: dict, sc) -> list[str]:
+    """Stop a hand-installed helper and rename its unit (and drop-ins) to <name>.by-hand; nothing is deleted."""
+    sc("disable", "--now", UNIT)
+    moved = []
+    for f in (p["units"] / UNIT, p["units"] / f"{UNIT}.d"):
+        if not f.exists():
+            continue
+        to, n = f.with_name(f.name + ".by-hand"), 1
+        while to.exists():
+            n += 1
+            to = f.with_name(f"{f.name}.by-hand{n}")
+        f.rename(to)
+        moved.append(str(to))
+    return moved
 
 
 def kept_reason(p: dict) -> str:
@@ -446,14 +480,18 @@ def healthy(p: dict, timeout: float = 3.0) -> bool:
 
 def install(wizard_home: Path, runtipi_root: Path, app_ids, store: str = "wizardapps", alongside_box: bool = False,
             apply: bool = True, home: Path | None = None, systemctl=None, wait_s: float = 10.0,
-            reads_unix=None, rootless: bool | None = None) -> dict:
-    """Install or update the helper and wire the one Agent Service app to it. Returns the status (also saved)."""
+            reads_unix=None, rootless: bool | None = None, switched: bool = False, uses_helper=None) -> dict:
+    """Install or update the helper and wire the one Agent Service app to it. Returns the status (also saved).
+    `switched`: this box just left alongside mode, which took the Agent Service's settings for a hand-installed helper
+    away. One it no longer names serves nobody, so it is set aside instead of kept (#1917)."""
     import time
     p = paths(home, wizard_home)
     sc = systemctl or (lambda *a: _run(["systemctl", "--user", *a], 60))
 
+    aside: dict = {}
+
     def done(state, **kw):
-        res = {"state": state, **kw}
+        res = {"state": state, **kw, **aside}
         if apply:
             p["status"].parent.mkdir(parents=True, exist_ok=True)
             tmp = p["status"].with_name(p["status"].name + ".tmp")
@@ -471,7 +509,8 @@ def install(wizard_home: Path, runtipi_root: Path, app_ids, store: str = "wizard
     if len(ids) != 1:
         return done("skipped", reason=f"needs exactly one installed Agent Service app, found {ids or 'none'}")
     app_id = ids[0]
-    if hand_installed(p):
+    by_hand = hand_installed(p)
+    if by_hand and not (switched and (uses_helper or service_uses_helper)(store, app_id) is False):
         return done("kept", app=app_id, reason=kept_reason(p))
     ok = (reads_unix or service_reads_unix)(store, app_id)
     if not ok:
@@ -528,6 +567,12 @@ def install(wizard_home: Path, runtipi_root: Path, app_ids, store: str = "wizard
         return done("failed", app=app_id, commit=commit, reason=str(e)[:300])
     p["units"].mkdir(parents=True, exist_ok=True)
     unit = p["units"] / UNIT
+    try:
+        if by_hand:
+            aside["set_aside"] = set_aside(p, sc)
+    except OSError as e:
+        return done("failed", app=app_id, commit=commit,
+                    reason=f"could not set the hand-installed helper aside: {e}"[:300])
     unit_changed = not unit.is_file() or unit.read_text() != text
     if unit_changed:
         tmp = unit.with_name(UNIT + ".tmp")
@@ -560,6 +605,8 @@ def describe(res: dict) -> str:
         line += f" (wizard-agent-service {res['commit'][:12]})"
     if res.get("reason"):
         line += f": {res['reason']}"
+    if res.get("set_aside"):
+        line += f"; your hand-installed helper is stopped and kept as {', '.join(res['set_aside'])}"
     if res.get("restart"):
         line += f"; Agent Service {res['restart']}"
     return line

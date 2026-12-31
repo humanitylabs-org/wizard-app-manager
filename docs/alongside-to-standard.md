@@ -46,8 +46,9 @@ such file: it is recognised by its Agent Service state still belonging to the ow
 
 `wam bootstrap` then saves the container agent's API key in the Agent Service, which until then holds the host Hermes'.
 It also installs the release's agent runtime helper and connects the Agent Service to it, so making agents and the USB
-phone work right away (#1917). A `wizard-agent-runtime.service` you installed by hand is left as it is: bootstrap and
-the installer then say so, with the commands that change to WizardOS's own.
+phone work right away (#1917). `--off` takes the Agent Service's settings for a `wizard-agent-runtime.service` you
+installed by hand away, so bootstrap stops that helper and keeps its unit as `wizard-agent-runtime.service.by-hand`.
+When the Agent Service still names a helper, yours is left as it is, and bootstrap and the installer say so.
 
 A backup made alongside holds the Agent Service's data as the owner's. `wam backup import` hands it to the recipe's user
 when the box it restores onto is a standard one.
