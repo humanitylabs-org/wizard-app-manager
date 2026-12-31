@@ -80,6 +80,11 @@ case "$*" in *setup.runtipi.io*)
     if [ -n "${BOOTSTRAP_OUT:-}" ]; then printf '%s\\n' "$BOOTSTRAP_OUT"; else echo '{"installed": [], "failed": {}}'; fi
     exit "${BOOTSTRAP_RC:-0}"
   fi
+  if [ "${3:-} ${4:-}" = "stock-move check" ] && [ -n "${CHECK_RCS:-}" ]; then    # one exit code per call
+    n=$(grep -c "stock-move check" "$CALLS"); rc=$(echo "$CHECK_RCS" | cut -d" " -f"$n")
+    [ "$rc" = 0 ] || echo "the engine is behind" >&2
+    exit "$rc"
+  fi
   if [ "${3:-}" = runtipi-base ]; then
     [ -z "${BASE_ERR:-}" ] || { echo "$BASE_ERR" >&2; exit 2; }
     printf '{\n  "upgraded": %s\n}\n' "${BASE_UPGRADED:-false}"
@@ -536,3 +541,35 @@ def test_a_release_move_waits_when_the_base_cannot_move(tmp_path):
     assert p.returncode == 0, p.stdout + p.stderr
     assert "no route to host" in json.loads((home / ".wizard-os/stock-move-held.json").read_text())["reason"]
     assert "to-stock" not in calls.read_text()
+
+
+def _wam_steps(calls):
+    return [l.removeprefix("wam -m wam ") for l in calls.read_text().splitlines()
+            if l.startswith("wam -m wam ") and l.split()[3] in ("stock-move", "bootstrap", "runtipi-base")]
+
+
+@pytest.mark.parametrize("by", ["release", "owner"])
+def test_a_box_behind_on_its_engine_updates_first_and_moves_in_the_same_run(tmp_path, by):
+    """#1918: oscar-main ran the Hermes recipe before the release's. The move never moves the engine, so the ordinary
+    update brings it to the release's approved one, and only then the box moves."""
+    pins = REPO / f"releases/{(REPO / 'releases/latest').read_text().strip()}.json"
+    env = {"WIZARD_RELEASE_PINS": str(pins), "WIZARD_CHANNEL": "latest"} if by == "release" else {"WIZARD_STOCK_RUNTIPI": "1"}
+    p, home, root, calls, outcome = sandbox(tmp_path, before=_fork, WAM_IMAGE=BASE_IMAGE, CHECK_RCS="3 0 0", **env)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert _wam_steps(calls) == [
+        "stock-move check --base v4.12.0", "runtipi-base v4.12.0", "bootstrap", "stock-move check",
+        "stock-move check --base v4.12.0", "runtipi-base v4.12.0", "stock-move to-stock", "stock-move finish", "bootstrap"]
+    assert outcome["status"] == "ok" and not (home / ".wizard-os/stock-move-held.json").exists()
+    assert json.loads((home / ".wizard-os/stock-runtipi.json").read_text()).get("by") == (by if by == "release" else None)
+
+
+@pytest.mark.parametrize("by", ["release", "owner"])
+def test_a_box_whose_engine_stays_behind_is_updated_and_says_so(tmp_path, by):
+    pins = REPO / f"releases/{(REPO / 'releases/latest').read_text().strip()}.json"
+    env = {"WIZARD_RELEASE_PINS": str(pins), "WIZARD_CHANNEL": "latest"} if by == "release" else {"WIZARD_STOCK_RUNTIPI": "1"}
+    p, home, root, calls, outcome = sandbox(tmp_path, before=_fork, WAM_IMAGE=BASE_IMAGE, CHECK_RCS="3 3", **env)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert _wam_steps(calls)[-1] == "stock-move check" and "to-stock" not in calls.read_text()
+    said = json.loads((home / ".wizard-os/stock-move-held.json").read_text())["reason"] if by == "release" \
+        else "; ".join(outcome["degraded"])
+    assert "the engine is behind" in said

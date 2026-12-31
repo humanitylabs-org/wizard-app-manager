@@ -202,6 +202,28 @@ def test_the_move_never_moves_the_hermes_engine(box):
     assert fb.store_url == "https://apps.aiwizards.com"
 
 
+def test_an_engine_the_release_still_updates_asks_the_installer_to_come_back(box, monkeypatch, tmp_path):
+    """#1918: the ordinary update step moves the engine to the release's approved pin, the move itself never does."""
+    root, home, store, fb = box
+    (store / "apps" / "hermes-agent" / ".wizard-commit").write_text("h2\n")
+    pins = tmp_path / "pins.json"
+    monkeypatch.setenv("WIZARD_RELEASE_PINS", str(pins))
+
+    def refused(commit, approved=True):
+        pins.write_text(json.dumps({"default_apps": {"agent": {"commit": commit}}}))
+        monkeypatch.setattr("wam.release_pins.load", lambda: json.loads(pins.read_text()))
+        monkeypatch.setattr("wam.hermes_promotion.promotion", lambda doc: "p1" if approved else None)
+        with pytest.raises(sm.MoveRefused, match="Hermes engine") as e:
+            sm.check(root, home, fb, URL, "S3")
+        return e.type
+    assert refused("h2") is sm.MoveLater
+    assert refused("h3") is sm.MoveRefused                      # the release pins another engine than the store
+    assert refused("h2", approved=False) is sm.MoveRefused      # not approved: James's call
+    shutil.rmtree(store / "apps" / "notes")
+    assert refused("h2") is sm.MoveRefused                      # an app is missing too: no point in coming back
+    assert not list(home.glob("stock-move-store-*"))
+
+
 def test_only_a_4_12_runtipi_base_moves(box):
     root, home, _, fb = box
     (root / ".env").write_text("TIPI_VERSION=v4.10.2\n")

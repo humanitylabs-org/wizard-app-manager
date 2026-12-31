@@ -39,6 +39,7 @@ retry_curlrc() {
 # on that channel moves on this update (STOCK_BY=release), and one the release moved goes back once a release drops it.
 read -r STOCK STOCK_BY <<<"$(cd "$HERE" && python3 -c 'from wam import stock_runtipi as s; print(*s.installer_choice())' 2>/dev/null || echo 0)"
 STOCK="${STOCK:-0}"; STOCK_BY="${STOCK_BY:-}"
+STOCK_ASKED="${WIZARD_STOCK_RUNTIPI:-}"
 case "$STOCK_BY" in release) export WIZARD_STOCK_RUNTIPI="$STOCK" ;; esac
 [ "$STOCK_BY" != held ] || echo "note: this release moves For testers boxes to stock Runtipi; this box stays on the App Manager for now ($HOME/.wizard-os/stock-move-held.json says why) and tries again with the next release."
 # Moving an existing box (wizard-os#822, wam/stock_move.py): WIZARD_STOCK_RUNTIPI=1 on a box that runs the App Manager
@@ -161,9 +162,16 @@ release_move_held() {
   (cd "$HERE" && "$PY" -c 'import sys; from wam import stock_runtipi as s; s.hold(reason=sys.argv[1])' "$1") || true
   STOCK=0; MOVE=""; export WIZARD_STOCK_RUNTIPI=0
 }
+# The stock store carries the engine at the release's pin, and a move never moves the engine. A box this release still
+# has to bring to that approved engine updates on the App Manager first and moves at the end of the same run (#1918).
+MOVE_LATER=""
 if [ "$MOVE" = to-stock ]; then
-  mv_err="$(mktemp)"
-  if ! (cd "$HERE" && "$PY" -m wam stock-move check --base "$(base_wanted)" >/dev/null 2>"$mv_err"); then
+  mv_err="$(mktemp)"; mv_rc=0
+  (cd "$HERE" && "$PY" -m wam stock-move check --base "$(base_wanted)" >/dev/null 2>"$mv_err") || mv_rc=$?
+  if [ "$mv_rc" = 3 ] && [ -z "${WIZARD_STOCK_AGAIN:-}" ]; then
+    echo "note: this box moves to stock Runtipi at the end of this run, after its approved Hermes update."
+    MOVE_LATER=1; STOCK=0; MOVE=""; export WIZARD_STOCK_RUNTIPI=0
+  elif [ "$mv_rc" != 0 ]; then
     cat "$mv_err" >&2
     if [ "$STOCK_BY" = release ]; then
       release_move_held "$(tail -n 3 "$mv_err" | tr '\n' ' ')"
@@ -537,6 +545,19 @@ if [ "${WIZARD_MODE:-fresh}" = "alongside" ] && [ "$healthy" = 1 ]; then
   sd="$("$HOME/.local/bin/wam" store-data 2>/dev/null || true)"
   printf '%s' "$sd" | python3 -c 'import json,sys; sys.exit(json.load(sys.stdin).get("state") not in ("ready", "skipped"))' 2>/dev/null \
     || DEGRADED+=("the App Store data service could not be set up (wam store-data)")
+fi
+if [ -n "$MOVE_LATER" ]; then   # the engine is where the store has it now: run again, this time as the move
+  mv_err="$(mktemp)"
+  if [ ${#FAILED[@]} -eq 0 ] && (cd "$HERE" && "$PY" -m wam stock-move check >/dev/null 2>"$mv_err"); then
+    rm -f "$mv_err"
+    echo "This box is up to date on the App Manager; moving it to stock Runtipi now."
+    if [ -n "$STOCK_ASKED" ]; then export WIZARD_STOCK_RUNTIPI="$STOCK_ASKED"; else unset WIZARD_STOCK_RUNTIPI; fi
+    export WIZARD_STOCK_AGAIN=1
+    exec bash "$HERE/install.sh"
+  fi
+  mv_why="$(tail -n 3 "$mv_err" | tr '\n' ' ')"; rm -f "$mv_err"
+  if [ "$STOCK_BY" = release ]; then release_move_held "${mv_why:-this update did not finish}"
+  else DEGRADED+=("this box did not move to stock Runtipi: ${mv_why:-this update did not finish}"); fi
 fi
 PENDING=()
 # Before the deferred Hermes restart, Hermes has not loaded the link (or the API key the link added), so the checks

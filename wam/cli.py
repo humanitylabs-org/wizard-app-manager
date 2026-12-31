@@ -1678,7 +1678,8 @@ def agent_runtime_cmd(c: Config, args) -> int:
 
 def stock_move_cmd(c: Config, step: str, base: str | None = None) -> int:
     """`wam stock-move <step>` (wizard-os#822): the installer's steps to move an existing box between the App Manager
-    and stock Runtipi (wam/stock_move.py). Prints JSON; a refused move exits 2 with the reason and changes nothing."""
+    and stock Runtipi (wam/stock_move.py). Prints JSON; a refused move exits 2 with the reason and changes nothing
+    (3: ask again after this run's Hermes update)."""
     from . import stock_move as sm, stock_runtipi
     box = sm.Box(c.runtipi_root)
     restart = lambda ids: recreate_apps(c, c.runtipi(), ids)  # noqa: E731
@@ -1700,7 +1701,7 @@ def stock_move_cmd(c: Config, step: str, base: str | None = None) -> int:
             res = sm.settle(c.home, restart=restart, start=lambda ids: start_stopped_apps(c, c.runtipi(), ids))
     except sm.MoveRefused as e:
         print(str(e), file=sys.stderr)
-        return 2
+        return 3 if isinstance(e, sm.MoveLater) else 2
     print(json.dumps(res, indent=2))
     return 1 if res.get("failed") else 0
 

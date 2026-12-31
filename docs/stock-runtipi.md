@@ -30,6 +30,8 @@ To stock (`wam stock-move check`, `to-stock`, `finish`; the installer runs them)
 - Checked first, nothing changed when refused: the box's Runtipi base must be 4.12 or get there, every installed
   Wizard app must be in the stock store, and hermes-agent must be at the commit the box runs (a move never moves the
   Hermes engine).
+- A box whose engine is behind the approved one the release pins (the store carries that same pin) updates on the App
+  Manager first, its engine included, and moves at the end of the same installer run (#1918).
 - Saves every app folder (`<runtipi>/state/wizard-stock-move/<stamp>/apps`), the fork's store folder
   (`.../<stamp>/repo`), the image override (`tipi-compose.yml.fork-<stamp>`) and each app's version
   (`~/.wizard-os/stock-move.json`).
