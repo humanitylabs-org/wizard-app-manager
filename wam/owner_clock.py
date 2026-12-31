@@ -63,13 +63,17 @@ def _device_zone(home: Path, zone: str | None, now: float) -> str | None:
 
 def _calendar_zone(root: Path) -> str | None:
     """A zone set by hand for Calendar. Its recipe's own default (UTC) is nobody's choice."""
+    from . import inbox_tokens
     from .gateway_keys import STORE
-    from .runtipi import read_env
     for folder in ("user-config", "app-data"):
+        path = root / folder / STORE / CALENDAR / "app.env"
         try:
-            zone = read_env(root / folder / STORE / CALENDAR / "app.env").get(CALENDAR_KEY)
-        except (OSError, UnicodeDecodeError):
+            text = path.read_text()
+        except (FileNotFoundError, NotADirectoryError):
             continue
+        except PermissionError:       # Runtipi's own (root): read through its container, like the inbox tokens
+            text = (inbox_tokens._rt_read(root, path) or b"").decode("utf-8", "replace")
+        zone = inbox_tokens._parse_env(text).get(CALENDAR_KEY)
         if zone and zone != "UTC" and valid(zone):
             return zone
     return None

@@ -86,6 +86,20 @@ def test_a_zone_set_by_hand_for_calendar_is_taken_over_once(box, folder):
     assert set(box.zones().values()) == {"Europe/Lisbon"}
 
 
+def test_calendars_settings_only_root_may_read_are_read_through_runtipi(box, monkeypatch):
+    calendar_env(box, NYC, "app-data")
+    env = box.root / "app-data/wizardapps/wizard-calendar/app.env"
+    real = type(env).read_text
+
+    def read_text(self, *a, **k):
+        if self == env:
+            raise PermissionError(str(self))
+        return real(self, *a, **k)
+    monkeypatch.setattr(type(env), "read_text", read_text)
+    oc.share(box.c, NOW)
+    assert set(box.zones().values()) == {NYC}
+
+
 def test_calendars_default_is_no_choice(box):
     box.set(BKK)
     calendar_env(box, "UTC")
