@@ -6589,3 +6589,9 @@ Channel: on latest only.
 
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1999 (release train). `releases/stable` → 0.3.1029; `promotions/0.3.1029.json` sha256 `697509afa81d8f870f9eb817926c22bbaec1f5e93d418fa1616f06a8447a68d8`.
 Fast-tracked as **feature** after 0h 34m on For testers (2027-01-01T07:31:39Z → 2027-01-01T08:06:24Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1029.json`. Installed upgrade 0.3.1028 → 0.3.1029 passed: wizard-os docs/acceptance/promote-0.3.1029.md.
+
+## 0.3.1030 provenance
+
+Canonical: wizard-os releases/0.3.1030.json (release train). SHA256: `b88b967af3f272955ae74d01a7b51df4af68005d60904b066297b0ac273dad79`.
+Latest 0.3.1029 with Wizard UX 05f5aa00 -> c5b8b3ee, Agent Service 698f3970 -> 5b17b389, App Manager bfa4bd0a -> 4af24b10. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-agent-service#1080 Recommended fix: box_logs keeps progress lines and survives one unreadable container; humanitylabs-org/wizard-app-manager#1970 Recommended fix: an external drive job tells every ending and waits for a late partition. Stable stays 0.3.1029 until the installed upgrade test passes.
+Channel: on latest only.
