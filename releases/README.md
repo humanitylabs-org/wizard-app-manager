@@ -6667,3 +6667,8 @@ Fast-tracked as **fix** after 0h 30m on For testers (2027-01-01T13:00:59Z → 20
 Canonical: wizard-os releases/0.3.1037.json (release train). SHA256: `1cdcd2d746f41b6d9d7cc28e8a509d00a71bbc00ffe53efaccad31c33aca8b22`.
 Latest 0.3.1036 with Wizard UX f945357d -> 8e8fb6aa, ai-connection 0.2.23 -> 0.2.28, claude-subscription 0.2.24 -> 0.2.33. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3439 Recommended fix: an unsent chat's words and card always belong together in every window. Stable stays 0.3.1036 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.1037
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2023 (release train). `releases/stable` → 0.3.1037; `promotions/0.3.1037.json` sha256 `5e98fcb97470788acfdb7524d1b23a27da2302838dd4e5b9bc655071c6b51934`.
+Fast-tracked as **feature** after 0h 40m on For testers (2027-01-01T13:56:42Z → 2027-01-01T14:36:58Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1037.json`. Installed upgrade 0.3.1036 → 0.3.1037 passed: wizard-os docs/acceptance/promote-0.3.1037.md.
