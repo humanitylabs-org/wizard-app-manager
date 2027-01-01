@@ -6683,3 +6683,9 @@ Channel: on latest only.
 
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2026 (release train). `releases/stable` → 0.3.1038; `promotions/0.3.1038.json` sha256 `8a35a24559ddc9d67fb55e891d32e5e6d948fc52b324380f622bda0d43cdeb80`.
 Fast-tracked as **fix** after 0h 28m on For testers (2027-01-01T14:43:56Z → 2027-01-01T15:12:55Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1038.json`. Installed upgrade 0.3.1037 → 0.3.1038 passed: wizard-os docs/acceptance/promote-0.3.1038.md.
+
+## 0.3.1039 provenance
+
+Canonical: wizard-os releases/0.3.1039.json (release train). SHA256: `6800a55301b2a98e4bc516ebe947a5ddba4564bbedfece67f6670a76f4de2c8f`.
+Latest 0.3.1038 with Wizard UX 8e8fb6aa -> 387c106a, secrets 0.1.1 -> 0.1.2, notifications 2.29.0-wizard29 -> 2.29.0-wizard44, voice 0.2.2-rc1.app1 -> 0.2.2-rc1.app17. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3442 Recommended fix: one share picker with every Messenger chat, the people you share to first. Stable stays 0.3.1038 until the installed upgrade test passes.
+Channel: on latest only.
