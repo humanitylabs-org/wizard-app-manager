@@ -6617,3 +6617,9 @@ Channel: on latest only.
 
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2005 (release train). `releases/stable` → 0.3.1032; `promotions/0.3.1032.json` sha256 `98636c173c94bf61d9bbc145ad1baa7c3040fea686e64aa2ed496172e30cd97c`.
 Fast-tracked as **feature** after 0h 31m on For testers (2027-01-01T09:55:56Z → 2027-01-01T10:27:30Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1032.json`. Installed upgrade 0.3.1031 → 0.3.1032 passed: wizard-os docs/acceptance/promote-0.3.1032.md.
+
+## 0.3.1033 provenance
+
+Canonical: wizard-os releases/0.3.1033.json (release train). SHA256: `779c640e8025b84ec965b48923ee29d5e92cc491eabf18221e4895184cf260f7`.
+Latest 0.3.1032 with Wizard UX df6dc8b4 -> 8ab41160, Agent Service 7a368c37 -> 5a7030b1. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3433 Recommended fix: Auto-archive after works with Smart inbox on, one tap away in Filter. Stable stays 0.3.1032 until the installed upgrade test passes.
+Channel: on latest only.
