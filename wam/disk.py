@@ -229,8 +229,8 @@ def status(wizard_home: Path | None = None, data_path: str | None = None, allow_
         res["notes"] = []
         return res
 
-    if kind == "dedicated" and not os.access(DISK_DIR, os.R_OK | os.X_OK):
-        # The installer makes it 0755; if this check cannot read it, say so rather than guess "Not protected yet" away.
+    if kind == "dedicated" and DISK_DIR.exists() and not os.access(DISK_DIR, os.R_OK | os.X_OK):
+        # Install disks before 0.3 made no such folder (and encrypted nothing). Newer ones make it 0755; if this check cannot read it, say so rather than guess "Not protected yet" away.
         line, level = LINES["unknown"]
         return {"platform": kind, "state": "unknown", "line": line, "level": level, "notes": [], "encrypted": None,
                 "header_read": False}
@@ -317,6 +317,11 @@ def _unlock(name: str, uuid: str) -> str:
     return ""
 
 
+def _disk_name(disk: dict) -> str:
+    vendor, model = (" ".join(str(disk.get(k) or "").split()) for k in ("vendor", "model"))
+    return (model if vendor == "ATA" or model.startswith(vendor) else f"{vendor} {model}".strip()) or disk["kname"]
+
+
 def disks() -> list[dict]:
     """Each physical disk in use: `system` (holds /), `encrypted` (True, False, or "partly") and how it unlocks.
     A stick someone just plugged in is not the box's: only a mount under /media that /etc/fstab names counts."""
@@ -343,7 +348,7 @@ def disks() -> list[dict]:
         walk(disk, None)
         if plain or locked:
             found.append({"id": disk["kname"],
-                          "name": " ".join(f"{disk.get('vendor') or ''} {disk.get('model') or ''}".split()).removeprefix("ATA ") or disk["kname"],
+                          "name": _disk_name(disk),
                           "system": "/" in plain + locked, "mounts": sorted(set(plain + locked)),
                           "encrypted": not plain if not (plain and locked) else "partly",
                           "unlock": unlock[0] if unlock else None})
@@ -362,8 +367,12 @@ def _data_row(d: dict, vps: bool) -> dict:
 
 
 def _system_row(res: dict, system: list[dict]) -> dict | None:
-    state, row = res["state"], {"key": "disk-encryption", "label": "System disk"}
-    detail = res["line"].rstrip(".") + "."
+    state, line, row = res["state"], res["line"], {"key": "disk-encryption", "label": "System disk"}
+    if res.get("scope") == "wizard-data" and state != "not-protected-yet":
+        # The recorded seal is the Wizard data volume's, not this disk's: only crypttab says how this one unlocks.
+        state = "sealed" if any(d["unlock"] == "chip" for d in system) else "passphrase"
+        line = LINES[state][0]
+    detail = line.rstrip(".") + "."
     if state == "mac-unknown":                # nothing to act on here: the Mac app checks FileVault itself
         return None
     if state in ("no-chip", "plain"):
@@ -378,8 +387,7 @@ def _system_row(res: dict, system: list[dict]) -> dict | None:
              "mac-off": "not encrypted"}.get(state, "encryption could not be checked")
     if state == "passphrase" and any(d["unlock"] == "key-file" for d in system):
         value, detail = "encrypted, unlocks with a key file", "Disk encrypted, unlocks with a key file."
-    status_ = "ok" if state == "vps" else res["level"]
-    return {**row, "status": status_, "value": value, "detail": detail}
+    return {**row, "status": "ok" if state == "vps" else LINES[state][1], "value": value, "detail": detail}
 
 
 def health_rows(home: Path) -> list[dict]:
@@ -400,7 +408,10 @@ def describe(res: dict) -> str:
     if res.get("platform") in ("mac", "mac-guest"):
         out.append(f"  FileVault: {res.get('filevault')}")
         return "\n".join(out)
-    chip_ = res.get("chip") or {}
+    rows = [f"  {r['label']}: {r['value']}" for r in res.get("disks") or []]
+    if "chip" not in res:                     # "unknown": nothing more could be read
+        return "\n".join(out + rows)
+    chip_ = res["chip"]
     yn = lambda v: "yes" if v else "no" if v is not None else "unknown"  # noqa: E731
     out += [f"  encrypted: {yn(res.get('encrypted'))}" + (f" ({res['scope']})" if res.get("scope") else ""),
             f"  sealed to the security chip: {yn(chip_.get('sealed'))}"
@@ -411,7 +422,7 @@ def describe(res: dict) -> str:
             f"  Secure Boot: {'on' if res.get('secure_boot') else 'off' if res.get('secure_boot') is False else 'unknown'}"]
     if not res.get("header_read") and res.get("encrypted"):
         out.append("  (key slots not read: run as root for the LUKS header check)")
-    return "\n".join(out)
+    return "\n".join(out + rows)
 
 
 def public(res: dict) -> dict:

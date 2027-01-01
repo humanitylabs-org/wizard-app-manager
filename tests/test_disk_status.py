@@ -298,6 +298,7 @@ def test_unreadable_disk_state_on_a_dedicated_box_is_unknown_not_a_guess(box, mo
     (box.d / "install.key").write_text("k")
     r = disk.status()
     assert r["state"] == "unknown" and r["line"] == "Couldn't check disk encryption on this box"
+    assert disk.describe({**r, "disks": [{"label": "System disk", "value": "x"}]}).endswith("System disk: x")
 
 
 # --- every disk in Health (wizard-os#2018) ------------------------------------------------------------------------------
@@ -339,6 +340,20 @@ def test_an_unencrypted_system_disk_is_reported_with_its_fix(box, health):
     assert short == [("System disk", "warn", "not encrypted")]
     assert "reinstall this computer from the newest WizardOS install disk" in full[0]["detail"]
     assert "restore the backup" in full[0]["detail"]
+
+
+def test_a_box_from_an_install_disk_before_encryption_is_told_plainly(box, health):
+    box.d.rmdir(); box.chip_present()          # 0.2 wrote install-info and no /etc/wizard/disk
+    assert disk.status()["state"] == "plain"
+    assert health(ROOT_PLAIN)[0] == [("System disk", "warn", "not encrypted")]
+
+
+def test_the_wizard_data_volumes_seal_says_nothing_about_the_system_disk(box, health):
+    box.fake["luks"] = True; box.chip_present(); box.secure_boot(); box.sealed(scope="wizard-data")
+    assert health(ROOT_LUKS, crypttab="nvme0n1p3_crypt UUID=u-1 none luks\n")[0] == [
+        ("System disk", "ok", "encrypted, asks for a passphrase")]
+    assert health(ROOT_LUKS, crypttab="nvme0n1p3_crypt UUID=u-1 none luks,tpm2-device=auto\n")[0] == [
+        ("System disk", "ok", "encrypted, unlocks with the security chip")]
 
 
 def test_an_encrypted_box_and_its_data_drives(box, health):
