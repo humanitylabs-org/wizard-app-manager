@@ -6773,3 +6773,8 @@ Fast-tracked as **feature** after 0h 37m on For testers (2027-01-01T22:40:38Z �
 Canonical: wizard-os releases/0.3.1048.json (release train). SHA256: `948e8f155ff1b906e09fdc7315b6a47bb190e2519a03321c15ebd2c02c61b8a1`.
 Latest 0.3.1047 with Wizard UX 6d99d868 -> cc4ce987, App Manager c1b4cd2f -> 72329675. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-app-manager#2019 Recommended fix: files Hermes writes itself no longer keep the old Hermes for good (#1996). Stable stays 0.3.1047 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.1048
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2051 (release train). `releases/stable` → 0.3.1048; `promotions/0.3.1048.json` sha256 `feed8d86e51a216025ba5407c1656d10456a785bfa809c1d976dce57e7cb018d`.
+Fast-tracked as **feature** after 0h 29m on For testers (2027-01-01T23:25:57Z → 2027-01-01T23:55:37Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1048.json`. Installed upgrade 0.3.1047 → 0.3.1048 passed: wizard-os docs/acceptance/promote-0.3.1048.md.
