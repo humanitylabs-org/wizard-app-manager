@@ -2055,17 +2055,23 @@ def cli_install_links(c: Config, res: dict, publish=None) -> dict:
 
 
 def hand_overrides_step(c: Config, rt: Runtipi, dry_run: bool = False) -> list[dict]:
-    """Retire box overrides written by hand (wam/hand_overrides.py, wizard-os#805). Never fails the caller."""
-    from . import hand_overrides
+    """Retire box overrides written by hand (wam/hand_overrides.py, wizard-os#805; on a standard box every other one
+    too, wam/hand_retire.py, #1919). Never fails the caller."""
+    from . import hand_overrides, hand_retire
     try:
         out = hand_overrides.retire(c.runtipi_root, STORE, rt, c.home, dry_run=dry_run)
     except Exception as e:  # noqa: BLE001 - an installer run never stops on this step
         print(f"WARNING: hand-written overrides not checked: {e}", file=sys.stderr)
         out = []
-    # #1582: every other hand-written override is listed (never changed); a dry run already names the ones it retires
+    try:   # an app whose own step did not finish keeps its override until that step does
+        waiting = {r.get("app") for r in out if r.get("would") or r.get("skipped") or r.get("error")}
+        out = out + hand_retire.retire(c, rt, STORE, waiting, dry_run=dry_run)
+    except Exception as e:  # noqa: BLE001
+        print(f"WARNING: hand-written overrides not retired: {e}", file=sys.stderr)
+    # #1582: what stays is listed; a dry run already names the ones it retires
     skip = {r.get("app") for r in out if r.get("would")} if dry_run else set()
     try:
-        return out + hand_overrides.report(c.runtipi_root, STORE, skip)
+        return out + hand_overrides.report(c.runtipi_root, STORE, skip, c.home)
     except Exception as e:  # noqa: BLE001
         print(f"WARNING: hand-written overrides not listed: {e}", file=sys.stderr)
         return out
@@ -2984,7 +2990,7 @@ def doctor(c: Config, fix: bool = False) -> list[tuple[str, bool | None, str]]:
         out.append(("Phone update feed is current", None, str(e)[:120]))
     try:   # #1582: a hand-written override that replaces an app's code keeps released fixes off this box
         from . import hand_overrides
-        out.append(hand_overrides.doctor_row(c.runtipi_root, STORE))
+        out.append(hand_overrides.doctor_row(c.runtipi_root, STORE, c.home))
     except Exception as e:  # noqa: BLE001 - a doctor row, never a crash
         out.append(("No hand-written app overrides", None, str(e)[:120]))
     try:
@@ -4491,7 +4497,7 @@ def main(argv: list[str] | None = None) -> int:
     rb = sub.add_parser("runtipi-base", help="bring an older Runtipi base (runtipi-cli and its files) to this release; "
                         "the installer runs it, then recreates the runtipi container (#1918)")
     rb.add_argument("version", help="vX.Y.Z")
-    ho = sub.add_parser("hand-overrides", help="retire known hand overrides, list every other one (#1582)")
+    ho = sub.add_parser("hand-overrides", help="retire hand-written app overrides, list the ones that stay (#1582, #1919)")
     ho.add_argument("--dry-run", action="store_true")
     ss = sub.add_parser("shell-split", help="move this box from the wizard-shell bundle to the split Agent Service + shell")
     ss.add_argument("--rollback", action="store_true"); ss.add_argument("--force", action="store_true")
