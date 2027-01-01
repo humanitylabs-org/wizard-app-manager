@@ -3,19 +3,19 @@
 # reruns on a four-user box) and by migrate.sh (a running single-user box). Idempotent; every step checks first.
 #
 #   four-users-root.sh prepare <apps-user>   before the apps account's install phase: accounts, layout file, sudoers
-#                                            (no NOPASSWD:ALL; fixer wrapper), agent homes, Hermes home + app-data
+#                                            (no NOPASSWD:ALL; repair wrapper), agent homes, Hermes home + app-data
 #                                            symlink, firewall unit, /proc hidepid, Tailscale socket lock
 #   four-users-root.sh finish  <apps-user>   after wam is installed: the Hermes home (moved in if an app created it),
 #                                            Files ACLs, firewall reload (app ports from apps.json), OS-patch helper
 #
 # Accounts: <apps-user> (wizard-apps) owns Docker, Runtipi, wam and the app data and has no blanket sudo;
-# wizard-private (the box's agent: Hermes app runs as its uid, home /home/wizard-private/.hermes),
-# wizard-cloud (cloud agent: no docker/sudo/app data; only the app ports in /etc/wizard-users/policy),
-# wizard-fixer (sudo only for /usr/local/sbin/wizard-fixer-ctl, fixed wam verbs run as <apps-user>).
+# wizard-app-access (the box's agent: Hermes app runs as its uid, home /home/wizard-app-access/.hermes),
+# wizard-no-app-access (no app access: no docker/sudo/app data; only the app ports in /etc/wizard-users/policy),
+# wizard-machine-access (sudo only for /usr/local/sbin/wizard-machine-access-ctl, fixed wam verbs run as <apps-user>).
 set -euo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "four-users-root.sh: run as root" >&2; exit 2; }
 ACTION=${1:?prepare|finish}; APPS=${2:?apps user}
-PRIV=${WIZARD_PRIVATE_USER:-wizard-private} CLOUD=${WIZARD_CLOUD_USER:-wizard-cloud} FIXER=${WIZARD_FIXER_USER:-wizard-fixer}
+APPACC=${WIZARD_APP_ACCESS_USER:-wizard-app-access} NOAPP=${WIZARD_NO_APP_ACCESS_USER:-wizard-no-app-access} MACHINE=${WIZARD_MACHINE_ACCESS_USER:-wizard-machine-access}
 CONF=/etc/wizard-users STORE=wizardapps
 id "$APPS" >/dev/null 2>&1 || { echo "four-users-root.sh: no account $APPS" >&2; exit 2; }
 AUID=$(id -u "$APPS"); AGID=$(id -g "$APPS"); AHOME=$(getent passwd "$APPS" | cut -d: -f6)
@@ -28,18 +28,18 @@ as_apps() {
 need_pkg() { command -v "$1" >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y -qq "$2" >/dev/null; }
 
 accounts() {
-  for u in "$PRIV" "$CLOUD" "$FIXER"; do
+  for u in "$APPACC" "$NOAPP" "$MACHINE"; do
     if ! id "$u" >/dev/null 2>&1; then useradd -m -s /bin/bash -U "$u"; say "created $u ($(id -u "$u"))"; fi
     chmod 700 "$(getent passwd "$u" | cut -d: -f6)"
     for g in docker sudo adm; do gpasswd -d "$u" "$g" >/dev/null 2>&1 || true; done
   done
   install -d -m 755 "$CONF"
-  printf '%s\n' "$PRIV" "$CLOUD" "$FIXER" > "$CONF/agents"          # get.sh: these ~/.hermes are not "existing Hermes"
-  printf 'APPS_USER=%s\nPRIVATE_USER=%s\nCLOUD_USER=%s\nFIXER_USER=%s\n' "$APPS" "$PRIV" "$CLOUD" "$FIXER" > "$CONF/layout"
-  chmod 644 "$CONF/agents" "$CONF/layout"                           # wam/agent_user.py reads PRIVATE_USER
+  printf '%s\n' "$APPACC" "$NOAPP" "$MACHINE" > "$CONF/agents"          # get.sh: these ~/.hermes are not "existing Hermes"
+  printf 'APPS_USER=%s\nAPP_ACCESS_USER=%s\nNO_APP_ACCESS_USER=%s\nMACHINE_ACCESS_USER=%s\n' "$APPS" "$APPACC" "$NOAPP" "$MACHINE" > "$CONF/layout"
+  chmod 644 "$CONF/agents" "$CONF/layout"                           # wam/agent_user.py reads APP_ACCESS_USER
   chmod 700 "$AHOME"
   usermod -aG docker "$APPS"
-  for u in "$CLOUD" "$FIXER"; do
+  for u in "$NOAPP" "$MACHINE"; do
     h=$(getent passwd "$u" | cut -d: -f6)/.hermes
     install -d -o "$u" -g "$u" -m 700 "$h"
     [ -f "$h/config.yaml" ] || { printf '# %s Hermes home. MCP servers: only apps the owner allows (/etc/wizard-users/policy).\nmcp_servers: {}\n' "$u" > "$h/config.yaml"
@@ -53,10 +53,10 @@ sudoers() {
     sed -i -E "s/^[a-z_][a-z0-9_-]* ALL=/$APPS ALL=/" /etc/sudoers.d/wizard-os-maintenance   # renamed owner
   fi
   install -d -m 755 /usr/local/sbin
-  local t; t=$(mktemp /usr/local/sbin/.wizard-fixer-ctl.XXXXXX)
+  local t; t=$(mktemp /usr/local/sbin/.wizard-machine-access-ctl.XXXXXX)
   cat > "$t" <<EOF
 #!/bin/bash
-# wizard-fixer-ctl: the only thing $FIXER may run with sudo. Runs a fixed set of wam verbs as $APPS.
+# wizard-machine-access-ctl: the only thing $MACHINE may run with sudo. Runs a fixed set of wam verbs as $APPS.
 # Never a shell, never wam flags from the caller, app ids checked against a strict pattern. Logged to syslog.
 set -euo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -66,7 +66,7 @@ wam() { runuser -u $APPS -- env -i HOME="\$AHOME" USER=$APPS LOGNAME=$APPS XDG_R
   "\$AHOME/.local/bin/wam" "\$@"; }
 app() { [[ "\${1:-}" =~ ^[a-z0-9][a-z0-9-]{0,62}(:[a-z0-9-]{1,40})?\$ ]] || { echo "bad app id" >&2; exit 2; }; }
 verb=\${1:-}; [ \$# -le 2 ] || { echo "too many arguments" >&2; exit 2; }
-logger -t wizard-fixer-ctl "by \${SUDO_USER:-?}: \$*"
+logger -t wizard-machine-access-ctl "by \${SUDO_USER:-?}: \$*"
 case "\$verb" in
   doctor)   wam doctor ;;
   apps)     wam apps ;;
@@ -78,19 +78,19 @@ case "\$verb" in
   install)  app "\${2:-}"; wam install "\$2" ;;
   start-all) wam app start-all ;;
   runtipi-restart) wam restart ;;
-  *) echo "usage: wizard-fixer-ctl doctor|apps|slots|start-all|runtipi-restart|start|stop|restart|update|install <app>" >&2; exit 2 ;;
+  *) echo "usage: wizard-machine-access-ctl doctor|apps|slots|start-all|runtipi-restart|start|stop|restart|update|install <app>" >&2; exit 2 ;;
 esac
 EOF
-  chown root:root "$t"; chmod 755 "$t"; mv -f "$t" /usr/local/sbin/wizard-fixer-ctl
-  t=$(mktemp /etc/sudoers.d/.91-wizard-fixer.XXXXXX)
-  printf '%s ALL=(root) NOPASSWD: /usr/local/sbin/wizard-fixer-ctl\n' "$FIXER" > "$t"; chmod 440 "$t"
-  if visudo -cqf "$t"; then mv -f "$t" /etc/sudoers.d/91-wizard-fixer; else rm -f "$t"; exit 1; fi
+  chown root:root "$t"; chmod 755 "$t"; mv -f "$t" /usr/local/sbin/wizard-machine-access-ctl
+  t=$(mktemp /etc/sudoers.d/.91-wizard-machine-access.XXXXXX)
+  printf '%s ALL=(root) NOPASSWD: /usr/local/sbin/wizard-machine-access-ctl\n' "$MACHINE" > "$t"; chmod 440 "$t"
+  if visudo -cqf "$t"; then mv -f "$t" /etc/sudoers.d/91-wizard-machine-access; else rm -f "$t"; exit 1; fi
   visudo -cq
 }
 
-hermes_home() {  # the private agent's Hermes home, and the app-data path the Hermes app mounts pointing at it
+hermes_home() {  # the app-access agent's Hermes home, and the app-data path the Hermes app mounts pointing at it
   local PH PUID PGID moved=0
-  PH=$(getent passwd "$PRIV" | cut -d: -f6)/.hermes; PUID=$(id -u "$PRIV"); PGID=$(id -g "$PRIV")
+  PH=$(getent passwd "$APPACC" | cut -d: -f6)/.hermes; PUID=$(id -u "$APPACC"); PGID=$(id -g "$APPACC")
   install -d -o "$AUID" -g "$AGID" "$RT/app-data/$STORE" "$HAPP" 2>/dev/null || install -d "$HAPP"
   if [ -d "$HAPP/data" ] && [ ! -L "$HAPP/data" ]; then   # an app (or the stock layout) made a real folder there
     if [ -d "$PH" ] && [ -z "$(ls -A "$PH" 2>/dev/null)" ]; then rmdir "$PH"; fi
@@ -102,7 +102,7 @@ hermes_home() {  # the private agent's Hermes home, and the app-data path the He
   [ "$moved" = 1 ] && chown -R "$PUID:$PGID" "$PH"
   chown "$PUID:$PGID" "$PH"; chmod 700 "$PH"
   # wam (as the apps uid, Docker group = root-equivalent anyway) reads the agent's config.yaml from the host and
-  # traverses /home/<priv> to reach it through the symlink; "other" (cloud, fixer) stays at 0.
+  # traverses /home/<app-access> to reach it through the symlink; "other" (the other two) stays at 0.
   need_pkg setfacl acl
   setfacl -R -m "u:$AUID:rwX" -m "d:u:$AUID:rwX" -m "d:u:$PUID:rwX" "$PH"
   setfacl -m "u:$AUID:x" "$(dirname "$PH")"
@@ -110,8 +110,8 @@ hermes_home() {  # the private agent's Hermes home, and the app-data path the He
   echo "$moved"
 }
 
-files_acl() {  # Files shares the private agent's engine mounts (Inbox, Imported rw; Downloads ro)
-  local M=$RT/media PUID; PUID=$(id -u "$PRIV")
+files_acl() {  # Files shares the app-access agent's engine mounts (Inbox, Imported rw; Downloads ro)
+  local M=$RT/media PUID; PUID=$(id -u "$APPACC")
   for d in Inbox Imported; do [ -d "$M/$d" ] && setfacl -R -m "u:$PUID:rwX" -m "d:u:$PUID:rwX" -m "d:u:$AUID:rwX" "$M/$d"; done
   [ -d "$M/Downloads" ] && setfacl -R -m "u:$PUID:rX" -m "d:u:$PUID:rX" "$M/Downloads"
   return 0
@@ -124,12 +124,12 @@ firewall_unit() {
     cat > "$CONF/policy" <<'EOF'
 # Which local TCP ports each agent's host processes may open (space separated). Everything else on this host
 # (any local address) and every private/Tailscale/container address is refused. Internet stays open.
-# PRIVATE_PORTS=auto: every app MCP port in the apps account's ~/.wizard-os/apps.json (as `wam apps` writes it).
-PRIVATE_PORTS=auto
-# The cloud agent: only the apps the owner allows (default: Transcriber only).
-CLOUD_PORTS="8791"
-# The fixer works through sudo wizard-fixer-ctl (runs as the apps account); its own processes reach no app.
-FIXER_PORTS=""
+# APP_ACCESS_PORTS=auto: every app MCP port in the apps account's ~/.wizard-os/apps.json (as `wam apps` writes it).
+APP_ACCESS_PORTS=auto
+# No app access: only the apps the owner allows (default: Transcriber only).
+NO_APP_ACCESS_PORTS="8791"
+# Machine access works through sudo wizard-machine-access-ctl (runs as the apps account); its own processes reach no app.
+MACHINE_ACCESS_PORTS=""
 EOF
   fi
   cat > /usr/local/sbin/wizard-users-firewall <<EOF
@@ -137,8 +137,8 @@ EOF
 # Build and load table inet wizard_users from $CONF/policy. Docker's own tables are never touched.
 set -euo pipefail
 . $CONF/policy
-if [ "\$PRIVATE_PORTS" = auto ]; then
-  PRIVATE_PORTS=\$(python3 -c 'import json,sys,re
+if [ "\$APP_ACCESS_PORTS" = auto ]; then
+  APP_ACCESS_PORTS=\$(python3 -c 'import json,sys,re
 try: d=json.load(open(sys.argv[1]))
 except Exception: d={}
 a=d.get("apps",d); a=a.values() if isinstance(a,dict) else a
@@ -163,22 +163,22 @@ cat <<HEAD
 table inet wizard_users
 delete table inet wizard_users
 table inet wizard_users {
-  set private_ports { type inet_service; \$(set_of \$PRIVATE_PORTS) }
-  set cloud_ports { type inet_service; \$(set_of \$CLOUD_PORTS) }
-  set fixer_ports { type inet_service; \$(set_of \$FIXER_PORTS) }
+  set app_access_ports { type inet_service; \$(set_of \$APP_ACCESS_PORTS) }
+  set no_app_access_ports { type inet_service; \$(set_of \$NO_APP_ACCESS_PORTS) }
+  set machine_access_ports { type inet_service; \$(set_of \$MACHINE_ACCESS_PORTS) }
   chain out {
     # before Docker's output DNAT (-100), so the original 127.0.0.1:<port> is what is matched
     type filter hook output priority -160; policy accept;
-    meta skuid $(id -u "$CLOUD") jump cloud
-    meta skuid $(id -u "$FIXER") jump fixer
-    meta skuid $(id -u "$PRIV") jump private
+    meta skuid $(id -u "$NOAPP") jump no_app_access
+    meta skuid $(id -u "$MACHINE") jump machine_access
+    meta skuid $(id -u "$APPACC") jump app_access
   }
 HEAD
-chain cloud cloud_ports; chain fixer fixer_ports; chain private private_ports
+chain no_app_access no_app_access_ports; chain machine_access machine_access_ports; chain app_access app_access_ports
 echo "}"
 } > $CONF/firewall.nft
 nft -f $CONF/firewall.nft
-echo "wizard_users loaded: private=[\$PRIVATE_PORTS] cloud=[\$CLOUD_PORTS] fixer=[\$FIXER_PORTS]"
+echo "wizard_users loaded: app-access=[\$APP_ACCESS_PORTS] no-app-access=[\$NO_APP_ACCESS_PORTS] machine-access=[\$MACHINE_ACCESS_PORTS]"
 EOF
   chmod 755 /usr/local/sbin/wizard-users-firewall
   cat > /etc/systemd/system/wizard-users-firewall.service <<'EOF'
@@ -255,7 +255,7 @@ case "$ACTION" in
     # the Hermes app already exists (a rerun): on a new box `finish` moves the folder the app's install made.
     accounts; sudoers; firewall_unit; proc_and_tailscale
     [ -e "$HAPP/data" ] && hermes_home >/dev/null
-    say "prepared: $APPS owns the apps (no blanket sudo); agents $PRIV $CLOUD $FIXER" ;;
+    say "prepared: $APPS owns the apps (no blanket sudo); agents $APPACC $NOAPP $MACHINE" ;;
   finish)
     accounts; sudoers
     moved=$(hermes_home)
@@ -265,11 +265,11 @@ case "$ACTION" in
     fi
     E=hermes-agent_wizardapps-hermes-agent-engine-1
     if docker ps --format '{{.Names}}' | grep -qx "$E" &&
-       { [ "$moved" = 1 ] || [ "$(docker exec "$E" id -u hermes 2>/dev/null)" != "$(id -u "$PRIV")" ]; }; then
-      say "restarting the Hermes app as $PRIV ($(id -u "$PRIV"))"
+       { [ "$moved" = 1 ] || [ "$(docker exec "$E" id -u hermes 2>/dev/null)" != "$(id -u "$APPACC")" ]; }; then
+      say "restarting the Hermes app as $APPACC ($(id -u "$APPACC"))"
       as_apps wam app stop "hermes-agent:$STORE" >/dev/null; as_apps wam network reconcile >/dev/null
       as_apps wam app start "hermes-agent:$STORE" >/dev/null
-      for _ in $(seq 1 60); do [ "$(docker exec "$E" id -u hermes 2>/dev/null)" = "$(id -u "$PRIV")" ] && break; sleep 2; done
+      for _ in $(seq 1 60); do [ "$(docker exec "$E" id -u hermes 2>/dev/null)" = "$(id -u "$APPACC")" ] && break; sleep 2; done
     fi
     docker ps --format '{{.Names}}' | grep -qx "$E" && say "Hermes engine uid: $(docker exec "$E" id -u hermes 2>/dev/null)"
     files_acl; firewall_unit; proc_and_tailscale; maint_helper

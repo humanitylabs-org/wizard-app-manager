@@ -4,9 +4,9 @@ Opt-in, off by default: everything here (and every four-user branch elsewhere in
 layout file exists. Single-user boxes (every box today): the stock image's uid 1000 (the Wizard user), nothing
 written, nothing changed. Four-user boxes (get.sh with WIZARD_FOUR_USERS=1, or scripts/four-users/migrate.sh): the
 agent is its own Linux account
-(`wizard-private`), named in the root-owned /etc/wizard-users/layout (KEY=value lines, written by root only):
+(`wizard-app-access`), named in the root-owned /etc/wizard-users/layout (KEY=value lines, written by root only):
 
-    PRIVATE_USER=wizard-private
+    APP_ACCESS_USER=wizard-app-access
 
 Every place that acted as "uid 1000" on the agent's files asks `ids()` instead:
 - the Hermes app's engine gets HERMES_UID/HERMES_GID (the stock image remaps its `hermes` user to them at boot and
@@ -45,13 +45,13 @@ def _layout() -> dict:
 
 def configured() -> bool:
     """True on a box whose agent has its own account (layout file or explicit override)."""
-    return bool(os.environ.get("WIZARD_AGENT_UID") or _layout().get("PRIVATE_USER"))
+    return bool(os.environ.get("WIZARD_AGENT_UID") or _layout().get("APP_ACCESS_USER"))
 
 
 def four_users_box() -> bool:
     """The opt-in switch on the wam side: True only when root wrote the four-user layout file. Every four-user code
     path in wam checks this first, so a box without the file behaves exactly as before."""
-    return LAYOUT.is_file() and bool(_layout().get("PRIVATE_USER"))
+    return LAYOUT.is_file() and bool(_layout().get("APP_ACCESS_USER"))
 
 
 def ids() -> tuple[int, int]:
@@ -59,7 +59,7 @@ def ids() -> tuple[int, int]:
     u, g = os.environ.get("WIZARD_AGENT_UID", ""), os.environ.get("WIZARD_AGENT_GID", "")
     if u.isdigit():
         return int(u), int(g) if g.isdigit() else int(u)
-    name = _layout().get("PRIVATE_USER")
+    name = _layout().get("APP_ACCESS_USER")
     if name:
         try:
             pw = pwd.getpwnam(name)

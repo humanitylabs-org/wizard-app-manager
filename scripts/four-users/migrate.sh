@@ -3,12 +3,12 @@
 # NOPASSWD:ALL sudo, and the Hermes app container runs as uid 1000) into four users:
 #   wizard-apps    the old `wizard` account renamed (same uid, same home path): Docker group, Runtipi, wam, app data.
 #                  Loses NOPASSWD:ALL; keeps only the os-patch allowlist wam already installed.
-#   wizard-private the private agent. Hermes home moves to /home/wizard-private/.hermes (0700, owned by it) and the
+#   wizard-app-access the box's own agent. Hermes home moves to /home/wizard-app-access/.hermes (0700, owned by it) and the
 #                  Hermes engine container is remapped to its uid (HERMES_UID). Host processes of this user may
 #                  reach the app MCP ports only (nft meta skuid).
-#   wizard-cloud   frontier/cloud agent: own 0700 home and Hermes home, no docker, no sudo, cannot read app data or
+#   wizard-no-app-access   no app access: own 0700 home and Hermes home, no docker, no sudo, cannot read app data or
 #                  other homes; nft allows only the app ports listed in /etc/wizard-users/policy (owner's choice).
-#   wizard-fixer   troubleshooter: no docker, no app data; sudo only for /usr/local/sbin/wizard-fixer-ctl, a
+#   wizard-machine-access   approved repairs only: no docker, no app data; sudo only for /usr/local/sbin/wizard-machine-access-ctl, a
 #                  root-owned wrapper that runs a fixed set of wam verbs as wizard-apps.
 # Run as root on the box. Idempotent: every step checks its state first. Backup of everything changed goes to
 # /var/lib/wizard-users/backup (rollback.sh uses it). Prints timestamps per step.
@@ -16,7 +16,7 @@ set -euo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 2; }
 
 OLD=${OLD_USER:-wizard}
-APPS=wizard-apps PRIV=wizard-private CLOUD=wizard-cloud FIXER=wizard-fixer
+APPS=wizard-apps APPACC=wizard-app-access NOAPP=wizard-no-app-access MACHINE=wizard-machine-access
 STATE=/var/lib/wizard-users
 BK=$STATE/backup
 CONF=/etc/wizard-users
@@ -66,10 +66,10 @@ mkuser() {  # mkuser name: system-wide normal account, home 0700, no sudo/docker
   chmod 700 "$(getent passwd "$1" | cut -d: -f6)"
   for g in docker sudo adm; do gpasswd -d "$1" "$g" >/dev/null 2>&1 || true; done
 }
-for u in $PRIV $CLOUD $FIXER; do mkuser "$u"; done
+for u in $APPACC $NOAPP $MACHINE; do mkuser "$u"; done
 # root-owned list of the box's own agent accounts (proposed os.sh reads it so their ~/.hermes are not "existing Hermes")
-install -d -m 755 /etc/wizard-users; printf '%s\n' $PRIV $CLOUD $FIXER > /etc/wizard-users/agents
-PUID=$(id -u $PRIV); PGID=$(id -g $PRIV)
+install -d -m 755 /etc/wizard-users; printf '%s\n' $APPACC $NOAPP $MACHINE > /etc/wizard-users/agents
+PUID=$(id -u $APPACC); PGID=$(id -g $APPACC)
 
 step "2. stop the Hermes app (its container must not come back with the old uid)"
 if docker ps --format '{{.Names}}' | grep -q '^hermes-agent_wizardapps-hermes-agent-engine-1$' \
@@ -100,15 +100,15 @@ if command -v tailscale >/dev/null && [ "$(tailscale debug prefs 2>/dev/null | p
   tailscale set --operator="$APPS" && echo "tailscale operator: $OLD -> $APPS"
 fi
 
-step "4. sudoers: no NOPASSWD:ALL for anyone; apps keeps the os-patch allowlist; fixer gets its wrapper"
+step "4. sudoers: no NOPASSWD:ALL for anyone; apps keeps the os-patch allowlist; machine access gets its repair wrapper"
 rm -f "/etc/sudoers.d/90-wizard-$OLD" "/etc/sudoers.d/90-wizard-$APPS"
 if [ -f /etc/sudoers.d/wizard-os-maintenance ] && grep -q "^$OLD " /etc/sudoers.d/wizard-os-maintenance; then
   sed -i "s/^$OLD /$APPS /" /etc/sudoers.d/wizard-os-maintenance
 fi
 install -d -m 755 /usr/local/sbin
-cat > /usr/local/sbin/wizard-fixer-ctl.new <<EOF
+cat > /usr/local/sbin/wizard-machine-access-ctl.new <<EOF
 #!/bin/bash
-# wizard-fixer-ctl: the only thing wizard-fixer may run with sudo. Runs a fixed set of wam verbs as $APPS.
+# wizard-machine-access-ctl: the only thing wizard-machine-access may run with sudo. Runs a fixed set of wam verbs as $APPS.
 # Never a shell, never wam flags from the caller, app ids checked against a strict pattern.
 set -euo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -118,7 +118,7 @@ wam() { runuser -u $APPS -- env -i HOME="\$AHOME" USER=$APPS LOGNAME=$APPS XDG_R
   "\$AHOME/.local/bin/wam" "\$@"; }
 app() { [[ "\${1:-}" =~ ^[a-z0-9][a-z0-9-]{0,62}(:[a-z0-9-]{1,40})?\$ ]] || { echo "bad app id" >&2; exit 2; }; }
 verb=\${1:-}; [ \$# -le 2 ] || { echo "too many arguments" >&2; exit 2; }
-logger -t wizard-fixer-ctl "by \${SUDO_USER:-?}: \$*"
+logger -t wizard-machine-access-ctl "by \${SUDO_USER:-?}: \$*"
 case "\$verb" in
   doctor)   wam doctor ;;
   apps)     wam apps ;;
@@ -130,18 +130,18 @@ case "\$verb" in
   install)  app "\${2:-}"; wam install "\$2" ;;
   start-all) wam app start-all ;;
   runtipi-restart) wam restart ;;
-  *) echo "usage: wizard-fixer-ctl doctor|apps|slots|start-all|runtipi-restart|start|stop|restart|update|install <app>" >&2; exit 2 ;;
+  *) echo "usage: wizard-machine-access-ctl doctor|apps|slots|start-all|runtipi-restart|start|stop|restart|update|install <app>" >&2; exit 2 ;;
 esac
 EOF
-install -o root -g root -m 755 /usr/local/sbin/wizard-fixer-ctl.new /usr/local/sbin/wizard-fixer-ctl
-rm -f /usr/local/sbin/wizard-fixer-ctl.new
-printf '%s ALL=(root) NOPASSWD: /usr/local/sbin/wizard-fixer-ctl\n' "$FIXER" > /etc/sudoers.d/91-wizard-fixer.new
-chmod 440 /etc/sudoers.d/91-wizard-fixer.new
-visudo -cqf /etc/sudoers.d/91-wizard-fixer.new && mv -f /etc/sudoers.d/91-wizard-fixer.new /etc/sudoers.d/91-wizard-fixer
+install -o root -g root -m 755 /usr/local/sbin/wizard-machine-access-ctl.new /usr/local/sbin/wizard-machine-access-ctl
+rm -f /usr/local/sbin/wizard-machine-access-ctl.new
+printf '%s ALL=(root) NOPASSWD: /usr/local/sbin/wizard-machine-access-ctl\n' "$MACHINE" > /etc/sudoers.d/91-wizard-machine-access.new
+chmod 440 /etc/sudoers.d/91-wizard-machine-access.new
+visudo -cqf /etc/sudoers.d/91-wizard-machine-access.new && mv -f /etc/sudoers.d/91-wizard-machine-access.new /etc/sudoers.d/91-wizard-machine-access
 visudo -cq
 
-step "5. Hermes home -> /home/$PRIV/.hermes (0700, uid $PUID); app path becomes a symlink; engine runs as $PUID"
-PH=/home/$PRIV/.hermes
+step "5. Hermes home -> /home/$APPACC/.hermes (0700, uid $PUID); app path becomes a symlink; engine runs as $PUID"
+PH=/home/$APPACC/.hermes
 if [ -d "$HAPP/data" ] && [ ! -L "$HAPP/data" ]; then
   [ -e "$PH" ] && mv "$PH" "$PH.empty-$(date +%s)"
   mv "$HAPP/data" "$PH"
@@ -151,10 +151,10 @@ fi
 chown -R "$PUID:$PGID" "$PH"; chmod 700 "$PH"
 # wam (as the apps uid) still reads/edits config.yaml from the host and through `docker exec -u 1000:1000`
 # (wam/agent_link.py, doctor). wizard-apps holds Docker, so it is root-equivalent anyway: an ACL for it hides nothing
-# that matters, and "other" (wizard-cloud, wizard-fixer) stays at 0.
+# that matters, and "other" (wizard-no-app-access, wizard-machine-access) stays at 0.
 command -v setfacl >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -qq acl >/dev/null
 setfacl -R -m "u:$AUID:rwX" -m "d:u:$AUID:rwX" -m "d:u:$PUID:rwX" "$PH"
-setfacl -m "u:$AUID:x" "/home/$PRIV"   # traverse only, to reach .hermes through the app-data symlink
+setfacl -m "u:$AUID:x" "/home/$APPACC"   # traverse only, to reach .hermes through the app-data symlink
 chmod o-rwx "$PH"
 # HERMES_UID/GID in the engine's environment (the release compose says 1000). Text edit: the file has !override
 # tags that a plain YAML loader refuses, and wam keeps the parts of this file it did not write.
@@ -179,13 +179,13 @@ open(p, "w").write("\n".join(out))
 print("override: HERMES_UID/GID =", uid, gid)
 PY
 
-step "5b. Files shares the private agent's engine mounts (Inbox, Imported rw; Downloads ro): ACL for uid $PUID"
+step "5b. Files shares the app-access agent's engine mounts (Inbox, Imported rw; Downloads ro): ACL for uid $PUID"
 M=$RT/media
 for d in Inbox Imported; do [ -d "$M/$d" ] && setfacl -R -m "u:$PUID:rwX" -m "d:u:$PUID:rwX" -m "d:u:$AUID:rwX" "$M/$d"; done
 [ -d "$M/Downloads" ] && setfacl -R -m "u:$PUID:rX" -m "d:u:$PUID:rX" "$M/Downloads"
 
-step "6. cloud + fixer Hermes homes (0700, skeleton only: no model sign-in here)"
-for u in $CLOUD $FIXER; do
+step "6. no-app-access + machine-access Hermes homes (0700, skeleton only: no model sign-in here)"
+for u in $NOAPP $MACHINE; do
   h=/home/$u/.hermes
   install -d -o "$u" -g "$u" -m 700 "$h"
   [ -f "$h/config.yaml" ] || { printf '# %s Hermes home (rehearsal skeleton). MCP servers: only apps the owner allows.\nmcp_servers: {}\n' "$u" > "$h/config.yaml"; chown "$u:$u" "$h/config.yaml"; chmod 600 "$h/config.yaml"; }
@@ -197,12 +197,12 @@ if [ ! -f "$CONF/policy" ]; then
   cat > "$CONF/policy" <<'EOF'
 # Which local TCP ports each agent's host processes may open (space separated). Everything else on this host
 # (any local address) and every private/Tailscale/container address is refused. Internet stays open.
-# PRIVATE_PORTS=auto: every app MCP port in wizard-apps' ~/.wizard-os/apps.json (as `wam apps` writes it).
-PRIVATE_PORTS=auto
-# The cloud agent: only the apps the owner allows (rehearsal: Transcriber only).
-CLOUD_PORTS="8791"
-# The fixer works through sudo wizard-fixer-ctl (runs as wizard-apps); its own processes reach no app.
-FIXER_PORTS=""
+# APP_ACCESS_PORTS=auto: every app MCP port in wizard-apps' ~/.wizard-os/apps.json (as `wam apps` writes it).
+APP_ACCESS_PORTS=auto
+# No app access: only the apps the owner allows (rehearsal: Transcriber only).
+NO_APP_ACCESS_PORTS="8791"
+# Machine access works through sudo wizard-machine-access-ctl (runs as wizard-apps); its own processes reach no app.
+MACHINE_ACCESS_PORTS=""
 EOF
 fi
 cat > /usr/local/sbin/wizard-users-firewall <<EOF
@@ -210,8 +210,8 @@ cat > /usr/local/sbin/wizard-users-firewall <<EOF
 # Build and load table inet wizard_users from $CONF/policy. Docker's own tables are never touched.
 set -euo pipefail
 . $CONF/policy
-if [ "\$PRIVATE_PORTS" = auto ]; then
-  PRIVATE_PORTS=\$(python3 -c 'import json,sys,re
+if [ "\$APP_ACCESS_PORTS" = auto ]; then
+  APP_ACCESS_PORTS=\$(python3 -c 'import json,sys,re
 d=json.load(open(sys.argv[1])); a=d.get("apps",d); a=a.values() if isinstance(a,dict) else a
 print(" ".join(sorted({m.group(1) for v in a if isinstance(v,dict) and isinstance(v.get("mcp"),dict)
   for m in [re.search(r"127\.0\.0\.1:(\d+)/", str(v["mcp"].get("url","")))] if m})))' $AHOME/.wizard-os/apps.json)
@@ -235,22 +235,22 @@ cat <<HEAD
 table inet wizard_users
 delete table inet wizard_users
 table inet wizard_users {
-  set private_ports { type inet_service; \$(set_of \$PRIVATE_PORTS) }
-  set cloud_ports { type inet_service; \$(set_of \$CLOUD_PORTS) }
-  set fixer_ports { type inet_service; \$(set_of \$FIXER_PORTS) }
+  set app_access_ports { type inet_service; \$(set_of \$APP_ACCESS_PORTS) }
+  set no_app_access_ports { type inet_service; \$(set_of \$NO_APP_ACCESS_PORTS) }
+  set machine_access_ports { type inet_service; \$(set_of \$MACHINE_ACCESS_PORTS) }
   chain out {
     # before Docker's output DNAT (-100), so the original 127.0.0.1:<port> is what is matched
     type filter hook output priority -160; policy accept;
-    meta skuid $(id -u $CLOUD) jump cloud
-    meta skuid $(id -u $FIXER) jump fixer
-    meta skuid $(id -u $PRIV) jump private
+    meta skuid $(id -u $NOAPP) jump no_app_access
+    meta skuid $(id -u $MACHINE) jump machine_access
+    meta skuid $(id -u $APPACC) jump app_access
   }
 HEAD
-chain cloud cloud_ports; chain fixer fixer_ports; chain private private_ports
+chain no_app_access no_app_access_ports; chain machine_access machine_access_ports; chain app_access app_access_ports
 echo "}"
 } > $CONF/firewall.nft
 nft -f $CONF/firewall.nft
-echo "wizard_users loaded: private=[\$PRIVATE_PORTS] cloud=[\$CLOUD_PORTS] fixer=[\$FIXER_PORTS]"
+echo "wizard_users loaded: app-access=[\$APP_ACCESS_PORTS] no-app-access=[\$NO_APP_ACCESS_PORTS] machine-access=[\$MACHINE_ACCESS_PORTS]"
 EOF
 chmod 755 /usr/local/sbin/wizard-users-firewall
 cat > /etc/systemd/system/wizard-users-firewall.service <<'EOF'

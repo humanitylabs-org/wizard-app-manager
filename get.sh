@@ -1119,7 +1119,7 @@ if [ "$(id -u)" -eq 0 ] && [ "$MODE" != alongside ]; then
   FOUR=0
   if [ "$WUSER" = wizard-apps ] && { [ -f "$USERS_DIR/agents" ] || { [ "${WIZARD_FOUR_USERS:-0}" = 1 ] && [ "$(wos_mode "$WUSER")" = none ]; }; }; then
     FOUR=1
-    # scripts/four-users-root.sh: accounts, layout file, sudoers (no NOPASSWD:ALL; fixer wrapper), firewall, /proc
+    # scripts/four-users-root.sh: accounts, layout file, sudoers (no NOPASSWD:ALL; repair wrapper), firewall, /proc
     # hidepid and the Tailscale socket; `finish` (after the apps account's phase, below) the Hermes home and helper.
     FOUR_HELPER="$(mktemp)"; wizard_fetch "$(repo_raw scripts/four-users-root.sh)" "$FOUR_HELPER"
     bash "$FOUR_HELPER" prepare "$WUSER"
@@ -1159,7 +1159,7 @@ if [ "$(id -u)" -eq 0 ] && [ "$MODE" != alongside ]; then
   if [ "$FOUR" = 1 ]; then
     # the apps account's phase returns here (no exec) so root can finish the agents' side afterwards
     rc=0; AS_USER_RETURN=1 as_user "$WUSER" fresh || rc=$?
-    say "Four users: the agents' side (Hermes home under ${WIZARD_PRIVATE_USER:-wizard-private}, firewall, helper)"
+    say "Four users: the agents' side (Hermes home under ${WIZARD_APP_ACCESS_USER:-wizard-app-access}, firewall, helper)"
     frc=0; bash "$FOUR_HELPER" finish "$WUSER" || frc=$?
     rm -f "$FOUR_HELPER"
     [ "$frc" -eq 0 ] || echo "WizardOS four users: finishing the agents' side failed (exit $frc); run the same command again." >&2

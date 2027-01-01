@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # rollback.sh: undo migrate.sh on the box (root). Idempotent. Puts back: the `wizard` name, NOPASSWD:ALL sudoers
 # and the maintenance rule as they were, the Hermes home inside app-data owned by the apps uid, the Hermes override,
-# no firewall table, no fixer wrapper. The three new accounts are removed (KEEP_USERS=1 keeps them and their homes).
+# no firewall table, no repair wrapper. The three new accounts are removed (KEEP_USERS=1 keeps them and their homes).
 # The faster, exact alternative on the test VM is the qcow2 snapshot `installed-stock`.
 set -euo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 2; }
-OLD=wizard APPS=wizard-apps PRIV=wizard-private CLOUD=wizard-cloud FIXER=wizard-fixer STORE=wizardapps
+OLD=wizard APPS=wizard-apps APPACC=wizard-app-access NOAPP=wizard-no-app-access MACHINE=wizard-machine-access STORE=wizardapps
 BK=/var/lib/wizard-users/backup
 [ -f "$BK/done" ] || { echo "no backup at $BK: migrate.sh never ran here" >&2; exit 2; }
 T0=$(date +%s); step() { printf '\n[%3ss] == %s\n' "$(( $(date +%s) - T0 ))" "$*"; }
@@ -28,11 +28,11 @@ for d in Inbox Imported Downloads; do setfacl -bR "$RT/media/$d" 2>/dev/null || 
 chown -R "$AUID:$AUID" "$HAPP/data"; chmod 777 "$HAPP/data"
 [ -f "$BK/hermes-override.yml" ] && install -o "$AUID" -g "$AUID" -m 644 "$BK/hermes-override.yml" "$OVR"
 
-step "3. firewall table, unit and fixer wrapper removed"
+step "3. firewall table, unit and repair wrapper removed"
 systemctl disable --now wizard-users-firewall.service 2>/dev/null || true
 nft delete table inet wizard_users 2>/dev/null || true
 rm -f /etc/systemd/system/wizard-users-firewall.service /usr/local/sbin/wizard-users-firewall \
-      /usr/local/sbin/wizard-fixer-ctl /etc/sudoers.d/91-wizard-fixer
+      /usr/local/sbin/wizard-machine-access-ctl /etc/sudoers.d/91-wizard-machine-access
 rm -rf /etc/wizard-users
 # four-users-root.sh: /proc hidepid, the Tailscale socket drop-in and their groups
 sed -i -E '/^proc\s+\/proc\s+proc\s+defaults,hidepid=invisible/d' /etc/fstab
@@ -59,7 +59,7 @@ visudo -cq
 
 step "6. new accounts"
 if [ "${KEEP_USERS:-0}" != 1 ]; then
-  for u in $PRIV $CLOUD $FIXER; do id "$u" >/dev/null 2>&1 && { pkill -9 -u "$u" || true; userdel -r "$u" 2>/dev/null || userdel "$u"; }; done
+  for u in $APPACC $NOAPP $MACHINE; do id "$u" >/dev/null 2>&1 && { pkill -9 -u "$u" || true; userdel -r "$u" 2>/dev/null || userdel "$u"; }; done
 fi
 
 step "7. Docker, the user manager and Hermes back"

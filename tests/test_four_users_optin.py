@@ -24,11 +24,11 @@ def box(tmp_path):
     return Box(tmp_path)
 
 
-def _users_dir(tmp_path: Path, agents=("wizard-private", "wizard-cloud", "wizard-fixer")) -> Path:
+def _users_dir(tmp_path: Path, agents=("wizard-app-access", "wizard-no-app-access", "wizard-machine-access")) -> Path:
     d = tmp_path / "etc-wizard-users"
     d.mkdir(exist_ok=True)
     (d / "agents").write_text("".join(a + "\n" for a in agents))
-    (d / "layout").write_text("APPS_USER=wizard-apps\nPRIVATE_USER=wizard-private\n")
+    (d / "layout").write_text("APPS_USER=wizard-apps\nAPP_ACCESS_USER=wizard-app-access\n")
     return d
 
 
@@ -86,9 +86,9 @@ def test_switch_on_plans_the_apps_account(box, tmp_path):
 def test_agent_accounts_are_not_existing_hermes_installs(box, tmp_path):
     """On a four-user box each agent account has a ~/.hermes; a rerun must not stop at 'several Hermes installs'."""
     d = _users_dir(tmp_path)
-    for i, u in enumerate(("wizard-apps", "wizard-private", "wizard-cloud", "wizard-fixer")):
+    for i, u in enumerate(("wizard-apps", "wizard-app-access", "wizard-no-app-access", "wizard-machine-access")):
         box.add_user(u, 1000 + i)
-    for u in ("wizard-private", "wizard-cloud", "wizard-fixer"):
+    for u in ("wizard-app-access", "wizard-no-app-access", "wizard-machine-access"):
         box.hermes(u)
     box.wos("wizard-apps", "fresh")
     on = box.run("root", WIZARD_CHECK="1", WIZARD_USERS_DIR=str(d))
@@ -150,7 +150,7 @@ def test_agent_user_with_the_layout_writes_the_marked_block(monkeypatch, tmp_pat
     import pwd
     me = pwd.getpwuid(os.getuid()).pw_name
     layout = tmp_path / "layout"
-    layout.write_text(f"PRIVATE_USER={me}\n")
+    layout.write_text(f"APP_ACCESS_USER={me}\n")
     au = _reload(monkeypatch, layout)
     assert au.four_users_box() and au.ids() == (os.getuid(), os.getgid())
     ovr = tmp_path / "rt" / "user-config" / "wizardapps" / "hermes-agent" / "docker-compose.yml"
@@ -182,6 +182,37 @@ def test_builder_bundle_keeps_its_old_error_without_the_layout(monkeypatch, tmp_
     with pytest.raises(PermissionError, match=r"belongs to another user and sudo -n is unavailable"):
         builder_bundle._sudo(["cat", "/nope/config.yaml"])
     assert not called
+
+
+def test_root_files_borrows_the_small_runtipi_image(monkeypatch):
+    """Not the 5 GB Hermes image, whose container start timed out while the disk was busy with an install."""
+    from wam import root_files
+    monkeypatch.delenv("WAM_ROOT_FILES_IMAGE", raising=False)
+    calls = []
+
+    def fake(cmd, **kw):
+        calls.append((cmd, kw))
+        return subprocess.CompletedProcess(cmd, 0, "runtipi-image\n", "")
+    monkeypatch.setattr(root_files.subprocess, "run", fake)
+    root_files.run(["cat", "--", "/etc/hostname"])
+    assert calls[0][0][-1] == "runtipi" and "runtipi-image" in calls[1][0]
+    assert calls[1][1]["timeout"] >= 300 and "/etc:/etc" in calls[1][0]
+    with pytest.raises(OSError, match="not an allowed command"):
+        root_files.run(["sh", "-c", "id"])
+
+
+def test_account_names_are_the_same_everywhere():
+    """One set of names in every script; the repair account's sudo is its wrapper and nothing else."""
+    names = {"wizard-apps", "wizard-no-app-access", "wizard-app-access", "wizard-machine-access"}
+    root = (REPO / "scripts/four-users-root.sh").read_text()
+    for f in ("migrate.sh", "rollback.sh", "verify.sh"):
+        text = (REPO / "scripts/four-users" / f).read_text()
+        assert all(n in text for n in names), f
+    assert all(n in root for n in names)
+    for f in (REPO / "get.sh", REPO / "scripts/four-users-root.sh", *(REPO / "scripts/four-users").iterdir()):
+        assert not re.search(r"wizard-(private|fixer|cloud)(?![a-z])(?!-access)", f.read_text()), f
+    rules = re.findall(r"ALL=\(root\) NOPASSWD: (\S+?)\\n", root)
+    assert rules == ["/usr/local/sbin/wizard-machine-access-ctl"]
 
 
 def test_no_four_user_default_on_anywhere():

@@ -1,8 +1,18 @@
 # Four users (opt-in, off by default)
 
 Splits a WizardOS box into four Linux accounts: `wizard-apps` (Docker, Runtipi, wam, app data; no blanket sudo),
-`wizard-private` (the box's own Hermes, uid of the `hermes-agent` engine), `wizard-cloud` (cloud agent: no Docker,
-no sudo, egress limited by nft) and `wizard-fixer` (sudo only for `/usr/local/sbin/wizard-fixer-ctl`).
+`wizard-app-access` (the box's own Hermes, uid of the `hermes-agent` engine), `wizard-no-app-access` (no app access: no Docker,
+no sudo, egress limited by nft) and `wizard-machine-access` (sudo only for `/usr/local/sbin/wizard-machine-access-ctl`).
+
+| Account | What it is | Access |
+|---|---|---|
+| `wizard-apps` | infrastructure, not an agent | Docker, Runtipi, wam, all app data |
+| `wizard-no-app-access` | No App Access | its own home and the internet; only the app ports in `/etc/wizard-users/policy` |
+| `wizard-app-access` | App Access | its own home and the apps' tool ports; no app data folders, Docker or sudo |
+| `wizard-machine-access` | Approved Repairs | the fixed verbs of `wizard-machine-access-ctl`; never a shell, Docker or app data |
+
+The account decides access; the model does not. Any of them may use any model, and changing the model never changes
+what the account can reach. `wizard-machine-access` is not an administrator account.
 
 Nothing here runs unless someone asks for it:
 

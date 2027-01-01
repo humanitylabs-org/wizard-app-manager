@@ -12,19 +12,20 @@ import subprocess
 from pathlib import Path
 
 ALLOWED = {"cat", "install", "mv"}
-ENGINE_SERVICE = "hermes-agent-engine"
+RUNTIPI = "runtipi"
 
 
 def _image(docker: list[str]) -> str:
-    """An image with coreutils: the running Hermes engine's (it ships cat/install/mv), else the WAM_ROOT_FILES_IMAGE."""
+    """The running Runtipi's image (it has cat/install/mv), as install.sh's as_root uses. Not the Hermes engine's: that
+    one is 5 GB, and on a busy disk during an install its container took over a minute to start (VM, 1 Jan 2027)."""
     img = os.environ.get("WAM_ROOT_FILES_IMAGE", "")
     if img:
         return img
-    p = subprocess.run(docker + ["ps", "--filter", f"label=com.docker.compose.service={ENGINE_SERVICE}",
-                                 "--format", "{{.Image}}"], capture_output=True, text=True, timeout=15)
-    img = (p.stdout or "").strip().splitlines()[0] if (p.stdout or "").strip() else ""
-    if not img:
-        raise OSError("no running Hermes engine to borrow an image from (set WAM_ROOT_FILES_IMAGE)")
+    p = subprocess.run(docker + ["inspect", "--format", "{{.Config.Image}}", RUNTIPI], capture_output=True, text=True,
+                       timeout=60)
+    img = (p.stdout or "").strip()
+    if p.returncode or not img:
+        raise OSError("no runtipi container to borrow an image from (set WAM_ROOT_FILES_IMAGE)")
     return img
 
 
@@ -46,6 +47,6 @@ def run(args: list[str], **kw) -> subprocess.CompletedProcess:
         cmd += ["-v", f"{m}:{m}"]
     cmd += [_image(docker), *real[1:]]
     kw.setdefault("capture_output", True)
-    kw.setdefault("timeout", 60)
+    kw.setdefault("timeout", 300)   # a busy disk, not a hang: see _image
     kw.setdefault("check", True)
     return subprocess.run(cmd, **kw)

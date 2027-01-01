@@ -114,7 +114,7 @@ class Access:
                       (box.home, *(box.runtipi_root / part for part in
                                    ('app-data', 'apps', 'user-config', 'repos')), self.files)]
         # Four users: the main agent's app-data folder is a symlink to its own account's home
-        # (/home/wizard-private/.hermes). Restore and undo set its entries aside there, so it is a root
+        # (/home/wizard-app-access/.hermes). Restore and undo set its entries aside there, so it is a root
         # too, and the helper's one bind mount covers it (common ancestor, so renames stay in one mount).
         self.extra = []
         from ..agent_user import four_users_box

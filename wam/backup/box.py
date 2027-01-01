@@ -1061,7 +1061,7 @@ class HermesRunner:
             raise HermesError(f"could not take over the archive hermes backup wrote ({e})") from None
 
     def _own(self, agent: Agent, path: Path) -> None:
-        """Four users: the agent home's owner (wizard-private) is not this account, so the archive its one-off
+        """Four users: the agent home's owner (wizard-app-access) is not this account, so the archive its one-off
         container wrote (mode 0600) is unreadable here. Hand it to this account with a root one-off container
         (Docker group = root-equivalent already; no sudo). Nothing to do when this account owns the home."""
         try:
