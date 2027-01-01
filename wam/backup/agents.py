@@ -32,6 +32,7 @@ KEEP_DIRS = ("bin", "logs", "runtime", "cache", "audio_cache", "image_cache", ".
              "plugins/wizard-product", "backups", "node_modules", "node", "hermes-agent", ".venv", "venv")
 KEEP_RE = re.compile(r"(\.lock$|\.pid$|-wal$|-shm$|\.bak$|^state\.db\.|^\.update_check$|^models_dev_cache"
                      r"|^\.skills_prompt_snapshot\.json$|^gateway_state\.json$|(^|/)\.DS_Store$)")
+SQLITE_SIDECAR = re.compile(r"\.db-(wal|shm)$")
 WIZARD_ENV = re.compile(r"^\s*(export\s+)?(API_SERVER_[A-Z_]*|WIZARD_[A-Z0-9_]*|HERMES_DASHBOARD[A-Z_]*)\s*=")
 WIZARD_PLUGINS = ("wizard-os", "wizard-product")
 
@@ -114,7 +115,9 @@ def movable_entries(home: Path) -> list[str]:
             return
         for n in names:
             rel = f"{prefix}{n}"
-            if keep_in_place(rel):
+            # A database's -wal/-shm is per-machine for a backup, but it goes wherever its database goes: left behind,
+            # it is replayed into the database put there next and destroys it (#1853).
+            if keep_in_place(rel) and not SQLITE_SIDECAR.search(rel):
                 continue
             if _keep_parent(rel) and (d / n).is_dir() and not (d / n).is_symlink():
                 walk(d / n, rel + "/")
@@ -185,15 +188,22 @@ def check_and_filter(src: Path, dst: Path) -> dict:
     return {"files": kept, "skipped": len(skipped), "skipped_examples": sorted({s.split("/")[0] for s in skipped})[:12]}
 
 
+def zip_member(z: zipfile.ZipFile, rel: str) -> zipfile.ZipInfo | None:
+    """The member of a Hermes backup that holds `rel` of the agent's home (at the top, or under the one top folder)."""
+    for i in z.infolist():
+        n = i.filename
+        if n == rel or n.endswith("/" + rel) and n.count("/") == rel.count("/") + 1:
+            return i
+    return None
+
+
 def read_zip_member(src: Path, rel: str) -> bytes | None:
     try:
         with zipfile.ZipFile(src) as z:
-            for n in z.namelist():
-                if n == rel or n.endswith("/" + rel) and n.count("/") == rel.count("/") + 1:
-                    return z.read(n)
+            i = zip_member(z, rel)
+            return z.read(i) if i else None
     except (zipfile.BadZipFile, OSError, KeyError):
         return None
-    return None
 
 
 def _env_map(text: str) -> dict[str, str]:
@@ -243,9 +253,11 @@ def active_record(cfg_text: bytes | None, env_text: bytes | None, jobs_text: byt
     return {"messaging": sorted(on), "cron": sorted(jobs)}
 
 
+ACTIVE_FILES = ("config.yaml", ".env", "cron/jobs.json")      # what active_record reads, in its order
+
+
 def active_from_zip(zip_path: Path) -> dict:
-    return active_record(read_zip_member(zip_path, "config.yaml"), read_zip_member(zip_path, ".env"),
-                         read_zip_member(zip_path, "cron/jobs.json"))
+    return active_record(*(read_zip_member(zip_path, rel) for rel in ACTIVE_FILES))
 
 
 # ---------------------------------------------------------------- this box's wiring

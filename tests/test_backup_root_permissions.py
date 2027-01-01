@@ -266,12 +266,12 @@ def test_root_owned_media_export_verify_import_receipt_and_undo(world, denied_ho
     assert exported['ok'] and restore.verify(new.box(), out, keys)['ok']
     assert box_digest(new.box()) == before  # verify writes nothing
     real_apply = restore._apply
-    def apply(box, r, p, agents):
+    def apply(box, r, p, agents, hold):
         # After staging, renamed root-owned originals remain inaccessible. Also
         # deny future Undo stashes so cleanup must use the helper, not skip them.
         protect(r.froot / 'before')
         protect(r.froot / 'undone')
-        return real_apply(box, r, p, agents)
+        return real_apply(box, r, p, agents, hold)
     monkeypatch.setattr(restore, '_apply', apply)
     report = restore.import_bundle(new.box(), out, keys, yes=True)
     assert report['ok'] and not report['partial']

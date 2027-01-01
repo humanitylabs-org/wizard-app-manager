@@ -39,8 +39,8 @@ only the entries actually moved; it never sets aside untouched entries. Undo's o
 so retrying a partial Undo does not set aside already restored originals.
 
 A digest mismatch is **not** a completed Undo: status remains `undo-failed`, `undo_failed` is true, recovery copies
-are retained, and `wam backup undo` may be retried after resolving the reported difference. Success alone marks
-`undone` and removes temporary recovery data. A cross-filesystem set-aside is refused without copying/deleting the
+are retained, and `wam backup undo` finishes it when run again. Success alone marks `undone` and removes temporary
+recovery data. A cross-filesystem set-aside is refused without copying/deleting the
 original: atomically renaming that agent home requires its undo staging to be on the same filesystem.
 
 Regression coverage: `tests/test_backup_move_journal.py` injects failure immediately before and after every move
@@ -117,7 +117,7 @@ the old one. This is **not** an online clone or seamless scheduler/login failove
 
 | Entry | What |
 |---|---|
-| `manifest.json` (first) | format, created_at, source (`arch`, `os`, `mode`: `full` / `alongside`, Wizard versions: wam commit, Runtipi version, Agent Service/shell version), `agents[]`, `apps[]`, `files` totals, `active` (which cron jobs, messaging platforms and backup schedule were on). No secrets. |
+| `manifest.json` (first) | format, created_at, source (`arch`, `os`, `mode`: `full` / `alongside`, Wizard versions: wam commit, Runtipi version, Agent Service/shell version), `agents[]`, `apps[]`, `files` totals, `active` (which cron jobs, messaging platforms and backup schedule were on; an import fills an agent's empty record in from its archive, because scheduled backups made before #1854 recorded nothing). No secrets. |
 | `wizard-os/…` | The Wizard home (`~/.wizard-os`): settings, launcher, subjects, routes, app bindings, grants, devices, links/aliases, app secrets. Excluded: caches, `*.bak*`, regenerated `skills/` and `apps.json`, agent homes (captured below), and per-machine identity (`api-token`, `mcp-token`, `runtipi-operator.json`, `agent-runtime/`). |
 | `agents/<id>/agent.json`, `agents/<id>/hermes-backup.zip`, `agents/<id>/folder/…` | Every agent. The home is captured with stock `hermes backup` (SQLite backup API, Hermes' own excludes). The main agent is `hermes` whether it is the box's Runtipi `hermes-agent` app (full) or the host Hermes (alongside). Extra agents also carry their small Wizard files (`runtime.key`, `gateway.key`, `service-state.json`, `package/`; not `home/` or `upload-staging/`) so a new agent's keys match its imported `.env`. Credentials stay inside the encrypted file. |
 | `agents-root/…` | The Agent Service's own files beside the agent folders: agent-data grants (`.agent-grants.json`), the main agent's app choices (`.main-agent.json`), the apps already offered to agents (`.apps-seen.json`). Plain top-level files only; temporary and lock files stay. Import sets this box's aside and undo puts them back. |
@@ -159,7 +159,9 @@ refused.
    (`rename`, same filesystem, exact and instant) into `restores/<stamp>/before/`, with a digest of everything
    moved. Record which apps were installed before. App data belongs to the app containers (root), so each app the
    restore replaces is stopped and archived as root into `before/apps/` (a copy, not a rename), and so are named
-   volumes an app the restore installs would overwrite (`before/volumes/`). The
+   volumes an app the restore installs would overwrite (`before/volumes/`). An app that was removed earlier leaves
+   its data behind (`wam uninstall` keeps it); when the restore installs that app again, those folders are archived
+   into `before/apps/` too, before the backup's data takes their place. The
    owner's files are set aside inside the files folder itself (`media/.wizard-restore/<stamp>/`): on a Mac it is a
    mounted Mac folder that cannot be renamed. Every step is journaled, so undo also works after a crash half way.
 5. **Apply**: install missing apps at this box's release (the bundled package only when the store has none); swap
@@ -173,7 +175,21 @@ refused.
    and agents, health-check. Write `restores/<stamp>/receipt.json`.
 
 **Undo** (`wam backup undo`): stop, move the restored data aside, move `before/` back, uninstall the apps the restore
-installed, start, and compare the digest with the one taken before the restore.
+installed (what such an app had left behind before the import goes back), start, and compare the digest with the one
+taken before the restore. When the comparison fails, the command names the apps (or parts of the Wizard) that differ
+and keeps every copy.
+
+**Undo again** after such a failed comparison (`wam/backup/undo_again.py`): the Wizard has been in use since, so only
+what was reported, and any app whose step did not finish, is looked at. If that is right by now, undo finishes without
+stopping anything. A reported app that still differs is put back from its undo copy once more; what was in it by then
+is first archived to `restores/<stamp>/since-undo/`, which the output names (delete it when it is not needed), and
+nothing is replaced when that copy cannot be made. A reported difference that has no copy (the original itself was
+moved back into place), or is in an app the owner has installed again since, stays as it is and is listed, in the output and as `undo_left_as_is` in the journal.
+
+While an import or undo swaps app data, nothing else starts those apps: it holds a lock (`wam/restore_lock.py`, a
+`flock` on the Runtipi folder) that the network, connections and key-file watches of `wam serve` and the hourly app
+updates respect. The lock is let go once the data is in place, before the apps start again. An import or undo waits up to
+15 minutes for an app restart or update that is already going, then refuses without changing anything.
 
 The old machine is never changed by export: it stays the rollback copy. The new one runs nothing on its own until
 the owner switches over.
@@ -225,7 +241,8 @@ both a repository and a `.wizardbackup` file. Nothing readable leaves the box: r
 pack, index and snapshot (AES-256-CTR + Poly1305) before upload.
 
 **One run** (`wam backup run`, what the systemd `--user` timer runs with `--scheduled`): lock → restic present →
-open (or create) the repository → **stale locks**: a restic lock made on this box by a process that no longer
+open (or create) the repository (read without a lock, so a dead prune's exclusive lock cannot stop the run before the
+next step) → **stale locks**: a restic lock made on this box by a process that no longer
 runs (a crashed earlier run) is removed with `restic unlock`, which only removes stale locks, when this box noted
 starting that restic (`~/.cache/wizard-backup/restic-started.jsonl`) or the lock is older than restic's 30-minute
 stale limit; a lock held by a live process, made on another machine, or young and not started here (a box with the
@@ -319,6 +336,24 @@ another restic there). A download whose sha256 differs is refused and nothing is
 only fires while the user has a systemd instance, so `schedule set` runs `loginctl enable-linger` for the box user
 (skipped under tests).
 
+**Time limits (#1828).** Each phase has its own: capture and upload 24 h (scheduled runs only; none for a run started
+by hand), `forget --prune` 12 h, each `restic check` 24 h, everything around them 4 h. The service's
+`TimeoutStartSec` is their sum (88 h, `schedule.RUN_LIMIT`), so a phase always ends by its own limit first and systemd
+only ends a run that is truly stuck. A daily timer does not start a second run while one is going. No systemd override
+is needed on a large repository. `wam backup status --json` gives both limits (`run_limit_seconds`,
+`stop_limit_seconds`) to a program that starts `wam backup run` itself.
+
+**Stopping a run.** SIGTERM (systemd, or `kill`) or Ctrl-C on `wam backup run` / `prune` starts an app that was stopped
+for its archive again, asks restic to stop so it removes its own lock, and kills it after a minute if it has not
+(`TimeoutStopSec` is 20 min, mostly for that app start). The status then says `kind: "Stopped"` and whether the
+snapshot was already saved. Never SIGKILL only `wam`: restic would go on and keep the repository locked.
+
+**Existing units.** Every WizardOS update (`install.sh`) and the start of each scheduled run bring an older service file
+up to date, and systemd applies the new limit to a run already going. In a file the owner changed, only the old
+`TimeoutStartSec=6h` line is corrected; drop-ins (`wizard-backup.service.d/*.conf`) and an existing timer are never
+touched (except on a box that switched from alongside to standard: [drop-ins are taken out
+there](alongside-to-standard.md#what-is-left-on-the-host)). The nightly maintenance catch-up starts this same service and waits for it at most 2 hours.
+
 **Restore from the repository.** `wam backup import --from-repo [SNAPSHOT|latest]` (target from `backup.json`, or
 `--s3/--path/--sftp` plus `--s3-credentials-file` / `WIZARD_S3_*` / a prompt on a new box; key by the usual rules)
 reads the snapshot with `restic dump` straight into the **same** verify-and-stage pass as a file import (member
@@ -391,6 +426,7 @@ wam backup verify   FILE                                        # decrypt + chec
 wam backup import   FILE [--yes]                                # restore / move here (verify first, undo kept)
 wam backup import   --from-repo [SNAPSHOT|latest] [--s3 URL | --path DIR | --sftp T] [--yes]   # same, from restic
 wam backup snapshots [--s3 URL | --path DIR | --sftp T]           # the repository's Wizard snapshots
+wam backup move-agent [--hermes-home DIR] [--yes]               # alongside -> standard here (alongside-to-standard.md)
 wam backup undo                                                 # put back what was here before the last import
 wam backup activate --old-is-off                                # resume what was active at export
 wam backup key      new|show-id|set [--out FILE] [--key-file F] # recovery key (shown once)
@@ -409,9 +445,9 @@ from `WIZARD_S3_ACCESS_KEY_ID` / `WIZARD_S3_SECRET_ACCESS_KEY`, `--s3-credential
 variables are read by the engine only: they are removed from the environment of every child process (stock `hermes`,
 `docker` helpers; restic gets its own minimal environment).
 
-`export`, `import`, `undo`, `activate`, `run` and `prune` take one engine lock per box; a second one exits 1 with
+`export`, `import`, `move-agent`, `undo`, `activate`, `run` and `prune` take one engine lock per box; a second one exits 1 with
 "another backup or restore is running" (a scheduled `run` exits 0 and records `last_skipped` in
-`backup-status.json`). `import` is refused (exit 1, nothing changed) while the last restore is unfinished (`failed`,
+`backup-status.json`). `import` (and `move-agent`) is refused (exit 1, nothing changed) while the last restore is unfinished (`failed`,
 `applying`, `setting-aside`, `undo-failed`, or an undo that stopped part way): run `wam backup undo` first, so the
 real previous Wizard is never replaced as the thing undo puts back.
 
@@ -443,7 +479,8 @@ Choices the contract left open, as built in `wam/backup/`:
   agent. A new extra agent keeps its imported ones (they match its `runtime.key`).
 - **Undo diagnostics**: each new import keeps private `digest-before.json` / `digest-after.json` fingerprints
   at the stopped comparison points. `undo --json` reports `differences.paths` (first 50 relative paths with
-  `missing`, `extra`, `content`, `mode`, or `owner` kinds), `total` and `truncated`; never file bodies.
+  `missing`, `extra`, `content`, `mode`, or `owner` kinds), `total`, `truncated` and `where` (how many changed per
+  `app:<id>` or tree); never file bodies.
   New digests include uid/gid. Journals from older versions retain their original owner-insensitive comparison.
 - **What undo promises to keep**: everything the digest covers, which leaves out each agent home's per-machine
   entries (`logs/`, `backups/`, `runtime/`, caches, `*.pid`, SQLite `-wal`/`-shm`, `gateway_state.json`; the same
@@ -451,6 +488,9 @@ Choices the contract left open, as built in `wam/backup/`:
   rewrites them whenever it runs, the import's own run included. Undo stops every agent app in any live state
   (Runtipi says `starting` until a health check passes) and removes a new agent's folder only after its app is
   uninstalled, so a container's restart policy cannot re-create the home.
+- **Apps outside the backup** run on through an import and undo. Their connection files (`user-config/…/docker-compose.yml`,
+  `app-data/…/wizard/grants.json`) follow the installed set of apps, so import keeps copies in `before/wiring/` and undo
+  puts them back. Their own data is touched by neither and is not compared.
 - **Lock**: a `flock` on the Wizard home folder, so taking it creates nothing.
 - **Files root**: Runtipi's `media/` (or `RUNTIPI_MEDIA_PATH/media`; `WIZARD_FILES_ROOT` overrides).
 

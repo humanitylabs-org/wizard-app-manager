@@ -20,6 +20,11 @@ import json
 import os
 import re
 import secrets
+import stat
+import sys
+import threading
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
 NAME = "agent connections: gateway holds a key for every app with tools"
@@ -210,6 +215,20 @@ def host_gateway_home(home: Path | None) -> Path | None:
     return None
 
 
+def give_service(c, name: str, doc: dict | None) -> None:
+    """A small JSON file `name` for the Agent Service alone, in its own home inside Runtipi; None takes it away. A
+    Service that runs on the host reads the Wizard home, which the caller writes itself."""
+    from . import app_rename, inbox_tokens
+    service = inbox_tokens.service_home(Path(c.runtipi_root), home=Path(c.home))
+    if service is None or service == Path(c.home):
+        return
+    files, path = RuntipiFiles(Path(c.runtipi_root)), service / name
+    if doc is None:
+        app_rename._ok(app_rename._sh('rm -f "$1"', files._inner(path)), f"remove {path}")
+    elif owner := files.stat(service):
+        files.write(path, json.dumps(doc).encode(), 0o600, *owner[1:])
+
+
 def _store(a: dict) -> str:
     """The store an installed app came from (registry `urn` is `<id>:<store>`); no urn counts as Wizard Apps."""
     return str(a.get("urn") or f"_:{STORE}").partition(":")[2]
@@ -250,15 +269,80 @@ def _save_state(home: Path, managed: set[str]) -> None:
     tmp.replace(p)
 
 
+def keep_private(home: Path, runtipi_root: Path, files=None) -> bool:
+    """Put the gateway's key file back to 0600 (its folder 0700) after Runtipi opened it (#1832). True when it did.
+
+    Stock Runtipi gives everything in an app's data folder a+rwx on every start, restart, install and update, and the
+    gateway ignores a key file others can open, so the agents lost every app that checks grants until the next registry
+    write. (The App Manager fork skips this folder: PRIVATE_APP_DATA_DIRS in app-files-manager.ts.) Cheap when nothing
+    is wrong: two lstat calls on the host, no container. The file's content and owner stay as they are."""
+    root = Path(runtipi_root)
+    for app in AGENT_SERVICE_APPS:
+        gw = root / "app-data" / STORE / app / "data" / "wizard-os" / "grants" / "agent-service.json"
+        if _opened(gw):
+            files = files or RuntipiFiles(root)
+            with locked(home):
+                raw, st = files.read(gw), files.stat(gw)
+                if raw is None or st is None:      # gone since, or a link: never touched
+                    return False
+                _, uid, gid = st
+                files.own_dir(gw.parent, uid, gid)
+                files.write(gw, raw, 0o600, uid, gid)
+            return True
+    return False
+
+
+WATCH_EVERY_S = 0.5      # Runtipi opens the file, stops the Service, starts it: be done before it reads its keys again
+WATCH_RETRY_S = 5.0
+
+
+def watch_step(c) -> float:
+    """One look of the watch below. Returns the seconds until the next one."""
+    from . import restore_lock, stock_move
+    try:
+        # never into data a backup import or undo is putting back (#1846)
+        with restore_lock.no_restore(getattr(c, "runtipi_root", None), wait=False) as free:
+            if free and not stock_move.busy(c.home) and keep_private(c.home, c.runtipi_root):
+                print("gateway keys: the Agent Service's key file was open to everyone; private again", flush=True)
+        return WATCH_EVERY_S
+    except Exception as e:  # noqa: BLE001 - keep watching
+        print(f"gateway keys: the Agent Service's key file is still open ({str(e)[:160]})", file=sys.stderr, flush=True)
+        return WATCH_RETRY_S
+
+
+def start_watch(c) -> None:
+    """`wam serve`: the key file stays private whoever restarts the Agent Service (Runtipi's own page too, #1832)."""
+    def loop():
+        while True:
+            time.sleep(watch_step(c))
+    threading.Thread(target=loop, name="gateway-keys-watch", daemon=True).start()
+
+
+def _opened(gw: Path) -> bool:
+    """Can anyone but its owner open the key file or its folder? A folder wam can't look into is private already."""
+    try:
+        modes = [gw.parent.lstat().st_mode, gw.lstat().st_mode]
+    except OSError:
+        return False
+    return stat.S_ISDIR(modes[0]) and stat.S_ISREG(modes[1]) and any(m & 0o077 for m in modes)
+
+
 def sync(reg: dict, home: Path, runtipi_root: Path, files=None, mint=lambda: secrets.token_hex(32)) -> dict:
     """One sync at a time per box: registry writers run concurrently (installer, API, network watcher), and two
     first-time syncs must not mint different keys for one app (Codex on #546). See `_sync`."""
+    with locked(home):
+        return _sync(reg, home, runtipi_root, files, mint)
+
+
+@contextmanager
+def locked(home: Path):
+    """One writer of the gateway file at a time (sync, and the owner door's key in app_checks.py)."""
     import fcntl
     Path(home).mkdir(parents=True, exist_ok=True)
     fd = os.open(Path(home) / (STATE + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
-        return _sync(reg, home, runtipi_root, files, mint)
+        yield
     finally:
         os.close(fd)
 

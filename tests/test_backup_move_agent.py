@@ -1,0 +1,264 @@
+"""Alongside -> standard on the same box: only the host Hermes' own data moves, apps and Files stay where they are
+(#1853). `wam backup export` + `import` copied every app three times, so a real-sized box ran out of disk."""
+import contextlib
+import io
+import json
+import os
+import sqlite3
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
+from backup_fakes import _w, hermes_home, make_fresh, write_tools  # noqa: E402
+from wam import alongside_off, restore_lock  # noqa: E402
+from wam.backup import cli as bcli, move_agent, restore  # noqa: E402
+
+GB = 1 << 30
+
+
+@pytest.fixture
+def box(tmp_path, monkeypatch):
+    for k, v in {"HOME": tmp_path / "proc-home", "WIZARD_OS_HOME": tmp_path / "proc-home/.wizard-os",
+                 "RUNTIPI_ROOT": tmp_path / "proc-home/runtipi", "HERMES_HOME": tmp_path / "proc-home/.hermes",
+                 "TMPDIR": tmp_path}.items():
+        monkeypatch.setenv(k, str(v))
+    b = make_fresh(tmp_path, write_tools(tmp_path / "tools"))
+    hh = b.homedir / ".hermes"
+    hermes_home(hh, wiring=False, messaging=True, marker="host",
+                jobs=[{"id": "j1", "enabled": True, "state": "scheduled"},
+                      {"id": "j2", "enabled": False, "state": "paused", "paused_at": "x"}])
+    _w(hh / "hermes-agent" / "run_agent.py", "code checkout")
+    _w(hh / "gateway.lock", "x")
+    _w(hh / "skills/mine/run.sh", "#!/bin/sh\n").chmod(0o755)
+    (hh / "link").symlink_to(hh / "config.yaml")
+    # a host `hermes` launcher of the console-script shape, so wam runs it with its backup patch (as on a box)
+    launcher = b.base / "hermes-launcher"
+    launcher.write_text(f"#!{sys.executable}\nimport sys\nfrom hermes_cli.main import main\nsys.exit(main())\n")
+    launcher.chmod(0o755)
+    b.env["WIZARD_HERMES_BIN"] = str(launcher)
+    b.hermes = hh
+    b.agent = b.runtipi / "app-data/wizardapps/hermes-agent/data"
+    return b
+
+
+def run(b, *argv, bx=None):
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        code = bcli.main([*argv, "--json"], box=bx or b.box())
+    return code, json.loads(buf.getvalue().strip().splitlines()[-1])
+
+
+def tree(root: Path) -> dict:
+    return {p.relative_to(root).as_posix(): (p.lstat().st_mode, p.lstat().st_ino, p.lstat().st_mtime_ns,
+                                             p.read_bytes() if p.is_file() else None)
+            for p in sorted(root.rglob("*")) if not p.name.endswith(("-shm", "-wal"))}
+
+
+def sessions(home: Path) -> str:
+    with contextlib.closing(sqlite3.connect(home / "state.db")) as db:
+        return db.execute("select text from sessions").fetchone()[0]
+
+
+def jobs(home: Path) -> dict:
+    return {j["id"]: j["state"] for j in json.loads((home / "cron/jobs.json").read_text())["jobs"]}
+
+
+def test_only_the_host_hermes_moves_and_nothing_else_is_touched(box):
+    files = box.runtipi / "app-data/wizardapps/files-app"
+    _w(files / "data/big", "app data")
+    outside = {p: tree(p) for p in (files, box.runtipi / "media", box.hermes) if p.is_dir()}
+    code, res = run(box, "move-agent", "--yes")
+    assert code == 0, res
+    assert sessions(box.agent) == "sessions of host"
+    assert (box.agent / "memories/MEMORY.md").read_text() == "memory of host"
+    assert (box.agent / "skills/mine/run.sh").stat().st_mode & 0o100
+    assert jobs(box.agent) == {"j1": "paused", "j2": "paused"} and jobs(box.hermes)["j1"] == "scheduled"
+    cfg = yaml.safe_load((box.agent / "config.yaml").read_text())
+    assert cfg["marker"] == "host" and cfg["platforms"]["telegram"]["enabled"] is False
+    assert cfg["terminal"]["cwd"] == "/new/box/workspace"                       # this box's wiring wins
+    env = (box.agent / ".env").read_text()
+    assert "API_SERVER_KEY=newmain-api-key" in env and "host-api-key" not in env and "host-provider" in env
+    # what belongs to a machine stays that machine's
+    assert (box.agent / "logs/agent.log").read_text() == "log of newmain"
+    assert (box.agent / "plugins/wizard-os/plugin.py").read_text() == "wizard plugin of newmain"
+    assert (box.agent / "plugins/own-plugin/plugin.py").read_text() == "own plugin of host"
+    for gone in ("hermes-agent", "gateway.lock", "link"):
+        assert not (box.agent / gone).exists()
+    # the host's files, the apps and Files: the same files as before, none stopped, archived or rewritten
+    assert outside == {p: tree(p) for p in outside}
+    assert {c[1] for c in box.rt.calls} == {"hermes-agent:wizardapps"}
+    assert not list((box.home / "restores").glob("*/agent-stage"))
+
+
+def test_a_hermes_that_can_only_write_its_whole_archive_moves_too(box, tmp_path):
+    box.env["WIZARD_HERMES_BIN"] = str(tmp_path / "tools/bin/hermes")
+    code, res = run(box, "move-agent", "--yes")
+    assert code == 0, res
+    assert sessions(box.agent) == "sessions of host" and jobs(box.agent)["j1"] == "paused"
+
+
+def test_undo_puts_the_container_agent_back_and_it_can_move_again(box):
+    before = tree(box.agent)
+    assert run(box, "move-agent", "--yes")[0] == 0
+    code, res = run(box, "move-agent", "--yes")
+    assert code == 1 and "already moved" in res["error"]
+    code, res = run(box, "undo")
+    assert code == 0 and res["digest_match"], res
+    assert {k: v[3] for k, v in tree(box.agent).items()} == {k: v[3] for k, v in before.items()}
+    assert sessions(box.hermes) == "sessions of host"
+    assert run(box, "move-agent", "--yes")[0] == 0
+
+
+def test_activate_waits_for_the_host_gateway_and_resumes_what_ran(box, monkeypatch):
+    other = box.homedir / "elsewhere"                     # not where a Hermes home is by default
+    box.hermes.rename(other)
+    _w(box.home / alongside_off.HOST, json.dumps({"hermes_home": str(other)}))
+    assert run(box, "move-agent", "--yes")[0] == 0
+    _w(other / "gateway.pid", json.dumps({"pid": os.getpid()}))
+    real = Path.read_bytes
+    monkeypatch.setattr(Path, "read_bytes", lambda p: b"hermes\0gateway\0run" if str(p).startswith("/proc/")
+                        else real(p))
+    code, res = run(box, "activate", "--old-is-off")
+    assert code == 1 and str(other) in res["error"]
+    (other / "gateway.pid").unlink()
+    code, res = run(box, "activate", "--old-is-off")
+    assert code == 0, res
+    assert res["agents"]["hermes"]["resumed_jobs"] == ["j1"] and "telegram" in res["agents"]["hermes"]["enabled_messaging"]
+    assert jobs(box.agent) == {"j1": "scheduled", "j2": "paused"}
+
+
+def _crashed_agent(box) -> None:
+    """The container agent's database as a killed engine leaves it: its last rows only in the -wal beside it."""
+    db = sqlite3.connect(box.agent / "state.db")
+    db.execute("pragma journal_mode=wal")
+    db.execute("pragma wal_autocheckpoint=0")
+    db.execute("create table only_here(x)")
+    db.executemany("insert into only_here values (?)", [("y" * 3000,)] * 50)
+    db.commit()
+    kept = {n: (box.agent / n).read_bytes() for n in ("state.db", "state.db-wal", "state.db-shm")}
+    db.close()
+    for n, b in kept.items():
+        (box.agent / n).write_bytes(b)
+
+
+def _healthy(home: Path) -> list:
+    with contextlib.closing(sqlite3.connect(home / "state.db")) as db:
+        assert db.execute("pragma integrity_check").fetchone()[0] == "ok"
+        return sorted(r[0] for r in db.execute("select name from sqlite_master where type='table'"))
+
+
+def test_a_database_never_meets_the_write_ahead_log_of_the_other_agent(box):
+    """Left beside the moved state.db, the old agent's log was replayed into it: "malformed database schema"."""
+    _crashed_agent(box)
+    assert run(box, "move-agent", "--yes")[0] == 0
+    assert _healthy(box.agent) == ["sessions"] and sessions(box.agent) == "sessions of host"
+    _crashed_agent(box)                                   # now the moved agent dies the same way
+    assert run(box, "undo")[0] == 0
+    assert _healthy(box.agent) == ["only_here", "sessions"] and sessions(box.agent) == "sessions of newmain"
+
+
+def _big(p: Path, size: int) -> None:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with open(p, "wb") as f:
+        f.truncate(size)                                  # takes no room here
+
+
+def test_the_space_check_counts_the_agent_and_never_the_apps(box, monkeypatch):
+    _big(box.runtipi / "app-data/wizardapps/files-app/data/huge", 60 * GB)
+    _big(box.runtipi / "media/huge", 60 * GB)
+    _w(box.hermes / "sessions/a.bin", "x" * (3 << 20))
+    monkeypatch.setattr(move_agent, "_can_clone", lambda *a: False)
+    before = tree(box.agent)
+    box.free = move_agent.MARGIN + (2 << 20)              # not enough for the 3 MB file
+    code, res = run(box, "move-agent", "--yes")
+    assert code == 1 and "the main agent's copy" in res["error"] and "Nothing was changed" in res["error"]
+    assert tree(box.agent) == before and not (box.home / "restores").exists() and box.rt.calls == []
+    box.free = move_agent.MARGIN + (8 << 20)
+    code, res = run(box, "move-agent", "--yes")
+    assert code == 0, res
+    assert 3 << 20 < res["copied"]["written"] < 4 << 20
+
+
+def test_a_disk_that_shares_blocks_needs_no_room_for_the_files(box, monkeypatch):
+    _w(box.hermes / "sessions/a.bin", "x" * (3 << 20))
+    monkeypatch.setattr(move_agent, "_clone", lambda s, d: bool(Path(d).write_bytes(Path(s).read_bytes())) or True)
+    box.free = move_agent.MARGIN + (2 << 20)
+    code, res = run(box, "move-agent", "--yes")
+    assert code == 0 and res["copied"]["shared_blocks"] and res["copied"]["written"] < 1 << 20, res
+    assert (box.agent / "sessions/a.bin").stat().st_size == 3 << 20
+
+
+def test_a_move_that_fails_while_copying_changes_nothing(box, monkeypatch):
+    before = tree(box.agent)
+    monkeypatch.setattr(move_agent, "_hand_over", lambda *a: (_ for _ in ()).throw(restore.RestoreError("no docker")))
+    assert run(box, "move-agent", "--yes")[0] == 1
+    assert tree(box.agent) == before and not (box.home / "restores").exists() and box.rt.calls == []
+
+
+def test_it_waits_for_app_restarts_and_changes_nothing_when_they_go_on(box, monkeypatch):
+    before = tree(box.agent)
+    monkeypatch.setattr(restore_lock, "replacing", lambda *a, _r=restore_lock.replacing, **kw: _r(*a, timeout=0, **kw))
+    with restore_lock.no_restore(box.runtipi):
+        code, res = run(box, "move-agent", "--yes")
+    assert code == 1 and "still restarting or updating apps" in res["error"]
+    assert tree(box.agent) == before and not (box.home / "restores").exists() and box.rt.calls == []
+
+
+def test_a_move_that_fails_half_way_is_put_back_by_undo(box, monkeypatch):
+    before = {k: v[3] for k, v in tree(box.agent).items()}
+    with monkeypatch.context() as m:
+        m.setattr(move_agent.agentlib, "POST_IMPORT", "raise SystemExit('broken')")
+        code, res = run(box, "move-agent", "--yes")
+    assert code == 1 and "wam backup undo" in res["error"]
+    code, res = run(box, "undo")
+    assert code == 0, res
+    assert {k: v[3] for k, v in tree(box.agent).items()} == before
+
+
+def test_an_undo_that_failed_once_can_be_finished(box, monkeypatch):
+    assert run(box, "move-agent", "--yes")[0] == 0
+    real = restore.agent_digest
+
+    def digest(a, *args, **kw):
+        _w(a.home / "SOUL.md", "written while undo compared")
+        return real(a, *args, **kw)
+    with monkeypatch.context() as m:
+        m.setattr(restore, "agent_digest", digest)
+        assert run(box, "undo")[0] == 1
+    _w(box.agent / "note-since.md", "used since")
+    code, res = run(box, "undo")
+    assert code == 0 and res["ok"], res
+    root, journal = restore.last_restore(box.box())
+    assert journal["status"] == "undone" and journal["undo_left_as_is"]["total"] == 1, journal["undo_left_as_is"]
+    assert (box.agent / "note-since.md").read_text() == "used since"
+    assert sessions(box.agent) == "sessions of newmain"
+    assert run(box, "move-agent", "--yes")[0] == 0
+
+
+def test_a_killed_copy_is_cleared_by_the_next_move(box):
+    _w(box.home / "restores/20260101-000000-abcdef/agent-stage/state.db", "left over")
+    _w(box.home / "restores/20260101-000001-abcdef/journal.json", "{}")
+    assert run(box, "move-agent", "--yes")[0] == 0
+    assert not (box.home / "restores/20260101-000000-abcdef").exists()
+    assert (box.home / "restores/20260101-000001-abcdef").exists()
+
+
+def test_it_refuses_where_there_is_nothing_to_move(box, tmp_path):
+    code, res = run(box, "move-agent")                    # no terminal, no --yes
+    assert code == 1 and "not confirmed" in res["error"]
+    code, res = run(box, "move-agent", "--yes", "--hermes-home", str(tmp_path / "none"))
+    assert code == 1 and "no host Hermes" in res["error"]
+    code, res = run(box, "move-agent", "--yes", "--hermes-home", str(box.agent))
+    assert code == 1 and "already is" in res["error"]
+    box.rt.apps.pop("hermes-agent:wizardapps")
+    code, res = run(box, "move-agent", "--yes")
+    assert code == 1 and "wam bootstrap" in res["error"]
+    _w(box.home / "alongside.json", json.dumps({"mode": "alongside", "agent": {"hermes_home": str(box.hermes)}}))
+    code, res = run(box, "move-agent", "--yes")
+    assert code == 1 and "wam alongside --off" in res["error"]
+    assert box.rt.calls == []

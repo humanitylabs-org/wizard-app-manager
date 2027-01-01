@@ -109,6 +109,14 @@ def dump_yaml(doc) -> str:
     return yaml.dump(doc, Dumper=_Dumper, sort_keys=False, default_flow_style=False)
 
 
+def same_override(before: str | None, doc) -> bool:
+    """Does an override already say exactly this, whatever the order of its blocks? Three writers share the file (the
+    networks here, the shares and one-shot jobs in stock_grants.py) and each puts its own block last. Compared as text,
+    each saw the other's order as a change and rewrote it, and an app with a one-shot job (Messenger, the ChatGPT
+    connection) was restarted for it every 10 minutes and whenever an app's folder changed (#1846)."""
+    return before is not None and load_yaml(before) == doc
+
+
 def _plain(v):
     return v.value if isinstance(v, _Tagged) else v
 
@@ -1124,7 +1132,7 @@ def write_overlay(path: Path, overlay: dict | None) -> bool:
             path.unlink()
             return True
         return False
-    if text == before:
+    if same_override(before, doc):
         return False
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".wam-tmp")
@@ -1515,7 +1523,7 @@ def reconcile(c, rt=None, apply: bool = True, restart: bool = True, extra=(), re
     `wam serve` watcher and the installer can all call it)."""
     if not apply:
         return _reconcile(c, rt, apply, restart, extra, restart_fn, on, fresh)
-    _stock_grants(c, rt)
+    _stock_grants(c, rt, extra)
     import fcntl
     c.home.mkdir(parents=True, exist_ok=True)
     with open(c.home / "networks.lock", "a") as lock:
@@ -1526,9 +1534,10 @@ def reconcile(c, rt=None, apply: bool = True, restart: bool = True, extra=(), re
             fcntl.flock(lock, fcntl.LOCK_UN)
 
 
-def _stock_grants(c, rt) -> None:
+def _stock_grants(c, rt, extra=()) -> None:
     """Stock Runtipi (switch wizard-os#822 on): the grants the networks follow are reconciled first, as the fork did
-    before every app start (wam/stock_grants.py). Off: nothing. Never fails the network reconcile."""
+    before every app start (wam/stock_grants.py). `extra`: apps about to be installed, prepared before their first
+    start. Off: nothing. Never fails the network reconcile."""
     from . import stock_runtipi
     if not stock_runtipi.on(getattr(c, "home", None)):
         return
@@ -1537,6 +1546,11 @@ def _stock_grants(c, rt) -> None:
         stock_grants.tick(c.runtipi_root, rt or c.runtipi(), c.home)
     except Exception as e:  # noqa: BLE001
         print(f"note: app grants not reconciled ({str(e)[:200]})", file=sys.stderr)
+    for app_id in extra:
+        try:
+            stock_grants.prepare_jobs(c.runtipi_root, app_id)
+        except Exception as e:  # noqa: BLE001 - the reconcile after the install puts it right
+            print(f"note: {app_id}'s one-shot jobs not prepared ({str(e)[:200]})", file=sys.stderr)
 
 
 def _reconcile(c, rt, apply, restart, extra, restart_fn, on, fresh) -> dict:

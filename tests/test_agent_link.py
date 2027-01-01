@@ -573,10 +573,11 @@ def test_link_restarts_the_agent_once_for_the_files_mount_and_survives_a_refusal
         monkeypatch.setattr(agent_link.subprocess, 'run', fake_run)
         out = agent_link.link(c)
         assert out['linked'] and out['files_changed'] is (not refused)
-        assert out['restarted'] is (not refused) and len(lifecycle) == (0 if refused else 2)
+        # Files sent in chat do not wait on the Importer's folders: a refusal there still mounts them (wizard-os#1952)
+        assert out['chat_files_changed'] is True
+        assert out['restarted'] is True and len(lifecycle) == 2
         assert ('files_error' in out) is refused
-        if not refused:
-            assert agent_link.link(c)['restarted'] is False, 'a second run changes nothing'
+        assert agent_link.link(c)['restarted'] is False, 'a second run changes nothing'
 
 
 def test_files_mount_edits_inside_override_tags(tmp_path):
@@ -596,3 +597,36 @@ def test_files_mount_edits_inside_override_tags(tmp_path):
     assert [agent_link._vol_target(v) for v in engine['volumes'].value][0] == '/opt/x'
     assert len(engine['volumes'].value) == 4
     assert agent_link.add_files_mount(c) is False
+
+
+def test_a_file_sent_in_chat_is_at_the_path_the_message_names(tmp_path):
+    """wizard-os#1952: the Agent Service names /media/Inbox/<date>/<name>; the engine had Inbox only under
+    /opt/wizard-files, so every PDF or DOCX sent in chat was "not found"."""
+    c = _cfg(tmp_path)
+    media = _media(c)
+    assert agent_link.add_files_mount(c) is True and agent_link.add_chat_files_mount(c) is True
+    ov, engine = _engine(c)
+    assert [v for v in engine['volumes'] if v['target'].startswith('/media')] == [
+        {'type': 'bind', 'source': str(media / 'Inbox'), 'target': '/media/Inbox', 'read_only': True}]
+    before = ov.read_bytes()
+    assert agent_link.add_files_mount(c) is False and agent_link.add_chat_files_mount(c) is False
+    assert ov.read_bytes() == before
+
+
+def test_chat_files_mount_leaves_a_box_without_files_alone(tmp_path):
+    c = _cfg(tmp_path)
+    assert agent_link.add_chat_files_mount(c) is False
+    assert _engine(c)[1] is None
+
+
+@pytest.mark.parametrize('mount', ['/srv/files:/media', '/srv/files:/media/', '/srv/in:/media/Inbox:rw',
+                                   {'type': 'bind', 'source': '/srv/in', 'target': '/media/Inbox'}])
+def test_chat_files_mount_keeps_the_owners_own_media_mount(tmp_path, mount):
+    c = _cfg(tmp_path)
+    _media(c)
+    ov = c.runtipi_root / 'user-config/wizardapps/hermes-agent/docker-compose.yml'
+    ov.parent.mkdir(parents=True)
+    raw = yaml.safe_dump({'services': {'hermes-agent-engine': {'volumes': [mount]}}})
+    ov.write_text(raw)
+    assert agent_link.add_chat_files_mount(c) is False
+    assert ov.read_text() == raw

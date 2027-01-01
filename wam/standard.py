@@ -108,6 +108,13 @@ def check_app(runtipi_root: Path, app_id: str, personal: set[str] | frozenset = 
     return {"id": app_id, "state": "custom" if reasons else "standard", "reasons": reasons, "notes": notes}
 
 
+def personal_apps(home: Path | None) -> set[str]:
+    """A my-release box (wizard-os#186) builds the owner's own shell on purpose."""
+    if home is not None and (home / "bin/my-release").is_file() and (home / "my-release.status").is_file():
+        return {"wizard-ux"}
+    return set()
+
+
 def check(runtipi_root: Path, home: Path | None = None, index_url: str | None = None) -> dict:
     listed = None
     if index_url:
@@ -117,10 +124,7 @@ def check(runtipi_root: Path, home: Path | None = None, index_url: str | None = 
                       for a in index.all_listed(index_url)}
         except Exception:
             listed = None   # offline: judge only what is on disk
-    personal: set[str] = set()
-    # A my-release box (wizard-os#186) builds the owner's own shell on purpose.
-    if home is not None and (home / "bin/my-release").is_file() and (home / "my-release.status").is_file():
-        personal.add("wizard-ux")
+    personal = personal_apps(home)
     apps_dir = runtipi_root / "apps" / STORE
     rows = [check_app(runtipi_root, d.name, personal, listed) for d in sorted(apps_dir.iterdir()) if d.is_dir()] \
         if apps_dir.is_dir() else []

@@ -145,8 +145,14 @@ def stock_tick(c, rt) -> None:
 
 def step(c, rt, last: str, apply_fn, registry_fn, now: float | None = None) -> str:
     """One poll: reconcile when the connections changed, then deliver notices. Returns the signature handled."""
-    from . import network
+    from . import network, restore_lock
     now = time.time() if now is None else now
+    # a backup import or undo puts grants and overrides back itself: wait for it (#1846)
+    with restore_lock.no_restore(getattr(c, "runtipi_root", None)):
+        return _step(c, rt, last, apply_fn, registry_fn, now, network)
+
+
+def _step(c, rt, last: str, apply_fn, registry_fn, now: float, network) -> str:
     stock_tick(c, rt)
     state = network.connection_state(c, rt)
     sig = signature(state)

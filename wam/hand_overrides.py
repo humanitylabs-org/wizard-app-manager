@@ -16,11 +16,12 @@ upgrade, `wam bootstrap`) retires them, so no box depends on a hand edit:
    copied there under the ledger's own lock (the app stopped), the host folder is renamed aside and replaced by a
    link to the app's folder (so host scripts that write the ledger keep working), and the mount is removed.
 
-Every other override is reported, never changed (#1582: a Notifications override ran a hand copy of front.py from
-app-data, so the released fix never ran, and this command said `[]`): `report` reads each app's override, takes out
-what the App Manager writes there itself, and lists what is left with the app id and file. It is `serious` when it
-replaces the app's code: `command`, `entrypoint` or `build`, a box-only image, a mount over the shipped source
-(`/app`), or a mount of code (a code file, or a folder in app-data holding code). The owner's agent retires them.
+Every other override is found by `report` (#1582: a Notifications override ran a hand copy of front.py from app-data,
+so the released fix never ran, and this command said `[]`): it reads each app's override, takes out what the App
+Manager writes there itself, and lists what is left with the app id and file. It is `serious` when it replaces the
+app's code: `command`, `entrypoint` or `build`, a box-only image, a mount over the shipped source (`/app`), or a mount
+of code (a code file, or a folder in app-data holding code). On a standard box wam/hand_retire.py then retires it,
+since no agent there can reach these files (#1919); on an alongside box the owner's agent does.
 
 Nothing is deleted. A removed entry is undone by putting back `docker-compose.yml.hand-<stamp>` (the original file,
 kept beside it); the moved ledger by deleting the link and renaming the `*.moved-to-second-hand-<stamp>` folder back.
@@ -30,6 +31,7 @@ else (a file that does not parse, a clash) is reported and left exactly as it wa
 from __future__ import annotations
 
 import contextlib
+import itertools
 import json
 import os
 import shutil
@@ -72,23 +74,57 @@ def _aside_name(path: Path, stamp: str) -> Path:
     return dst
 
 
+def _inner(path: Path) -> str:
+    """An override's path inside the runtipi container (<root>/user-config/<store>/<app>/<file>)."""
+    from .gateway_keys import RuntipiFiles
+    return RuntipiFiles(path.parents[3])._inner(path)
+
+
+def _as_root(script: str, *paths: Path) -> None:
+    """Runtipi's user-config is root's on some boxes, and wam runs as the owner: do it in the runtipi container."""
+    from .app_rename import _ok, _sh
+    _ok(_sh(script, *[_inner(p) for p in paths]), f"change {paths[0]}")
+
+
+def _move(src: Path, dst: Path) -> None:
+    try:
+        os.replace(src, dst)
+    except PermissionError:
+        _as_root('mv -f "$1" "$2"', src, dst)
+
+
 def _keep_original(path: Path, stamp: str) -> Path:
     dst = _aside_name(path, stamp)
-    shutil.copy2(path, dst)
+    try:
+        shutil.copy2(path, dst)
+    except PermissionError:
+        _as_root('cp -p "$1" "$2"', path, dst)
     return dst
 
 
 def _write(path: Path, text: str) -> None:
     tmp = path.with_name(path.name + ".wam-tmp")
-    tmp.write_text(text)
-    os.chmod(tmp, path.stat().st_mode & 0o777)
-    tmp.replace(path)
+    try:
+        tmp.write_text(text)
+        os.chmod(tmp, path.stat().st_mode & 0o777)
+        tmp.replace(path)
+    except PermissionError:
+        from .app_rename import rt_write
+        rt_write(_inner(path), text.encode())
+
+
+def _read(path: Path) -> str:
+    try:
+        return path.read_text()
+    except PermissionError:
+        from .gateway_keys import RuntipiFiles
+        return (RuntipiFiles(path.parents[3]).read(path) or b"").decode()
 
 
 def _load(path: Path):
     """(text, doc) of an override; raises ValueError when it does not parse as a mapping."""
     from .network import load_yaml
-    text = path.read_text()
+    text = _read(path)
     try:
         doc = load_yaml(text) or {}
     except Exception as e:  # noqa: BLE001 - yaml raises many kinds
@@ -99,7 +135,8 @@ def _load(path: Path):
 
 
 def _rewrite(path: Path, doc: dict, stamp: str) -> dict:
-    """Keep the original beside it, then write `doc` (or move the whole file aside when nothing is left)."""
+    """Keep the original beside it, then write `doc` (or move the whole file aside when nothing is left). The comment
+    lines on top stay: some App Manager files are recognised by them (WHOLE_FILE_HEADERS)."""
     from .network import dump_yaml
     services = doc.get("services")
     if isinstance(services, dict):
@@ -109,10 +146,11 @@ def _rewrite(path: Path, doc: dict, stamp: str) -> dict:
             del doc["services"]
     if not doc:
         dst = _aside_name(path, stamp)
-        os.replace(path, dst)
+        _move(path, dst)
         return {"moved_aside": str(dst)}
+    head = "".join(itertools.takewhile(lambda line: line.startswith("#"), _read(path).splitlines(keepends=True)))
     kept = _keep_original(path, stamp)
-    _write(path, dump_yaml(doc))
+    _write(path, head + dump_yaml(doc))
     return {"rewritten": str(path), "original": str(kept)}
 
 
@@ -126,7 +164,7 @@ def shell_bundle(runtipi_root, store: str, installed: set[str], *, dry_run: bool
     if dry_run:
         return {"app": SHELL_BUNDLE, "would": "move its override aside (the bundle is not installed)"}
     dst = _aside_name(p, stamp or _stamp())
-    os.replace(p, dst)
+    _move(p, dst)
     return {"app": SHELL_BUNDLE, "moved_aside": str(dst), "why": "the pre-split bundle is not installed"}
 
 
@@ -454,7 +492,7 @@ def retire(runtipi_root, store: str, rt, home: Path | None = None, *, dry_run: b
     return out
 
 
-# ---------------------------------------------------------------- 4. every other hand-written override: reported
+# ---------------------------------------------------------------- 4. every other hand-written override: found here
 
 APP_SOURCE = "/app"   # where Wizard app images keep their shipped code
 CODE_SUFFIXES = {".py", ".js", ".mjs", ".cjs", ".ts", ".sh", ".rb", ".php", ".pl", ".go", ".jar", ".so"}
@@ -462,9 +500,11 @@ CODE_NAMES = {"package.json", "requirements.txt", "pyproject.toml", "Dockerfile"
 WHOLE_FILE_HEADERS = ("# Written by wam (alongside mode)", "# WAM private-provider internal bootstrap")
 SERIOUS_KEYS = ("command", "entrypoint", "build")
 # Unmarked additions the App Manager makes to the agent's engine (wam/agent_link.py, wam/builder_bundle.py)
-WAM_TARGETS = ("/opt/wizard-os/skills", "/opt/wizard-files", "/opt/wizard-builder")
+WAM_TARGETS = ("/opt/wizard-os/skills", "/opt/wizard-files", "/opt/wizard-builder", "/media/Inbox")
 WAM_ENV = ("WIZARD_FILES_ROOT", "WIZARD_BUILDER_ROOT")
 LEFT = "reported only: the owner's agent retires it (move the file aside, then `wam app update <app>`)"
+LEFT_STANDARD = "the next WizardOS update (or `wam hand-overrides`) puts the app back on its released version"
+LEFT_FILES = "kept: without it the app no longer sees these files of the owner"
 
 
 def _untag(x):
@@ -572,19 +612,112 @@ def _findings(name: str, s: dict, runtipi_root: Path, store: str, app_id: str, w
         img = _resolve(s.get("image", ""))
         if _local_image(img, s.get("pull_policy")):
             out.append(f"{name}: runs {img[:60] or 'its image'} built on this box, not the Store image")
-    data = Path(runtipi_root) / "app-data"
     vols = _untag(s.get("volumes"))
     for v in vols if isinstance(vols, list) else []:
-        src, target = _vol_parts(v)
-        target = target.rstrip("/") or "/"
-        host = _resolve_source(src, runtipi_root, store, app_id)
-        if target == APP_SOURCE or target.startswith(APP_SOURCE + "/"):
-            out.append(f"{name}: mounts {src or 'a volume'} over the shipped source at {target}")
-        elif host is not None and host.is_file() and _holds_code(host):
-            out.append(f"{name}: mounts the code file {src} at {target}")
-        elif host is not None and data in host.parents and _holds_code(host):
-            out.append(f"{name}: mounts code from app-data ({src}) at {target}")
+        why = _code_mount(v, runtipi_root, store, app_id)
+        if why:
+            out.append(f"{name}: {why}")
     return out
+
+
+def _code_mount(v, runtipi_root: Path, store: str, app_id: str) -> str | None:
+    """How one mount replaces the app's code, or None when it doesn't."""
+    src, target = _vol_parts(v)
+    target = target.rstrip("/") or "/"
+    host = _resolve_source(src, runtipi_root, store, app_id)
+    if target == APP_SOURCE or target.startswith(APP_SOURCE + "/"):
+        return f"mounts {src or 'a volume'} over the shipped source at {target}"
+    if host is not None and host.is_file() and _holds_code(host):
+        return f"mounts the code file {src} at {target}"
+    if host is not None and Path(runtipi_root) / "app-data" in host.parents and _holds_code(host):
+        return f"mounts code from app-data ({src}) at {target}"
+    return None
+
+
+def _owner_files(v, runtipi_root: Path, store: str, app_id: str) -> bool:
+    """A mount that shows the app a folder with files in it (or a named volume, which can't be looked into). Taking
+    it out would leave the app looking healthy but empty, so it is never retired (#1919). A single file, a device, a
+    socket or a missing or empty folder is a setting."""
+    if _code_mount(v, runtipi_root, store, app_id):
+        return False
+    host = _resolve_source(_vol_parts(v)[0], runtipi_root, store, app_id)
+    if host is None:
+        return True
+    try:
+        return host.is_dir() and any(host.iterdir())
+    except OSError:   # can't look: count it as the owner's
+        return True
+
+
+def _service_dicts(doc: dict) -> dict[str, dict]:
+    svcs = doc.get("services")
+    return {n: s for n, s in svcs.items() if isinstance(s, dict)} if isinstance(svcs, dict) else {}
+
+
+def owner_mounts(left: dict, runtipi_root, store: str, app_id: str) -> list[tuple[str, str, str]]:
+    """(service, source, target) of each mount in the hand-written part that shows the app the owner's own files."""
+    out = []
+    for name, s in _service_dicts(left).items():
+        vols = _untag(s.get("volumes"))
+        out += [(name, *_vol_parts(v)) for v in (vols if isinstance(vols, list) else [])
+                if _owner_files(v, Path(runtipi_root), store, app_id)]
+    return out
+
+
+def _code_part(left: dict, runtipi_root: Path, store: str, app_id: str, keys_only: bool) -> dict:
+    """Only what replaces the app's code in the hand-written part (`keys_only`: an App Manager file, see _findings)."""
+    from .standard import _local_image, _resolve
+    out = {}
+    for name, s in _service_dicts(left).items():
+        take = {k: s[k] for k in SERIOUS_KEYS if k in s}
+        if not keys_only:
+            if _local_image(_resolve(s.get("image", "")), s.get("pull_policy")):
+                take.update({k: s[k] for k in ("image", "pull_policy") if k in s})
+            vols = _untag(s.get("volumes"))
+            code = [v for v in (vols if isinstance(vols, list) else []) if _code_mount(v, runtipi_root, store, app_id)]
+            if code:
+                take["volumes"] = code
+        if take:
+            out[name] = take
+    return {"services": out} if out else {}
+
+
+def _subtract(doc: dict, part: dict) -> None:
+    """Take `part` (a piece of the same file) out of `doc`: mappings key by key, lists entry by entry."""
+    for key, gone in part.items():
+        if key not in doc:
+            continue
+        have, gone = _untag(doc[key]), _untag(gone)
+        if isinstance(have, dict) and isinstance(gone, dict) and gone:
+            _subtract(have, gone)
+        elif isinstance(have, list) and isinstance(gone, list):
+            have[:] = [x for x in have if x not in gone]
+        else:
+            del doc[key]
+            continue
+        if not have:
+            del doc[key]
+
+
+def without_hand_part(path: Path, runtipi_root, store: str, app_id: str) -> tuple[dict, dict] | None:
+    """(the override without its hand-written part, that part), the App Manager's own lines kept. An override that
+    shows the app the owner's own files loses only what replaces the app's code. None: nothing to take out, or a file
+    that doesn't parse and holds App Manager lines too."""
+    try:
+        text, doc = _load(path)
+    except ValueError:
+        text = _read(path)
+        return None if "x-wizard-" in text or "ritten by wam" in text else ({}, {"unreadable": text})
+    whole_wam = text.lstrip().startswith(WHOLE_FILE_HEADERS)
+    left = _strip_wam(_load(path)[1])
+    if whole_wam or owner_mounts(left, runtipi_root, store, app_id):
+        left = _code_part(left, Path(runtipi_root), store, app_id, whole_wam)
+    if not left:
+        return None
+    _subtract(doc, left)
+    for key in [k for k in doc if isinstance(k, str) and k.startswith("x-") and not k.startswith("x-wizard-")]:
+        del doc[key]
+    return doc, left
 
 
 def _hand_keys(doc: dict) -> list[str]:
@@ -614,12 +747,18 @@ def report_app(runtipi_root, store: str, app_id: str) -> dict | None:
         return None
     if not doc:
         return None
-    return {**base, "serious": bool(reasons), "reasons": reasons or ["changes how the app runs on this box only"],
-            "hand_written": _hand_keys(doc)[:20], "left": LEFT}
+    files = [] if whole_wam else owner_mounts(doc, runtipi_root, store, app_id)
+    row = {**base, "serious": bool(reasons), "reasons": reasons or ["changes how the app runs on this box only"],
+           "hand_written": _hand_keys(doc)[:20], "left": LEFT}
+    if files:
+        row["owner_files"] = [f"{name}: {src} at {target}" for name, src, target in files]
+    return row
 
 
-def report(runtipi_root, store: str, skip: set[str] | frozenset = frozenset()) -> list[dict]:
-    """Every app's hand-written user-config override (serious ones first). Never changes a file, never raises."""
+def report(runtipi_root, store: str, skip: set[str] | frozenset = frozenset(), home=None) -> list[dict]:
+    """Every app's hand-written user-config override (serious ones first). Never changes a file, never raises. With
+    the Wizard `home` each row's `left` says what happens to it on this box."""
+    from . import hand_retire
     base = Path(runtipi_root) / "user-config" / store
     try:
         apps = sorted(d.name for d in base.iterdir() if d.is_dir()) if base.is_dir() else []
@@ -635,17 +774,17 @@ def report(runtipi_root, store: str, skip: set[str] | frozenset = frozenset()) -
             row = {"app": app_id, "file": str(override_path(runtipi_root, store, app_id)), "serious": None,
                    "reasons": [f"not read ({type(e).__name__}: {str(e)[:120]})"], "left": LEFT}
         if row:
-            rows.append(row)
+            rows.append({**row, "left": hand_retire.what_happens(home, row)} if home else row)
     return sorted(rows, key=lambda r: r["serious"] is not True)
 
 
-def doctor_row(runtipi_root, store: str) -> tuple[str, bool | None, str]:
-    rows = report(runtipi_root, store)
+def doctor_row(runtipi_root, store: str, home=None) -> tuple[str, bool | None, str]:
+    rows = report(runtipi_root, store, home=home)
     serious = [r for r in rows if r["serious"]]
     if not rows:
         return ("No hand-written app overrides", True, "every app runs as released (user-config holds only wam's own)")
     shown = serious or rows
-    detail = "; ".join(f"{r['reasons'][0]} ({r['file']})" for r in shown[:4])
+    detail = "; ".join(f"{r['reasons'][0]} ({r['file']})" + (f", {r['left']}" if home else "") for r in shown[:4])
     more = f" (+{len(shown) - 4} more)" if len(shown) > 4 else ""
     text = (f"{len(rows)} app override(s) written by hand, {len(serious)} replace code: {detail}{more}; "
             "`wam hand-overrides --dry-run` lists them")

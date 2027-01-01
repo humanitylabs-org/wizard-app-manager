@@ -44,11 +44,15 @@ Wizard additions:
   wam maintain [run|setup|remove|history] [--os-security off|check|patch]
                                 nightly system maintenance: OS security patches for any Linux (check by default;
                                 patch installs fixes while quiet, never restarts or reboots), history in Health
+  wam disk space [--json] [--check]  how full the disk is and what uses it; --check clears caches and tells the owner now
+                                (by itself every few minutes while the switch wizard/disk-space is on, WAM#1887)
   wam alongside [--detect|--off] [--hermes-home DIR] [--shell-port N] [--share-history|--no-share-history]
                 [--share-sessions|--no-share-sessions]
                                 run next to this box's existing Hermes: it fills the agent spot (never migrated).
                                 --share-history lets the shell read the Hermes home (titles, archive; exposes credentials)
                                 --share-sessions shares only state.db read-only (helper status, titles, archive; no credentials)
+  wam host-leftovers [--status|--keep|--put-back|--delete]  after --off: sets the old host Hermes aside, later
+                                deletes it, and puts released host files back (docs/alongside-to-standard.md; every update runs it)
   wam serve                     HTTP API on 127.0.0.1:7790 (changes need the token in ~/.wizard-os/api-token);
                                 the Connections view at /views/ (the other App Manager views run on the shell)
   wam backup export|verify|import|undo|activate|key|schedule|run|status
@@ -74,7 +78,7 @@ from urllib.parse import parse_qs, quote, urlparse
 
 import yaml
 
-from . import alongside, index, private, registry, session_mounts, slots, release_pins, update_backups
+from . import alongside, host_leftovers, index, private, registry, session_mounts, slots, release_pins, update_backups
 from .runtipi import Runtipi, RuntipiBusy, RuntipiError, read_env
 
 STORE = "wizardapps"
@@ -352,6 +356,7 @@ def shared_value(c: Config, var: str, uses: list[str]) -> str | None:
 def shell_origins(c: Config) -> set[str]:
     """Existing private HTTPS shell mounts, never inferred from a request Origin."""
     from . import links, store_install
+    from .root_origin import browser_origin
     try:
         host = json.loads((c.home / "links.json").read_text()).get("host") or ""
         port = int(((alongside.load(c.home) or {}).get("shell") or {}).get("port") or 0)
@@ -360,8 +365,8 @@ def shell_origins(c: Config) -> set[str]:
         # Also support CLI-only boxes without the Store listener mount.
         for authority, site in config.get("Web", {}).items():
             if authority.rsplit(":", 1)[0] == host and port and site.get("Handlers", {}).get("/", {}).get("Proxy") == f"http://127.0.0.1:{port}":
-                origins.add(f"https://{authority}")
-        return {o for o in origins if not config.get("AllowFunnel", {}).get(o.removeprefix("https://"))}
+                origins.add(browser_origin(authority))
+        return origins - {browser_origin(a) for a, on in (config.get("AllowFunnel") or {}).items() if on}
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return set()
 
@@ -707,7 +712,7 @@ def start_network_watch(c: Config) -> None:
     if os.environ.get("WAM_NETWORK_WATCH", "1").strip().lower() in ("0", "false", "off", "no"):
         return
     import threading
-    from . import network
+    from . import network, restore_lock
     last: dict[str, float] = {}
 
     def restart_once(app_id: str) -> dict:
@@ -719,6 +724,11 @@ def start_network_watch(c: Config) -> None:
         return app_lifecycle(c, "restart", app_id)
 
     def step(restart: bool) -> None:
+        # while a backup import or undo swaps app data: wait for it, then reconcile (#1846)
+        with restore_lock.no_restore(getattr(c, "runtipi_root", None)):
+            reconcile(restart)
+
+    def reconcile(restart: bool) -> None:
         res = network_step(c, restart=restart, restart_fn=restart_once) or {}
         if any(res.get(k) for k in ("created", "removed", "overrides", "connected", "disconnected", "restarted")):
             try:
@@ -817,7 +827,7 @@ def trusted_origin_env(c: Config, app_id: str, app_port: int | None = None) -> d
     if host and re.fullmatch(r"[A-Za-z0-9.-]+", host):
         # #1584: no shell port found (no Runtipi shell in apps.json, no alongside.json, e.g. a Hermes agent box):
         # still trust the tailnet name and the shell's Serve ports below, instead of nothing.
-        at = f"{host}:{port}" if port else host
+        at = f"{host}:{port}" if port and port != 443 else host   # WAM#1923: a browser never names port 443
         hosts, origins = list(dict.fromkeys([at, host])), [f"https://{at}"]
         # Every owner-configured alias of the shell (another tailnet HTTPS port fronting the same shell) opens apps
         # too; trusting only the first one answers 403 inside the others.
@@ -827,8 +837,9 @@ def trusted_origin_env(c: Config, app_id: str, app_port: int | None = None) -> d
         except Exception:
             aliases = []
         for p in aliases:
-            hosts.append(f"{host}:{p}")
-            origins.append(f"https://{host}:{p}")
+            name = f"{host}:{p}" if p != 443 else host
+            hosts += [name] if name not in hosts else []
+            origins += [f"https://{name}"] if f"https://{name}" not in origins else []
         if own:
             hosts.insert(1, f"{host}:{own}")
             origins.append(f"https://{host}:{own}")
@@ -1056,6 +1067,7 @@ def app_lifecycle(c: "Config", verb: str, app_id: str, timeout: int = 300) -> di
 
 
 def _app_lifecycle(c: "Config", verb: str, app_id: str, urn: str, timeout: int = 300) -> dict:
+    from . import gateway_keys
     rt = c.runtipi()
     if not ((rt.app(urn) or {}).get("app") or {}):
         raise SystemExit(f"{app_id} is not installed")
@@ -1066,6 +1078,11 @@ def _app_lifecycle(c: "Config", verb: str, app_id: str, urn: str, timeout: int =
         from . import update_strand
         update_strand.clear(getattr(c, "home", None), urn)
     out = {"id": app_id, "urn": urn, "action": verb, "status": status}
+    if verb != "stop" and urn.partition(":")[0] in gateway_keys.AGENT_SERVICE_APPS:
+        try:   # stock Runtipi just opened its key file to everyone, and the gateway ignores it like that (#1832)
+            gateway_keys.keep_private(c.home, c.runtipi_root)
+        except Exception as e:  # noqa: BLE001 - `wam serve` keeps trying
+            print(f"note: the Agent Service's key file is not private yet ({str(e)[:160]})", file=sys.stderr)
     if status not in LIFECYCLE_WANT[verb]:
         out["error"] = f"{verb} did not finish (status {status}); see `docker logs runtipi`"
     return out
@@ -1323,16 +1340,38 @@ def _app_fallback_images(c: Config, st: dict, app_id: str) -> list[str]:
     return [i for i in out if i]
 
 
+def agent_app_runs(c: Config) -> bool:
+    """The Hermes Agent app runs: this box has its own agent. Docker is asked, as the App Manager may be down."""
+    try:
+        return any(s in ("running", "restarting") for s in _app_container_states(f"hermes-agent:{STORE}"))
+    except (RuntimeError, OSError, subprocess.SubprocessError):
+        return False
+
+
+def alongside_refusal(c: Config, home: Path, chosen: bool) -> str | None:
+    """#1921: why `wam alongside` must not take a standard box back to a Hermes on this computer. `chosen`: the owner
+    asked for that very change (the installer's WIZARD_MODE=alongside, or Include it in Health)."""
+    if alongside.load(c.home) or not agent_app_runs(c):
+        return None
+    if chosen and alongside.api_up(alongside.api_origin(home)):
+        return None
+    return ("nothing was changed: this Wizard has its own agent, the Hermes Agent app, which is running. If an app can't "
+            "reach the agent, run `wam app update <app>`. To go back to the Hermes on this computer, run `wam app stop "
+            "hermes-agent` first, then `wam alongside`")
+
+
 def alongside_cmd(c: Config, detect_only: bool, off: bool, hermes_home: str | None, shell_port: int | None,
-                  share_history: bool | None = None, share_sessions: bool | None = None) -> dict:
+                  share_history: bool | None = None, share_sessions: bool | None = None, chosen: bool = False) -> dict:
     home = alongside.hermes_home(hermes_home)
     if detect_only:
         return alongside.detect(home)
     if off:
-        was = alongside.disable(c.home)
-        from . import host_dashboard
-        host_dashboard.disable()
+        from . import alongside_off, host_dashboard
         roles = _alongside_apps(c)
+        alongside_off.begin(c.home, c.runtipi_root, STORE, roles)   # who owns the apps' data, while it is known
+        was = alongside.disable(c.home)
+        alongside_off.receipt_fresh(c.home)
+        host_dashboard.disable()
         apps = sorted(roles)
         removed = [a for a in apps if alongside.remove_shell_override(c.runtipi_root, STORE, a)]
         from . import private_first as _pf   # WAM#759: the fresh-mode override keeps the recorded private-first block
@@ -1341,8 +1380,29 @@ def alongside_cmd(c: Config, detect_only: bool, off: bool, hermes_home: str | No
                 _pf.sync_app(c.home, c.runtipi_root, STORE, a)
         removed += [a for a in claude_login_off(c) if a not in removed]
         session_mounts.ensure_timer(c.home, c.runtipi_root, False)
+        cleared = host_dashboard.clear(c.home, c.runtipi_root, STORE)     # before the restarts below
+        done = finish_alongside_off(c) or {}
+        dash = None
+        try:
+            rt = c.runtipi()
+            if was and "hermes-agent" in installed_ids(rt):     # stopped to run alongside: it is the agent again
+                start_stopped_apps(c, rt, ["hermes-agent"])
+            dash = standard_dashboard(c, rt)
+        except (RuntipiError, OSError, AttributeError) as e:
+            print(f"note: apps not connected to the Hermes Agent app yet ({str(e)[:120]}); `wam bootstrap` does it",
+                  file=sys.stderr)
+        if cleared or dash:
+            done["agent_dashboard"] = {**(dash or {}), "cleared": cleared}
+        left = [a for a in removed if a not in done.get("restarted", [])]
+        steps = [f"wam app update {a}" for a in left]
+        if was:   # the container main agent, and the API key the Agent Service shares with it
+            steps.append("wam bootstrap")
         return {"mode": "fresh", "was_alongside": was, "shell_override_removed": bool(removed), "overrides_removed": removed,
-                "next": " && ".join(f"wam app update {a}" for a in removed) or "nothing to update"}
+                **{k: v for k, v in done.items() if v}, "next": " && ".join(steps) or "nothing to update"}
+    why = alongside_refusal(c, home, chosen or os.environ.get("WIZARD_MODE") == "alongside")
+    if why:
+        raise SystemExit(why)
+    host_leftovers.back_for_alongside(c)
     st = alongside.enable(c.home, home, shell_port, share_history, share_sessions)
     out = {k: v for k, v in st.items() if k != "detected"}
     out["detected"] = st["detected"]
@@ -1403,6 +1463,140 @@ def alongside_cmd(c: Config, detect_only: bool, off: bool, hermes_home: str | No
         if not room["fits"]:
             print("note: " + room["note"], file=sys.stderr)
     return out
+
+
+def finish_alongside_off(c: Config, rt: Runtipi | None = None, only: set[str] | None = None) -> dict | None:
+    """Complete a switch out of alongside mode (wam/alongside_off.py, #1839): the apps that ran as the owner get their
+    data handed to the user their recipe runs as, and restart without the alongside settings. None: nothing to do."""
+    from . import alongside_off
+    if not getattr(c, "home", None) or not getattr(c, "runtipi_root", None) or alongside.load(c.home):
+        return None
+    rec = alongside_off.load(c.home) or alongside_off.stranded(c.home, c.runtipi_root, STORE, _alongside_apps(c))
+    if not rec or not rec["apps"]:
+        return None
+    try:
+        rt = rt or c.runtipi()
+        have = installed_ids(rt)
+    except (RuntipiError, OSError, AttributeError) as e:
+        return {"errors": {"app-manager": f"not reachable yet ({str(e)[:120]}); the next `wam bootstrap` goes on"}}
+    rec["apps"] = {a: p for a, p in rec["apps"].items() if a in have}
+
+    def is_up(app_id: str) -> bool:
+        # The network watch of `wam serve` may be restarting it right now, because its override just changed.
+        urn = f"{app_id}:{STORE}"
+        return rt.wait_status(urn, {"running", "stopped"}, 180) != "stopped" or \
+            any(s in ("running", "restarting") for s in _app_container_states(urn))
+
+    def run(verb: str, app_id: str) -> None:
+        res = app_lifecycle(c, verb, app_id)
+        if res.get("error"):
+            raise RuntimeError(res["error"])
+
+    out = alongside_off.finish(c.home, rec, runtipi_root=c.runtipi_root, store=STORE, only=only, is_up=is_up,
+                               stop=lambda a: run("stop", a), start=lambda a: run("start", a),
+                               images=lambda a: _app_fallback_images(c, {}, a))
+    for app_id, why in out["errors"].items():
+        print(f"WARNING: {app_id} is not switched to standard mode yet: {why}", file=sys.stderr)
+    return out
+
+
+def standard_dashboard(c: Config, rt: Runtipi, only: str | None = None) -> dict | None:
+    """#1921: on a box that ran alongside a host Hermes and doesn't any more, the apps that sign in through the agent's
+    dashboard go to the Hermes Agent app: its address, its login, and a restart of each whose containers still carry
+    the old ones. Safe to repeat. None: nothing to do. `only`: just this app, which the caller restarts.
+    {"restarted": [...], "errors": {id: why}}"""
+    from . import host_dashboard as hd
+    if not getattr(c, "home", None) or alongside.load(c.home) or not hd.env_path(c.home).is_file():
+        return None
+    hd.disable()
+    hd.clear(c.home, c.runtipi_root, STORE, only)
+    have = installed_ids(rt)
+    agent = hd.settings(c.runtipi_root, STORE, hd.AGENT_APP) if hd.AGENT_APP in have else {}
+    password = agent.get(hd.PASSWORD_VAR)
+    if not password:
+        return None
+    login = {hd.PASSWORD_VAR: password, hd.USERNAME_VAR: agent.get(hd.USERNAME_VAR) or hd.USER}
+    out: dict = {"restarted": [], "errors": {}}
+    for app_id, url_vars in hd.consumers(c.runtipi_root, STORE, have - {hd.AGENT_APP}).items():
+        env = hd.settings(c.runtipi_root, STORE, app_id)
+        if only not in (None, app_id) or any(env.get(v) and env[v].rstrip("/") != hd.STANDARD_URL for v in url_vars):
+            continue      # the owner sends it to another dashboard
+        if hd.own_login(c.runtipi_root, STORE, app_id) not in (None, password):
+            continue      # the owner gave it a login himself
+        urn = f"{app_id}:{STORE}"
+        try:
+            app = (rt.app(urn) or {}).get("app") or {}
+            if env.get(hd.PASSWORD_VAR) != password:
+                rt.req("PATCH", f"/app-lifecycle/{urn}/update-config", {**(app.get("config") or {}), **login}, timeout=120)
+            if not only and app.get("status") == "running" \
+                    and hd.carries_other(c.runtipi_root, STORE, app_id, url_vars, password):
+                res = app_lifecycle(c, "restart", urn)
+                if res.get("error"):
+                    raise RuntimeError(res["error"])
+                out["restarted"].append(app_id)
+        except (SystemExit, RuntimeError, OSError) as e:
+            out["errors"][app_id] = f"not connected to the Hermes Agent app yet: {e}"[:200]
+    return out if out["restarted"] or out["errors"] else None
+
+
+def connect_dashboard(c: Config, rt: Runtipi, app_id: str) -> None:
+    """Point one app, about to be restarted, at the dashboard of the agent this box runs (#1921)."""
+    if app_id == "hermes-agent" or not getattr(c, "home", None) or app_id not in host_dashboard_consumers(c, {app_id}):
+        return
+    out = host_dashboard_cmd(c, rt, only={app_id}) if alongside.load(c.home) else \
+        standard_dashboard(c, rt, only=app_id) or {}
+    why = out.get("error") or (out.get("errors") or {}).get(app_id) or (out.get("state") == "refused" and out["note"])
+    if why:
+        print(f"note: {app_id} may not reach the agent: {why}", file=sys.stderr)
+
+
+def share_agent_key(c: Config, rt: Runtipi) -> bool:
+    """After alongside mode the Agent Service still holds the host Hermes' API key; the container agent has its own.
+    Save that one and restart the service. True when done (or already the same)."""
+    from . import alongside_off
+    from .runtipi import read_env
+    rec = alongside_off.load(c.home) if getattr(c, "home", None) else None
+    if not rec or not rec.get("agent_key"):
+        return False
+    services = [a for a, r in _alongside_apps(c, rt).items() if r != "shell"]
+    env = c.runtipi_root / "app-data" / STORE / "hermes-agent" / "app.env"
+    key = read_env(env).get("HERMES_API_KEY") if env.is_file() else None
+    if not key or not services or "hermes-agent" not in installed_ids(rt):
+        return False
+    for app_id in services:
+        urn = f"{app_id}:{STORE}"
+        app = (rt.app(urn) or {}).get("app") or {}
+        current = app.get("config") or {}
+        if current.get("WIZARD_HERMES_API_KEY") != key:
+            rt.req("PATCH", f"/app-lifecycle/{urn}/update-config", {**current, "WIZARD_HERMES_API_KEY": key}, timeout=120)
+        # Also when the saved key already matches: an earlier run may have saved it and failed to restart.
+        if app.get("status") == "running":
+            res = app_lifecycle(c, "restart", app_id)
+            if res.get("error"):
+                raise RuntimeError(res["error"])
+    alongside_off.save(c.home, {**rec, "agent_key": False})
+    return True
+
+
+def switched_agent_runtime(c: Config, rt: Runtipi) -> dict | None:
+    """After alongside mode (#1917): the agent runtime helper, which alongside boxes never get from WizardOS. Without it
+    a switched box could make no agents and reach no USB phone until the next update. None: no switch to finish."""
+    from . import alongside_off
+    from . import agent_runtime as ar
+    rec = alongside_off.load(c.home) if getattr(c, "home", None) else None
+    if not rec or not rec.get("runtime"):
+        return None
+    try:
+        res = install_agent_runtime(c, rt, switched=True)
+        if res["state"] == "ready" and rec["runtime"] == "restart" and "restart" not in res:   # an earlier one failed
+            res["restart"] = recreate_apps(c, rt, [res["app"]])[res["app"]]
+    except (SystemExit, RuntimeError, RuntipiError, OSError, subprocess.SubprocessError) as e:
+        res = {"state": "failed", "reason": str(e)[:300]}
+    if res["state"] in ("ready", "kept"):
+        alongside_off.save(c.home, {**rec, "runtime": "restart" if runtime_failed(res) else False})
+    if res["state"] != "ready" or res.get("set_aside") or runtime_failed(res):
+        print(f"note: {ar.describe(res)}", file=sys.stderr)
+    return res
 
 
 def alongside_backup_room(c: Config) -> dict | None:
@@ -1544,33 +1738,47 @@ def private_first_cmd(c: Config, args) -> int:
     return 1 if any(str(v).startswith("error") for v in (res.get("restart") or {}).values()) else 0
 
 
+def install_agent_runtime(c: Config, rt: Runtipi | None, apply: bool = True, restart: bool = True,
+                          switched: bool = False) -> dict:
+    """Install or update the host agent runtime helper, wire the fresh-mode Agent Service to it through a Unix socket,
+    and restart the Agent Service when its settings changed (wizard-agent-service#582)."""
+    from . import agent_runtime as ar
+    ids = [a for a, r in _alongside_apps(c, rt).items() if r in ar.ROLES]
+    res = ar.install(c.home, c.runtipi_root, ids, STORE, alongside_box=bool(alongside.load(c.home)), apply=apply,
+                     switched=switched)
+    if (res.get("override_changed") or res.get("token_replaced")) and restart:
+        res["restart"] = (recreate_apps(c, rt, [res["app"]]).get(res["app"]) if rt is not None
+                          else "error: the App Manager could not reach Runtipi; restart this app")
+    return res
+
+
+def runtime_failed(res: dict) -> bool:
+    return res.get("state") == "failed" or str(res.get("restart") or "").startswith("error")
+
+
 def agent_runtime_cmd(c: Config, args) -> int:
-    """`wam agent-runtime` (wizard-agent-service#582): install or update the host agent runtime helper, wire the
-    fresh-mode Agent Service to it through a Unix socket, and restart the Agent Service when its settings changed."""
+    """`wam agent-runtime`."""
     from . import agent_runtime as ar
     try:
         rt = c.runtipi()
     except (RuntipiError, OSError):
         rt = None
-    ids = [a for a, r in _alongside_apps(c, rt).items() if r in ar.ROLES]
-    res = ar.install(c.home, c.runtipi_root, ids, STORE, alongside_box=bool(alongside.load(c.home)), apply=not args.dry_run)
-    if (res.get("override_changed") or res.get("token_replaced")) and not args.no_restart:
-        res["restart"] = (recreate_apps(c, rt, [res["app"]]).get(res["app"]) if rt is not None
-                          else "error: the App Manager could not reach Runtipi; restart this app")
+    res = install_agent_runtime(c, rt, apply=not args.dry_run, restart=not args.no_restart)
     print(json.dumps(res, indent=2) if args.json else ar.describe(res))
-    return 1 if res["state"] == "failed" or str(res.get("restart") or "").startswith("error") else 0
+    return 1 if runtime_failed(res) else 0
 
 
-def stock_move_cmd(c: Config, step: str) -> int:
+def stock_move_cmd(c: Config, step: str, base: str | None = None) -> int:
     """`wam stock-move <step>` (wizard-os#822): the installer's steps to move an existing box between the App Manager
-    and stock Runtipi (wam/stock_move.py). Prints JSON; a refused move exits 2 with the reason and changes nothing."""
+    and stock Runtipi (wam/stock_move.py). Prints JSON; a refused move exits 2 with the reason and changes nothing
+    (3: ask again after this run's Hermes update)."""
     from . import stock_move as sm, stock_runtipi
     box = sm.Box(c.runtipi_root)
     restart = lambda ids: recreate_apps(c, c.runtipi(), ids)  # noqa: E731
     try:
         if step == "check":
             stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-            p, clone = sm.check(c.runtipi_root, c.home, box, stock_runtipi.store_url(), stamp)
+            p, clone = sm.check(c.runtipi_root, c.home, box, stock_runtipi.store_url(), stamp, base=base)
             shutil.rmtree(clone, ignore_errors=True)
             res = p
         elif step == "to-stock":
@@ -1585,7 +1793,7 @@ def stock_move_cmd(c: Config, step: str) -> int:
             res = sm.settle(c.home, restart=restart, start=lambda ids: start_stopped_apps(c, c.runtipi(), ids))
     except sm.MoveRefused as e:
         print(str(e), file=sys.stderr)
-        return 2
+        return 3 if isinstance(e, sm.MoveLater) else 2
     print(json.dumps(res, indent=2))
     return 1 if res.get("failed") else 0
 
@@ -1718,6 +1926,10 @@ def host_dashboard_cmd(c: Config, rt: Runtipi | None = None, apply: bool = True,
     al = alongside.load(c.home)
     if not al:
         return {"state": "skipped", "note": "not an alongside box (fresh boxes use the Hermes Agent app's dashboard)"}
+    if not alongside.api_up(al["agent"]["origin"]) and agent_app_runs(c):     # #1921: never point apps at a dead agent
+        return {"state": "refused", "note": "nothing was changed: the Hermes on this computer does not answer, and the "
+                "Hermes Agent app runs here. Start that Hermes (`hermes gateway start`), or make the app this Wizard's "
+                "agent: `wam alongside --off && wam bootstrap`"}
     rt = rt or c.runtipi()
     try:
         return host_dashboard.ensure(c.home, c.runtipi_root, STORE, installed_ids(rt), alongside.hermes_binary(),
@@ -1939,17 +2151,23 @@ def cli_install_links(c: Config, res: dict, publish=None) -> dict:
 
 
 def hand_overrides_step(c: Config, rt: Runtipi, dry_run: bool = False) -> list[dict]:
-    """Retire box overrides written by hand (wam/hand_overrides.py, wizard-os#805). Never fails the caller."""
-    from . import hand_overrides
+    """Retire box overrides written by hand (wam/hand_overrides.py, wizard-os#805; on a standard box every other one
+    too, wam/hand_retire.py, #1919). Never fails the caller."""
+    from . import hand_overrides, hand_retire
     try:
         out = hand_overrides.retire(c.runtipi_root, STORE, rt, c.home, dry_run=dry_run)
     except Exception as e:  # noqa: BLE001 - an installer run never stops on this step
         print(f"WARNING: hand-written overrides not checked: {e}", file=sys.stderr)
         out = []
-    # #1582: every other hand-written override is listed (never changed); a dry run already names the ones it retires
+    try:   # an app whose own step did not finish keeps its override until that step does
+        waiting = {r.get("app") for r in out if r.get("would") or r.get("skipped") or r.get("error")}
+        out = out + hand_retire.retire(c, rt, STORE, waiting, dry_run=dry_run)
+    except Exception as e:  # noqa: BLE001
+        print(f"WARNING: hand-written overrides not retired: {e}", file=sys.stderr)
+    # #1582: what stays is listed; a dry run already names the ones it retires
     skip = {r.get("app") for r in out if r.get("would")} if dry_run else set()
     try:
-        return out + hand_overrides.report(c.runtipi_root, STORE, skip)
+        return out + hand_overrides.report(c.runtipi_root, STORE, skip, c.home)
     except Exception as e:  # noqa: BLE001
         print(f"WARNING: hand-written overrides not listed: {e}", file=sys.stderr)
         return out
@@ -1971,6 +2189,7 @@ def _bootstrap(c: Config) -> dict:
     before = _installed_or_none(rt)
     mode = settle_connection_mode(c, rt)   # before anything is installed: a new box has only Wizard's own apps
     boundary = settle_browser_boundary(c, rt)   # wizard-os#133: a new box starts with the browser boundary on
+    left = finish_alongside_off(c, rt)   # #1839: before anything joins the Agent Service's networks
     reg = write_registry(c, rt)
     done, failed = [], {}
     for app_id in slots.to_install(reg):
@@ -1991,7 +2210,23 @@ def _bootstrap(c: Config) -> dict:
     fresh = fresh_install_apps(c, rt, before, done)   # WAM#1279: after the defaults (Tinfoil reads the agent's login)
     hand = hand_overrides_step(c, rt)   # before the release moves apps: they start without the hand edits (#805)
     updated = release_updates(c, rt, failed)
+    try:
+        share_agent_key(c, rt)
+    except (SystemExit, RuntimeError, RuntipiError, OSError) as e:
+        failed.setdefault("wizard-agent-service", f"does not have the agent's API key yet: {e}"[:200])
+    dash = None
+    try:
+        dash = standard_dashboard(c, rt)   # #1921: also heals a box that switched before this existed
+    except (RuntimeError, RuntipiError, OSError) as e:
+        print(f"note: the apps' agent address was not checked ({str(e)[:160]})", file=sys.stderr)
+    for app_id, why in ((dash or {}).get("errors") or {}).items():
+        failed.setdefault(app_id, why)
+    for app_id, why in ((left or {}).get("errors") or {}).items():
+        failed.setdefault(app_id, f"not switched out of alongside mode: {why}"[:200])
+    from . import root_origin
+    readdressed = root_origin.heal(c, rt)   # #1923: apps that were saved the root address as https://<host>:443
     relink_fresh_agent(c, rt)
+    runtime = switched_agent_runtime(c, rt)   # #1917: after the release moved the Agent Service it is wired to
     if mode and mode.get("notice") == "pending":   # Notifications may have been installed just now
         settle_connection_mode(c, rt)
     net = network_step(c, rt)   # every installer run (fresh or upgrade) converts/repairs the app networks
@@ -2005,11 +2240,20 @@ def _bootstrap(c: Config) -> dict:
     if auto:
         boundary = {**(boundary or {}), **auto}
     reg = write_registry(c, rt)
+    old = host_leftovers.step(c, rt)   # #1920: what a switch from alongside left on the host
     out = {"installed": done, "updated": updated, "failed": failed, "spots": slots.table(reg), "networks": _net_brief(net)}
     if hand:
         out["hand_overrides"] = hand
+    if dash and dash["restarted"]:
+        out["agent_dashboard"] = dash["restarted"]
+    if old:
+        out["host_leftovers"] = old
+    if readdressed:
+        out["root_address_corrected"] = readdressed
     if fresh:
         out["fresh_install_apps"] = fresh
+    if runtime:
+        out["agent_runtime"] = runtime
     if mode:
         out["connection_mode"] = mode
     if boundary:
@@ -2842,6 +3086,13 @@ def doctor(c: Config, fix: bool = False) -> list[tuple[str, bool | None, str]]:
             out.append(row)
     except Exception as e:  # noqa: BLE001 - a doctor row, never a crash
         out.append(("App pages open inside Wizard windows", None, str(e)[:120]))
+    try:   # wizard-calendar#138: an app whose route on the Wizard's address got lost can't open from a phone
+        from . import app_routes
+        row = app_routes.doctor_row(c.home)
+        if row:
+            out.append(row)
+    except Exception as e:  # noqa: BLE001 - a doctor row, never a crash
+        out.append((app_routes.ROW, None, str(e)[:120]))
     try:   # wizard-ux#1768: a phone update feed that falls behind, or a mirror that stopped running, shows here
         from . import phone_sync
         row = phone_sync.doctor_row(c.home, runtipi_root=c.runtipi_root)
@@ -2851,9 +3102,12 @@ def doctor(c: Config, fix: bool = False) -> list[tuple[str, bool | None, str]]:
         out.append(("Phone update feed is current", None, str(e)[:120]))
     try:   # #1582: a hand-written override that replaces an app's code keeps released fixes off this box
         from . import hand_overrides
-        out.append(hand_overrides.doctor_row(c.runtipi_root, STORE))
+        out.append(hand_overrides.doctor_row(c.runtipi_root, STORE, c.home))
     except Exception as e:  # noqa: BLE001 - a doctor row, never a crash
         out.append(("No hand-written app overrides", None, str(e)[:120]))
+    row = host_leftovers.doctor_row(c.home)   # #1920: only on a box that switched from alongside to standard
+    if row:
+        out.append(row)
     try:
         from . import network
         rep = network.report(c)
@@ -3158,6 +3412,10 @@ class StoreHandler(BaseHTTPRequestHandler):
             return self._switch_feedback(method)
         if app_id == APP_UPDATES_PATH:   # Settings → About & updates → Apps (on for everyone, wizard-ux#1191)
             return self._app_updates(method)
+        if app_id == APP_CHECKS_PATH:   # Settings → Schedules: the owner door for app checks (app_checks.py)
+            return self._app_checks(method)
+        if app_id == EXTERNAL_DRIVE_PATH:   # the chat's external drive card (external_drive.py)
+            return self._external_drive(method)
         if app_id == BACKUP_HEALTH_PATH:   # Home → Resources → Health: backup rows (wizard-ux#1743)
             return self._backup_health(method)
         if app_id == DISK_PATH:   # Settings → Network & security: one plain disk encryption line (disk.py)
@@ -3568,6 +3826,41 @@ class StoreHandler(BaseHTTPRequestHandler):
         return self._json(400, {"error": 'send {"mode": "auto"|"ask"}, {"hold": id}, {"unhold": id} or '
                                          '{"action": "apply"} (optional "app": id or "apps": [ids])'})
 
+    def _app_checks(self, method: str) -> None:
+        """Scheduled read-only app checks (wizard-agent-service#1035), passed to the Agent Service with the owner door's
+        key. GET ?op=list|actions reads: _go checks only the login on a GET, so the box's own programs are refused here.
+        Everything else is POST {"op": ...} after _go's full owner check (another device, the shell's origin)."""
+        from . import app_checks, store_install as si
+        if method == "GET":
+            if si.from_box(self.headers, si.own_ips()):
+                return self._json(403, {"error": si.FROM_BOX})
+            op = (parse_qs(urlparse(self.path).query).get("op") or ["list"])[0]
+            if op not in app_checks.READS:
+                return self._json(405, {"error": "POST only"})
+            return self._json(*app_checks.forward(self.cfg, json.dumps({"op": op}).encode()))
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            size = 0
+        if not 0 < size <= app_checks.MAX_BODY:
+            return self._json(400, {"error": "invalid body size"})
+        return self._json(*app_checks.forward(self.cfg, self.rfile.read(size)))
+
+    def _external_drive(self, method: str) -> None:
+        """Set up a USB drive and copy photos to it (wizard-os#1949). _go checks only the login on a GET, so the box's own
+        programs are refused here; a POST passed the full owner check."""
+        from . import external_drive as ed, store_install as si
+        if method == "GET":
+            if si.from_box(self.headers, si.own_ips()):
+                return self._json(403, {"error": si.FROM_BOX})
+            return self._json(*ed.handle(self.cfg, method, parse_qs(urlparse(self.path).query), None))
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(size)) if 0 < size <= 1024 else None
+        except ValueError:
+            body = None
+        return self._json(*ed.handle(self.cfg, method, {}, body))
+
     def _backup_health(self, method: str) -> None:
         """Home > Resources > Health rows from this box's own backup (wizard-ux#1743). GET: backup_health.status() ({available, checks: [rows]}). POST
         {"action": "include-main-agent"}: Include it (disk estimate first, then `wam alongside`); 200 either way, with
@@ -3670,6 +3963,8 @@ class GatewayStoreHandler(StoreHandler):
 UPDATES_PATH = "_updates"
 APP_UPDATES_PATH = "_app-updates"
 BACKUP_HEALTH_PATH = "_backup-health"
+APP_CHECKS_PATH = "_app-checks"
+EXTERNAL_DRIVE_PATH = "_external-drive"
 FEATURE_SWITCHES_PATH = "_feature-switches"
 WITHDRAWN_SWITCHES_PATH = "_withdrawn-switches"
 SWITCH_FEEDBACK_PATH = "_switch-feedback"
@@ -3915,6 +4210,8 @@ def _app_update(c: "Config", app_id: str, backup: bool = True, timeout: int | No
             raise SystemExit(str(exc)) from None
     rt = c.runtipi()
     urn = app_id if ":" in app_id else f"{app_id}:{STORE}"
+    if urn.endswith(f":{STORE}"):   # #1839: its data first, or the updated app starts on files it can't use
+        finish_alongside_off(c, rt, only={urn.split(":", 1)[0]})
     before = ((rt.app(urn) or {}).get("app") or {})
     if not before:
         raise SystemExit(f"{app_id} is not installed")
@@ -3983,6 +4280,10 @@ def _app_update(c: "Config", app_id: str, backup: bool = True, timeout: int | No
         inbox_tokens.before_start(c, app, prefer="store")
         if alongside.load(c.home):   # #1645: a version that starts mounting the Claude login gets the live one
             link_claude_login(c, app, (registry_apps(c).get(app) or {}).get("provides") or [], store_first=True)
+        try:   # #1921: an update is also how an owner or agent reconnects an app that can't reach the agent
+            connect_dashboard(c, rt, app)
+        except Exception as e:  # noqa: BLE001 - never fail the update for it
+            print(f"note: {app}'s agent address was not checked ({str(e)[:160]})", file=sys.stderr)
     started_ms = int(time.time() * 1000)
     if timeout is None:
         timeout = update_wait_s(c)
@@ -4168,7 +4469,8 @@ def main(argv: list[str] | None = None) -> int:
         from .bundle_delegate import container_stop
         if container_stop(sys.argv[1:]):
             return 1   # a box command in the agent's container: said so in one line, nothing ran
-        from .docker_group import reexec_with_docker_group
+        from .docker_group import reexec_with_docker_group, use_owner_docker
+        use_owner_docker()
         reexec_with_docker_group()
     argv = sys.argv[1:] if argv is None else argv
     # Builder lives in its own module; lifecycle/global registry remains separate.
@@ -4333,7 +4635,17 @@ def main(argv: list[str] | None = None) -> int:
     sm = sub.add_parser("stock-move", help="move this box between the App Manager and stock Runtipi (wizard-os#822; "
                         "the installer runs it)")
     sm.add_argument("step", choices=["check", "to-stock", "finish", "undo", "to-fork", "settle"])
-    ho = sub.add_parser("hand-overrides", help="retire known hand overrides, list every other one (#1582)")
+    sm.add_argument("--base", help="check: the Runtipi release the installer brings this box to first (#1918)")
+    rb = sub.add_parser("runtipi-base", help="bring an older Runtipi base (runtipi-cli and its files) to this release; "
+                        "the installer runs it, then recreates the runtipi container (#1918)")
+    rb.add_argument("version", help="vX.Y.Z")
+    hl = sub.add_parser("host-leftovers", help="after a switch from alongside to standard: set the old host Hermes aside, "
+                                               "put released host files back (#1920; every update runs it)")
+    hl.add_argument("--status", action="store_true", help="only say what is left")
+    hl.add_argument("--keep", action="store_true", help="never delete the old host Hermes")
+    hl.add_argument("--delete", action="store_true", help="delete it now, once it is set aside")
+    hl.add_argument("--put-back", action="store_true", help="return it to its place, and keep it")
+    ho = sub.add_parser("hand-overrides", help="retire hand-written app overrides, list the ones that stay (#1582, #1919)")
     ho.add_argument("--dry-run", action="store_true")
     ss = sub.add_parser("shell-split", help="move this box from the wizard-shell bundle to the split Agent Service + shell")
     ss.add_argument("--rollback", action="store_true"); ss.add_argument("--force", action="store_true")
@@ -4390,8 +4702,12 @@ def main(argv: list[str] | None = None) -> int:
                     help="remount Hermes's session files in the Agent Service if Hermes replaced them (the timer)")
     dk = sub.add_parser("disk", help="disk encryption: status (read-only: encrypted, sealed to the security chip, "
                                      "recovery key); reseal (sudo, at the box, after a deliberate firmware or Secure "
-                                     "Boot change). wizard-os spec/DISK_ENCRYPTION.md")
-    dk.add_argument("action", choices=("status",)); dk.add_argument("--json", action="store_true")
+                                     "Boot change). wizard-os spec/DISK_ENCRYPTION.md. space: how full the "
+                                     "disk is and what uses it")
+    dk.add_argument("action", choices=("status", "space")); dk.add_argument("--json", action="store_true")
+    dk.add_argument("--check", action="store_true",
+                    help="space: clear caches and tell the owner now, as the box does by itself every few minutes "
+                         "while the switch wizard/disk-space is on")
     tsh = sub.add_parser("tailscale", help="the box's Tailscale against the minimum safe version (status, default), "
                                            "or update: the owner-safe package upgrade + restart (as administrator)")
     tsh.add_argument("action", nargs="?", choices=("status", "update"), default="status")
@@ -4450,6 +4766,9 @@ def main(argv: list[str] | None = None) -> int:
     rn.add_argument("--repo", metavar="OWNER/NAME", help="take the new release from this repo (the app moved to its own "
                                                          "repo); default: the old app's own source")
     args = ap.parse_args(argv)
+    if args.cmd == "disk" and args.action == "space":
+        from . import disk_space
+        return disk_space.command(Config(), args.check, args.json)
     if args.cmd == "disk":
         from . import disk
         res = disk.status(registry.home())
@@ -4638,6 +4957,8 @@ def main(argv: list[str] | None = None) -> int:
                 from . import browser_boundary as _bb
                 boot["browser_boundary"]["serve"] = _bb.restart_serve()
             print(json.dumps(boot, indent=2))
+            if boot.get("failed") or runtime_failed(boot.get("agent_runtime") or {}):
+                return 1
         elif args.cmd == "prefetch":
             from . import recommended
             print(json.dumps(recommended.prefetch_private_first(c) if args.private_first else recommended.prefetch(c),
@@ -4645,7 +4966,14 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "recover":
             print(json.dumps(recover(c, args.running), indent=2))
         elif args.cmd == "stock-move":
-            return stock_move_cmd(c, args.step)
+            return stock_move_cmd(c, args.step, base=args.base)
+        elif args.cmd == "runtipi-base":
+            from . import runtipi_base
+            try:
+                print(json.dumps(runtipi_base.upgrade(c.runtipi_root, c.home, args.version), indent=2))
+            except runtipi_base.BaseRefused as e:
+                print(str(e), file=sys.stderr)
+                return 2
         elif args.cmd == "runtipi-start":
             from . import runtipi_up
             res = runtipi_up.start(c.home, c.runtipi_root)
@@ -4653,6 +4981,11 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if res["ok"] else 1
         elif args.cmd == "hand-overrides":
             print(json.dumps(hand_overrides_step(c, c.runtipi(), dry_run=args.dry_run), indent=2))
+        elif args.cmd == "host-leftovers":
+            res = host_leftovers.choose(c, args.put_back) if args.keep or args.put_back \
+                else host_leftovers.delete_now(c, c.runtipi()) if args.delete \
+                else host_leftovers.describe(c.home) if args.status else host_leftovers.step(c, c.runtipi())
+            print(json.dumps(res or {"left": []}, indent=2))
         elif args.cmd == "shell-split":
             print(json.dumps(shell_split(c, rollback=args.rollback, force=args.force), indent=2))
         elif args.cmd == "apps":
@@ -4686,6 +5019,8 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(res, indent=2))
             if args.detect:
                 return 0 if res["found"] else 3
+            if args.off and set(res.get("errors") or {}) - {"app-manager"}:
+                return 1
         elif args.cmd == "troubleshooter":
             from . import troubleshooter
             res = troubleshooter.install(c.home, c.runtipi_root, apply=not args.dry_run, guardian=args.guardian)
@@ -4730,8 +5065,7 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 known = links.registry_addresses(c.home)   # before write_registry can replace them with loopback
                 reg = write_registry(c)
-            shell_ids = {a["id"] for a in reg["apps"] if is_shell(a, a["id"])}
-            res = links.publish(reg, c.home, shell_ids, apply=not args.dry_run, api_port=c.port,
+            res = links.publish(reg, c.home, links.shell_ids(reg), apply=not args.dry_run, api_port=c.port,
                                 known=None if args.dry_run else known)
             if not args.dry_run:
                 # The installer calls links last. Rebuild/share after publishing,
@@ -4768,12 +5102,24 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"note: gateway store install listener not started ({e})", file=sys.stderr)
             start_network_watch(c)
             start_connections_watch(c)
+            from . import gateway_keys   # #1832: stock Runtipi opens the gateway's key file on every restart
+            gateway_keys.start_watch(c)
             from . import agent_builds   # #997: tells the agents' `wam build-link` the shell origin
             agent_builds.start_watch(c)
             from . import runtipi_up   # WAM#1165: the App Manager container comes back when it went down by itself
             runtipi_up.start_watch(c)
             from . import store_routes   # WAM#1392: Store/Updates routes follow a Tailscale sign-in after setup
             store_routes.start_watch(c)
+            from . import app_routes   # wizard-calendar#138: an app whose Serve route got lost opens again by itself
+            app_routes.start_watch(c)
+            from . import tailnet_phones   # wizard-agent-service#1055: Settings > Devices lists the owner's phones
+            tailnet_phones.start_watch(c)
+            from . import owner_clock   # wizard-os#1948: every app gets the owner's one time zone
+            owner_clock.start_watch(c)
+            from . import disk_space   # WAM#1887: clear caches and warn the owner before the disk fills (switch)
+            disk_space.start_watch(c)
+            from . import external_drive   # wizard-os#1949: an external drive for the photos (switch)
+            external_drive.start_watch(c)
             srv = ThreadingHTTPServer((c.bind, c.port), Handler)
             print(f"wizard-app-manager API on http://{c.bind}:{c.port} (index {c.index})", flush=True)
             srv.serve_forever()

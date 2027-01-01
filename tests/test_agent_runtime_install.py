@@ -72,12 +72,13 @@ class Systemctl:
 
     def __init__(self, units: Path):
         self.units, self.proc, self.calls = units, None, []
+        self.runtime_dir = ""   # what systemd puts in place of %t
 
     def __call__(self, *a):
         self.calls.append(a)
         if a[0] in ("restart", "start") and (a[0] == "restart" or self.proc is None):
             self.stop()
-            text = (self.units / ar.UNIT).read_text()
+            text = (self.units / ar.UNIT).read_text().replace("%t", self.runtime_dir).replace("$$", "$")
             line = next(l for l in text.splitlines() if l.startswith("ExecStart="))
             env = dict(os.environ)
             for l in text.splitlines():
@@ -114,6 +115,7 @@ def box(monkeypatch):
 
 def _install(b, **kw):
     kw.setdefault("reads_unix", lambda store, app: True)
+    kw.setdefault("rootless", False)
     return ar.install(b["wiz"], b["rt"], [AS], STORE, home=b["home"], systemctl=b["sc"], **kw)
 
 
@@ -213,6 +215,71 @@ def test_hand_installed_helper_and_alongside_boxes_are_left_alone(box, source):
     assert not bb.override_path(box["rt"], STORE, AS).exists()
 
 
+def test_a_kept_helper_says_how_to_change_to_wizardos_own(box, source):
+    # #1915: "left exactly as it is" gave the owner no next step. The printed move-aside commands must work as written.
+    p = ar.paths(box["home"], box["wiz"])
+    (p["units"] / f"{ar.UNIT}.d").mkdir(parents=True)
+    (p["units"] / ar.UNIT).write_text("[Service]\nExecStart=/usr/bin/python3 by-hand\n")
+    reason = _install(box)["reason"]
+    assert "WizardOS updates never change it" in reason and reason.endswith("&& wam agent-runtime")
+    steps = [s for s in reason.split(" && ") if s.startswith("mv ")]
+    assert len(steps) == 2
+    for step in steps:
+        subprocess.run(shlex.split(step), check=True)
+    assert (p["units"] / f"{ar.UNIT}.by-hand").read_text().endswith("by-hand\n")
+    assert _install(box)["state"] == "ready"
+
+
+def _by_hand(b):
+    """The reported box (#1917): an old helper on a port, its drop-in, and a token only the owner may read."""
+    p = ar.paths(b["home"], b["wiz"])
+    (p["units"] / f"{ar.UNIT}.d").mkdir(parents=True)
+    (p["units"] / f"{ar.UNIT}.d/x.conf").write_text("[Service]\n")
+    (p["units"] / ar.UNIT).write_text("[Service]\nExecStart=/usr/bin/python3 by-hand\n")
+    p["own"].mkdir(parents=True)
+    p["token"].write_text("a" * 64 + "\n")
+    p["token"].chmod(0o600)
+    return p
+
+
+def test_the_switch_sets_aside_a_hand_installed_helper_nobody_uses(box, source):
+    p = _by_hand(box)
+    (p["units"] / f"{ar.UNIT}.by-hand").write_text("older\n")
+    res = _install(box, switched=True, uses_helper=lambda store, app: False)
+    assert res["state"] == "ready" and ar.healthy(p) and ar.MARKER in (p["units"] / ar.UNIT).read_text()
+    assert ("disable", "--now", ar.UNIT) in box["sc"].calls
+    kept = [p["units"] / f"{ar.UNIT}.by-hand2", p["units"] / f"{ar.UNIT}.d.by-hand"]
+    assert res["set_aside"] == [str(k) for k in kept] and str(kept[0]) in ar.describe(res)
+    assert kept[0].read_text().endswith("by-hand\n") and (kept[1] / "x.conf").is_file()
+    assert (p["units"] / f"{ar.UNIT}.by-hand").read_text() == "older\n"
+    # The Agent Service runs as another user now: it must be able to read the token, and start again to do so.
+    assert stat.S_IMODE(p["token"].stat().st_mode) == 0o644 and res["token_replaced"] is True
+    assert p["token"].read_text() == "a" * 64 + "\n" and _install(box)["token_replaced"] is False
+
+
+@pytest.mark.parametrize("switched, uses, state", [
+    (True, True, "kept"), (False, False, "kept"), (True, None, "skipped")])   # None: can't tell, tried again
+def test_a_hand_installed_helper_in_use_or_outside_the_switch_is_kept(box, source, switched, uses, state):
+    p = _by_hand(box)
+    assert _install(box, switched=switched, uses_helper=lambda store, app: uses)["state"] == state
+    assert (p["units"] / ar.UNIT).read_text().endswith("by-hand\n") and box["sc"].calls == []
+
+
+@pytest.mark.parametrize("env, uses", [
+    ('["A=1"]', False), ('["WIZARD_AGENT_RUNTIME_URL="]', False), ('["WIZARD_AGENT_RUNTIME_URL=http://x"]', True),
+    ("", None)])
+def test_whether_the_service_names_a_helper_is_read_from_its_container(tmp_path, env, uses):
+    docker = tmp_path / "docker"
+    docker.write_text(f"#!/bin/sh\n[ -n '{env}' ] || exit 1\necho '{env}'\n")
+    docker.chmod(0o755)
+    assert ar.service_uses_helper(STORE, AS, [str(docker)]) is uses
+
+
+def test_an_alongside_box_is_told_updates_bring_no_helper(box, source):
+    res = _install(box, alongside_box=True)
+    assert res["state"] == "skipped" and "install and change no helper here" in res["reason"] and "adb" in res["reason"]
+
+
 def test_skips_without_one_agent_service_or_when_switched_off(box, source, monkeypatch):
     assert ar.install(box["wiz"], box["rt"], [], STORE, home=box["home"], systemctl=box["sc"], reads_unix=lambda *a: True)["state"] == "skipped"
     monkeypatch.setenv("WIZARD_AGENT_RUNTIME", "0")
@@ -297,7 +364,7 @@ def test_the_image_check_reads_the_agent_service_code_from_its_container(tmp_pat
 
 
 def test_a_box_whose_agent_service_writes_as_another_uid_is_not_wired(box, source, monkeypatch):
-    """Owner not uid 1000 (or rootless Docker): the helper could never read the agent folders, so say so."""
+    """Owner not uid 1000 on rootful Docker: the helper could never read the agent folders, so say so."""
     agents = ar.agents_dir(box["rt"], STORE, AS)
     agents.mkdir(parents=True, exist_ok=True)
     (agents / ".main-agent.json").write_text("{}")
@@ -309,6 +376,79 @@ def test_a_box_whose_agent_service_writes_as_another_uid_is_not_wired(box, sourc
     assert res["state"] == "failed" and f"uid {real}" in res["reason"] and res["override_changed"] is True
     over = ar._bb.override_path(box["rt"], STORE, AS)
     assert not over.exists() or ar.MARK not in over.read_text()
+
+
+@pytest.fixture
+def rootless(box, tmp_path, monkeypatch):
+    """A rootless Docker daemon's pid file (this process stands in for the daemon) and an `nsenter` that notes the
+    namespace it was asked for and runs the program. Entering a real one needs a real rootless daemon."""
+    run, bin_, log = tmp_path / "run", tmp_path / "bin", tmp_path / "nsenter.log"
+    run.mkdir(), bin_.mkdir()
+    (run / "docker.pid").write_text(f"{os.getpid()}\n")
+    (bin_ / "nsenter").write_text(f'#!/bin/sh\necho "$*" >> {log}\nwhile [ "$1" != -- ]; do shift; done; shift\nexec "$@"\n')
+    (bin_ / "nsenter").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(run))
+    box["sc"].runtime_dir = str(run)
+    return log
+
+
+def test_on_rootless_docker_the_helper_runs_in_the_daemons_user_namespace(box, source, rootless, monkeypatch):
+    """#1852: the Agent Service's uid 1000 is a subordinate uid of the owner there, so its folders look foreign. The
+    helper used to be refused; it now starts inside the namespace where those files are readable."""
+    agents = ar.agents_dir(box["rt"], STORE, AS)
+    (agents / ".main-agent.json").write_text("{}")
+    real = os.getuid()
+    monkeypatch.setattr(ar.os, "getuid", lambda: real + 1)
+    res = _install(box, rootless=True)
+    assert res["state"] == "ready", res
+    assert ar.healthy(ar.paths(box["home"], box["wiz"]))
+    assert f"--user --preserve-credentials --target {os.getpid()} -- {sys.executable}" in rootless.read_text()
+    assert ar.MARK in bb.override_path(box["rt"], STORE, AS).read_text()
+    unit = (ar.paths(box["home"], box["wiz"])["units"] / ar.UNIT).read_text()
+    assert "Environment=DOCKER_HOST=unix://%t/docker.sock\n" in unit
+    assert _install(box, rootless=True)["override_changed"] is False
+    # Back on rootful Docker: the plain command again.
+    monkeypatch.setattr(ar.os, "getuid", lambda: real)
+    assert _install(box)["state"] == "ready"
+    unit = (ar.paths(box["home"], box["wiz"])["units"] / ar.UNIT).read_text()
+    assert "nsenter" not in unit and "DOCKER_HOST" not in unit
+
+
+def test_the_helper_finds_a_docker_that_is_only_in_the_owners_bin(box, source, rootless, monkeypatch):
+    """#1866: get.docker.com/rootless puts the docker CLI only in ~/bin. A user unit's PATH has no ~/bin, so the helper
+    crash-looped on a missing `docker`."""
+    import shutil
+    own = box["home"] / "bin"
+    own.mkdir()
+    (own / "docker").write_text("#!/bin/sh\n")
+    (own / "docker").chmod(0o755)
+    shutil.copy(shutil.which("nsenter"), own)   # the stand-in: the unit's own PATH is used from here on
+    monkeypatch.setenv("PATH", f"{own}:{os.environ['PATH']}")   # the installer's shell
+    assert _install(box, rootless=True)["state"] == "ready"
+    unit = (ar.paths(box["home"], box["wiz"])["units"] / ar.UNIT).read_text()
+    path = next(l for l in unit.splitlines() if l.startswith("Environment=PATH=")).removeprefix("Environment=PATH=")
+    assert shutil.which("docker", path=path) == str(own / "docker")
+    assert "/usr/bin" in path.split(":")   # nsenter, git
+
+
+def test_a_docker_on_the_system_path_leaves_the_units_path_alone(box, source, monkeypatch):
+    monkeypatch.setattr(ar, "docker_dir", lambda: "/usr/bin")
+    assert _install(box)["state"] == "ready"
+    assert "Environment=PATH=" not in (ar.paths(box["home"], box["wiz"])["units"] / ar.UNIT).read_text()
+
+
+def test_on_rootless_docker_the_agents_output_folders_are_made_in_the_namespace(box, rootless, monkeypatch):
+    home = _agent_home(box)
+    ran = []
+    real_run, real = ar._run, os.getuid()
+    # Only root of a user namespace may switch users; the folders are made by the same script without the switch.
+    monkeypatch.setattr(ar, "_MAKE_OUTPUTS", "\n".join(l for l in ar._MAKE_OUTPUTS.splitlines() if "setuid" not in l))
+    monkeypatch.setattr(ar, "_run", lambda args, *a, **k: ran.append(args) or real_run(args, *a, **k))
+    monkeypatch.setattr(ar.os, "getuid", lambda: real + 1)
+    outs = ar._agent_outputs(home)
+    assert outs == [(f"{home}/{rel}", f"/opt/data/{rel}") for rel in OUTPUTS] and ran[0][0] == "nsenter"
+    assert all((home / rel).is_dir() for rel in OUTPUTS)
 
 
 def test_a_release_whose_helper_cannot_read_the_tinfoil_volume_gets_no_flag(box, tmp_path, monkeypatch):

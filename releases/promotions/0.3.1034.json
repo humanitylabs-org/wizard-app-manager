@@ -1,0 +1,16 @@
+{
+  "version": "0.3.1034",
+  "latest_since": "2027-01-01T11:22:24Z",
+  "promoted_at": "2027-01-01T11:52:24Z",
+  "upgrade_test": {
+    "from": "0.3.1033",
+    "to": "0.3.1034",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.1034.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-ux#3437 Recommended fix: the Store's data adapter shows the Agent Service the owner proof). Installed upgrade 0.3.1033 -> 0.3.1034 passed on a disposable KVM guest (public os.sh): 229 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#3435 [maintenance] Maintenance: COMPONENTS.md is back under its size limit; wizard-ux#3437 [fix] Recommended fix: the Store's data adapter shows the Agent Service the owner proo; wizard-agent-service#1078 [feature] Strong suggestion: the main agent can offer to set up an external drive (wizard_. Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}

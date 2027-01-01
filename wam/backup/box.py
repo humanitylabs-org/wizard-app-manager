@@ -44,7 +44,18 @@ RESTORE_DIR = ".wizard-restore"
 # Wizard home entries that never travel and are never replaced by an import:
 # per-machine identity and wiring (this box's tokens, operator login, runtime helper, mode and links to its own
 # Hermes, its App Manager config and GitHub login), regenerated state, and the backup engine's own working state.
-PER_MACHINE = {"api-token", "mcp-token", "runtipi-operator.json", "agent-runtime", "alongside.json", "linked.json",
+PER_MACHINE = {"api-token", "mcp-token", "runtipi-operator.json", "agent-runtime", "alongside.json",
+               "alongside-off.json", "alongside-host.json", "linked.json",
+               # Runtipi's own CLI key here; `wam serve` writes it again within a minute, also in the middle of an import
+               "runtipi-cli-key",
+               # how full this box's own disk is, written every few minutes (disk_space.py)
+               "disk-space.json", "disk-space-state.json", "disk-space.lock",
+               # the drive in this box's own USB port and what was copied to it (external_drive.py)
+               "external-drive.json", "external-drive-job.json", "external-drive-copies", "external-drive.lock",
+               # the phones on this box's own tailnet, written by `wam serve` (tailnet_phones.py)
+               "tailnet-phones.json",
+               # the owner's time zone for apps and scripts, written again by `wam serve` (owner_clock.py)
+               "owner-clock.json",
                "app-manager.json", "github-token", "github-login", "host-dashboard.env",
                # this box's own install: the Wizard Builder release the agents mount, the wam shim, and the record of
                # which Wizard release/pins were installed here (a restore must not replace them with another box's)
@@ -1050,7 +1061,7 @@ class HermesRunner:
         if datafs.lstat(out_zip).st_uid == me[0]:
             return
         try:
-            datafs.chown(out_zip, *self.container_owner(*me))
+            datafs.chown(out_zip, *me)
         except OSError as e:
             raise HermesError(f"could not take over the archive hermes backup wrote ({e})") from None
 
@@ -1248,9 +1259,10 @@ def root_runtime_digest_path(box: Box, rel: str, tree: str = 'runtipi/app-data')
 
 
 @datafs.with_access
-def box_digest(box: Box, agents: list[Agent] | None = None, *, entries=None, owners=True) -> dict:
+def box_digest(box: Box, agents: list[Agent] | None = None, *, entries=None, owners=True, only=None) -> dict:
     """What an import may change, as digests: the Wizard home (owner state), Runtipi app-data/user-config/apps, the
-    owner's files and each agent home. Regenerated and engine-owned entries are left out."""
+    owner's files and each agent home. Regenerated and engine-owned entries are left out. `only` (undo_again.Scope)
+    reads just that part of the box."""
     def home_skip(rel, is_dir):
         if not is_dir and root_runtime_digest_path(box, rel, 'wizard-os'):
             return True
@@ -1286,6 +1298,10 @@ def box_digest(box: Box, agents: list[Agent] | None = None, *, entries=None, own
 
     def digest(name, root, skip=None, **kw):
         detail = {} if entries is not None else None
+        whole = skip
+        if only is not None:
+            def skip(rel, is_dir):
+                return bool(whole and whole(rel, is_dir)) or only.skips(name, rel, is_dir)
         result = tree_digest(root, skip, entries=detail, owners=owners, **kw)[0]
         if entries is not None:
             entries[name] = detail
@@ -1308,8 +1324,10 @@ def box_digest(box: Box, agents: list[Agent] | None = None, *, entries=None, own
 
 
 def digest_differences(before: dict, after: dict, limit: int = 50) -> dict:
-    """First N changed relative paths with kinds; no file contents or link targets in the result."""
+    """First N changed relative paths with kinds, and how many changed per app or part of the Wizard (`where`, all of
+    them); no file contents or link targets in the result."""
     changed = []
+    where: dict[str, int] = {}
     total = 0
     for tree in sorted(set(before) | set(after)):
         a, b = before.get(tree, {}), after.get(tree, {})
@@ -1320,6 +1338,14 @@ def digest_differences(before: dict, after: dict, limit: int = 50) -> dict:
                       if a[path].get(field) != b[path].get(field)])
             if kinds:
                 total += 1
+                owner = digest_owner(tree, path)
+                where[owner] = where.get(owner, 0) + 1
                 if len(changed) < limit:
                     changed.append({"tree": tree, "path": path, "kinds": sorted(set(kinds))})
-    return {"paths": changed, "total": total, "truncated": total > len(changed)}
+    return {"paths": changed, "total": total, "truncated": total > len(changed), "where": where}
+
+
+def digest_owner(tree: str, path: str) -> str:
+    """Whose entry a digest path is: `app:<id>` for Runtipi's <store>/<id>/... trees, else the tree's own name."""
+    parts = path.split("/")
+    return f"app:{parts[1]}" if tree.startswith("runtipi/") and parts[0] != "wizard-os" and len(parts) > 1 else tree

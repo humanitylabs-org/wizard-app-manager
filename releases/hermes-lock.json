@@ -25,14 +25,33 @@
   "agent_recipe": {
     "app": "hermes-agent",
     "repo": "oscarhenrycollins/hermes-agent",
-    "index_version": "0.23.6-wizard2",
+    "index_version": "0.23.6-wizard3",
     "alongside": "external: host Hermes",
-    "commit": "d347a81b706fb6855e93edbfae92ab8abefe09e3"
+    "commit": "43783c72910ae66ba9b1e25577ac851d0b85fc1f"
   },
-  "runtime_image": "ghcr.io/humanitylabs-org/hermes-agent@sha256:27451d40cef43d90e9859325ddefda2eb5d5ea8eb4b7358042de7104cd6689fc",
+  "runtime_image": "ghcr.io/humanitylabs-org/hermes-agent@sha256:02febde6918127a7d4492b6019c1bf5ebff0515427945588d3e612b068c42eb6",
   "baseline_evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/hermes-v0.23.6.md",
-  "limitations": "Promoted for new installs and explicit updates only (WIZARD_HERMES_PROMOTION=hermes-v0.23.6-wizard1): no automatic update or downgrade of existing installs. The engine image v0.23.6-wizard2 differs from v0.23.6-wizard1 only in the bundled Claude subscription (DirectSDK) plugin: 0.3.0 at ef73726 instead of 0.4.1, because 0.3.4 and newer bill subscription requests as extra usage (hermes-official-plugins#296); 0.3.0 predates the unoffered-tool recovery of wizard-app-store#92. Plugin pin approved by Miguel in person with James, 14 Dec 2026 (wizard-app-store#107); the Hermes promotion record below is unchanged. It carries the holographic memory plugin 0.33.4 (the version v0.23.6's own catalog pins) built in, so no plugin downloads at start. v0.23.6 runs the startup media sweep off the event loop (upstream f8ed14aaa9), so a big chat history no longer trips the loop watchdog at start; the sweep finishes in the background minutes later. A compacted thread sends its full history once more before the summary takes over (docs/acceptance/hermes-v0.23.3.md).",
+  "limitations": "Promoted for new installs and explicit updates only (WIZARD_HERMES_PROMOTION=hermes-v0.23.6-wizard1): no automatic update or downgrade of existing installs. The engine image v0.23.6-wizard3 differs from v0.23.6-wizard2 only in the bundled Claude subscription (DirectSDK) plugin: 0.3.3 at e8fd182 (humanitylabs-org/hermes-official-plugins, a plain copy of NousResearch's) instead of 0.3.0, so a Claude safety refusal reaches Hermes as a refusal, with Claude Code telemetry switched off by image environment. Never 0.3.4 or newer: those bill subscription requests as extra usage (hermes-official-plugins#296). James chose it himself on 31 Dec 2026 (wizard-app-store#115: \"A, with telemetry off\"); the Hermes promotion record below is unchanged. It carries the holographic memory plugin 0.33.4 (the version v0.23.6's own catalog pins) built in, so no plugin downloads at start. v0.23.6 runs the startup media sweep off the event loop (upstream f8ed14aaa9), so a big chat history no longer trips the loop watchdog at start; the sweep finishes in the background minutes later. A compacted thread sends its full history once more before the summary takes over (docs/acceptance/hermes-v0.23.3.md).",
   "previous": [
+    {
+      "hermes": {
+        "tag": "v0.23.6",
+        "commit": "a6d60eda2aa6d0bf59189a79647ca8e35600a141",
+        "image": {
+          "ref": "docker.io/nousresearch/hermes-agent:v0.23.6",
+          "digest": "sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b",
+          "commit": "a6d60eda2aa6d0bf59189a79647ca8e35600a141"
+        }
+      },
+      "agent_recipe": {
+        "app": "hermes-agent",
+        "repo": "oscarhenrycollins/hermes-agent",
+        "index_version": "0.23.6-wizard2",
+        "commit": "d347a81b706fb6855e93edbfae92ab8abefe09e3"
+      },
+      "runtime_image": "ghcr.io/humanitylabs-org/hermes-agent@sha256:27451d40cef43d90e9859325ddefda2eb5d5ea8eb4b7358042de7104cd6689fc",
+      "why": "For everyone (0.3.887) and For testers (0.3.1005) run this recipe until a release on v0.23.6-wizard3 is cut and promoted; releases that pin all of it stay valid (wizard-app-store#115)."
+    },
     {
       "hermes": {
         "tag": "v0.23.6",

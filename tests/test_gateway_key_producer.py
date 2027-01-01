@@ -349,3 +349,104 @@ def test_doctor_leaves_other_stores_apps_to_their_store(box):
     gateway_keys.sync(r, box.home, box.runtipi_root, files=box.files)
     _, ok, detail = gateway_keys.check(r, box.home, box.runtipi_root)
     assert ok and detail.startswith("1 apps")
+
+
+# ---- #1832: stock Runtipi opens the key file on every start and restart of the Agent Service
+
+class OwnedFiles(LocalFiles):
+    def own_dir(self, p, uid, gid):
+        os.chmod(p, 0o700)
+        self.owners[str(p)] = (uid, gid)
+
+
+def opened(box):
+    """The key file as stock Runtipi leaves it: a+rwx on the folder and the file."""
+    box.gw.parent.mkdir()
+    box.gw.write_text(json.dumps({"outgoing": {"messenger": HAND}, "owner_door": HAND}))
+    os.chmod(box.gw, 0o777)
+    os.chmod(box.gw.parent, 0o777)
+    return OwnedFiles({str(box.gw): (1000, 1000)})
+
+
+def modes(box):
+    return stat.S_IMODE(box.gw.parent.stat().st_mode), stat.S_IMODE(box.gw.stat().st_mode)
+
+
+def test_an_opened_key_file_is_private_again_with_the_same_content_and_owner(box):
+    files = opened(box)
+    before = box.gw.read_bytes()
+    assert gateway_keys.keep_private(box.home, box.runtipi_root, files) is True
+    assert modes(box) == (0o700, 0o600) and box.gw.read_bytes() == before
+    assert files.writes == [("agent-service.json", 0o600, 1000, 1000)]
+    # Private already: nothing is asked of the runtipi container (conftest's stand-in raises on any call).
+    assert gateway_keys.keep_private(box.home, box.runtipi_root) is False
+
+
+def test_keep_private_leaves_a_missing_or_linked_key_file_alone(box, tmp_path):
+    assert gateway_keys.keep_private(box.home, box.runtipi_root) is False
+    elsewhere = tmp_path / "elsewhere.json"
+    elsewhere.write_text("{}")
+    os.chmod(elsewhere, 0o644)
+    box.gw.parent.mkdir()
+    box.gw.symlink_to(elsewhere)
+    assert gateway_keys.keep_private(box.home, box.runtipi_root) is False
+    assert stat.S_IMODE(elsewhere.stat().st_mode) == 0o644
+
+
+class RestartingRuntipi:
+    def app(self, urn):
+        return {"app": {"status": "running"}}
+
+    def restart(self, urn):
+        pass
+
+    start = stop = restart
+
+    def wait_status(self, urn, want, timeout):
+        return "running" if "running" in want else "stopped"
+
+
+@pytest.mark.parametrize("verb,app_id,after", [
+    ("restart", "wizard-agent-service:wizardapps", (0o700, 0o600)),
+    ("start", "wizard-agent-service", (0o700, 0o600)),
+    ("restart", "messenger", (0o777, 0o777)),
+])
+def test_an_agent_service_start_or_restart_ends_with_a_private_key_file(box, monkeypatch, verb, app_id, after):
+    files = opened(box)
+    monkeypatch.setattr(gateway_keys, "RuntipiFiles", lambda root: files)
+    monkeypatch.setattr(cli.time, "sleep", lambda s: None)
+    c = SimpleNamespace(home=box.home, runtipi_root=box.runtipi_root, runtipi=RestartingRuntipi)
+    assert cli.app_lifecycle(c, verb, app_id)["status"] == "running"
+    assert modes(box) == after
+
+
+def test_a_repair_that_fails_never_fails_the_restart(box, monkeypatch, capsys):
+    opened(box)   # conftest's RuntipiFiles raises
+    monkeypatch.setattr(cli.time, "sleep", lambda s: None)
+    c = SimpleNamespace(home=box.home, runtipi_root=box.runtipi_root, runtipi=RestartingRuntipi)
+    assert "error" not in cli.app_lifecycle(c, "restart", "wizard-agent-service")
+    assert "not private yet" in capsys.readouterr().err
+
+
+def test_the_serve_watch_repairs_a_restart_wam_did_not_run(box, monkeypatch):
+    from wam import stock_move
+    files = opened(box)
+    monkeypatch.setattr(gateway_keys, "RuntipiFiles", lambda root: files)
+    c = SimpleNamespace(home=box.home, runtipi_root=box.runtipi_root)
+    monkeypatch.setattr(stock_move, "busy", lambda home: True)     # the way back from stock swaps folders: hands off
+    assert gateway_keys.watch_step(c) == gateway_keys.WATCH_EVERY_S and modes(box) == (0o777, 0o777)
+    monkeypatch.setattr(stock_move, "busy", lambda home: False)
+    assert gateway_keys.watch_step(c) == gateway_keys.WATCH_EVERY_S and modes(box) == (0o700, 0o600)
+
+
+def test_the_serve_watch_survives_a_failed_repair_and_waits_longer(box, capsys):
+    opened(box)   # conftest's RuntipiFiles raises
+    c = SimpleNamespace(home=box.home, runtipi_root=box.runtipi_root)
+    assert gateway_keys.watch_step(c) == gateway_keys.WATCH_RETRY_S
+    assert "still open" in capsys.readouterr().err
+
+
+def test_wam_serve_starts_the_watch():
+    src = open(cli.__file__).read()
+    serve = src[src.index('elif args.cmd == "serve":'):]
+    assert "gateway_keys.start_watch(c)" in serve[:serve.index("srv.serve_forever()")]

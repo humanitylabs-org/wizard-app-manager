@@ -103,7 +103,7 @@ readline.createInterface({input:process.stdin}).on('line', line => {
 
 class Access:
     def __init__(self, box):
-        self.box, self.proc = box, None
+        self.box, self.proc, self.rows = box, None, None
         # Owner files (Runtipi media/) are written by app containers too: Wisdom's
         # public reading folder is root-owned on a fresh box. Same rule as app-data.
         self.files = HostPath(box.files_root()).absolute()
@@ -130,6 +130,14 @@ class Access:
         p = str(HostPath(p).absolute())
         return any(p == r or p.startswith(r + '/') for r in self.roots)
 
+    def id_rows(self):
+        """Rootless Docker: its (uid rows, gid rows) of (inside, outside, count). The helper sees and sets owners as
+        they are inside that namespace, every caller here means host ids (#1839). Empty on rootful Docker."""
+        if self.rows is None:
+            r = getattr(self.box, 'runner', None)
+            self.rows = (r.id_map('uid'), r.id_map('gid')) if hasattr(r, 'rootless') and r.rootless() else ()
+        return self.rows
+
     def call(self, op, path=None, **kw):
         if 'dst' in kw and not self.owns(kw['dst']):
             raise PermissionError(f"outside container-owned backup roots: {kw['dst']}")
@@ -152,6 +160,12 @@ class Access:
             cmd += ['--entrypoint', 'node', self.box.appdata.image(), '-e', NODE, json.dumps(self.roots)]
             self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                          stderr=subprocess.DEVNULL, text=True, env=self.box.child_env)
+        if op == 'chown' and self.id_rows():
+            for key, rows in zip(('uid', 'gid'), self.id_rows()):
+                inside = next((i + kw[key] - o for i, o, n in rows if o <= kw[key] < o + n), None)
+                if inside is None:
+                    raise OSError(errno.EINVAL, f'host {key} {kw[key]} is outside the Docker user namespace', str(path))
+                kw[key] = inside
         q = dict(op=op, **kw)
         if path is not None:
             q['path'] = str(HostPath(path).absolute())
@@ -163,7 +177,11 @@ class Access:
         if not r['ok']:
             code = getattr(errno, r['code'], errno.EIO)
             raise OSError(code, r['message'], str(path) if path is not None else None)
-        return r['value']
+        value = r['value']
+        if op in ('stat', 'lstat') and self.id_rows():
+            for at, rows in zip((4, 5), self.id_rows()):   # st_uid, st_gid; an unmapped id stays as shown
+                value[at] = next((o + value[at] - i for i, o, n in rows if i <= value[at] < i + n), value[at])
+        return value
 
     def close(self):
         if self.proc is not None:
@@ -372,20 +390,23 @@ class Path(type(HostPath())):
 
 
 def walk(root, *, skip_denied=False):
-    """Top-down walk. skip_denied=True passes over folders this process cannot list (estimates only)."""
+    """Top-down walk. skip_denied=True passes over folders this process cannot list (estimates only). The trees are
+    live: an entry that vanishes while its folder is read (SQLite's -shm/-wal on the last close) is left out (#1835)."""
     root = Path(root)
     try: names = sorted(root.iterdir())
-    except FileNotFoundError: return
+    except (FileNotFoundError, NotADirectoryError): return
     except PermissionError:
         if skip_denied: return
         raise
     import stat as s
-    try: dirs = [p.name for p in names if s.S_ISDIR(p.lstat().st_mode)]
-    except PermissionError:
-        # listable but not searchable (a mode-600 folder): its entries cannot even be stat-ed (#960)
-        if skip_denied: return
-        raise
-    files = [p.name for p in names if p.name not in dirs]
+    dirs, files = [], []
+    for p in names:
+        try: (dirs if s.S_ISDIR(p.lstat().st_mode) else files).append(p.name)
+        except (FileNotFoundError, NotADirectoryError): continue
+        except PermissionError:
+            # listable but not searchable (a mode-600 folder): its entries cannot even be stat-ed (#960)
+            if skip_denied: return
+            raise
     yield str(root), dirs, files
     for name in dirs:
         child = root / name

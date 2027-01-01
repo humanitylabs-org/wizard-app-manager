@@ -68,6 +68,19 @@ def _no_real_host_dashboard(request, tmp_path, monkeypatch):
         monkeypatch.setattr(store_routes, "heal", lambda *a, **k: None)
         monkeypatch.setattr(store_routes, "start_watch", lambda *a, **k: None)
         monkeypatch.setattr(store_routes, "host", lambda c: store_routes.saved_host(c))
+    # wizard-calendar#138: same for the app routes watch and its `wam doctor` row.
+    from wam import app_routes
+    if request.module.__name__.rsplit(".", 1)[-1] != "test_app_routes":
+        monkeypatch.setattr(app_routes, "missing", lambda home: [])
+        monkeypatch.setattr(app_routes, "start_watch", lambda *a, **k: None)
+    from wam import disk_space   # WAM#1887: `wam serve` must not read or clear the real box's disk
+    monkeypatch.setattr(disk_space, "start_watch", lambda *a, **k: None)
+    from wam import external_drive   # wizard-os#1949: nor its USB drives
+    monkeypatch.setattr(external_drive, "start_watch", lambda *a, **k: None)
+    from wam import tailnet_phones   # wizard-agent-service#1055: `wam serve` must not read the real box's tailnet
+    monkeypatch.setattr(tailnet_phones, "start_watch", lambda *a, **k: None)
+    from wam import owner_clock   # wizard-os#1948: nor write the time zone into the real box's apps
+    monkeypatch.setattr(owner_clock, "start_watch", lambda *a, **k: None)
     # WAM#1278: `wam doctor` asks the real Tailscale where apps open; tests of that row inject a tailnet.
     from wam import own_address
     if request.module.__name__.rsplit(".", 1)[-1] != "test_own_address":
@@ -77,6 +90,9 @@ def _no_real_host_dashboard(request, tmp_path, monkeypatch):
     # Never read the real box's containers: a test that needs running-container state injects it.
     monkeypatch.setattr(hd, "running_env", lambda app_id, store: [])
     monkeypatch.setattr(hd, "_systemctl", lambda *a: type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})())
+    from wam import cli
+    monkeypatch.setattr(cli, "agent_app_runs", lambda c: False)      # nor the real box's Hermes Agent app
+    monkeypatch.setattr(hd, "answers", lambda url, wait=0: True)     # no real dashboard (#1921 tests the real one)
     monkeypatch.setattr(hd, "disable", lambda unit_dir=None: real_disable(unit_dir or units))
     monkeypatch.setattr(hd, "ensure", lambda *a, unit_dir=None, **k: real_ensure(*a, unit_dir=unit_dir or units, **k))
     # Same for the --share-sessions remount timer (#577): temp unit folder, no real systemctl.
@@ -98,6 +114,7 @@ def _no_real_host_dashboard(request, tmp_path, monkeypatch):
             raise RuntimeError("the runtipi container is disabled in unit tests")
         read = stat = write = own_dir = _no
     monkeypatch.setattr(gateway_keys, "RuntipiFiles", _NoRuntipiFiles)
+    monkeypatch.setattr(gateway_keys, "start_watch", lambda c: None)
 
 
 @pytest.fixture(autouse=True)

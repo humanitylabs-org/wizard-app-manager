@@ -1,0 +1,16 @@
+{
+  "version": "0.3.1031",
+  "latest_since": "2027-01-01T09:04:14Z",
+  "promoted_at": "2027-01-01T09:46:23Z",
+  "upgrade_test": {
+    "from": "0.3.1029",
+    "to": "0.3.1031",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.1031.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-ux#3427 Recommended fix: a message held while WizardOS updates says it waits for the update, not \"; humanitylabs-org/wizard-agent-service#1080 Recommended fix: box_logs keeps progress lines and survives one unreadable container; humanitylabs-org/wizard-app-manager#1970 Recommended fix: an external drive job tells every ending and waits for a late partition). Installed upgrade 0.3.1029 -> 0.3.1031 passed on a disposable KVM guest (public os.sh): 444 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#3417 [feature] Strong suggestion: an external drive card in the chat with the owner's own confi; wizard-ux#3427 [fix] Recommended fix: a message held while WizardOS updates says it waits for the upd; wizard-ux#3428 [feature] Strong suggestion: Done chats in one line in the Inbox (wizard/done-collapsed, o; wizard-agent-service#1080 [fix] Recommended fix: box_logs keeps progress lines and survives one unreadable conta; wizard-agent-service#1081 [maintenance] Maintenance: parity entry for Done chats in one line in the Inbox; wizard-app-manager#1970 [fix] Recommended fix: an external drive job tells every ending and waits for a late p; wizard-app-manager#1971 [maintenance] Maintenance: mirror WizardOS stable 0.3.1026 (release train, fix); wizard-app-manager#1972 [maintenance] Maintenance: mirror WizardOS 0.3.1027 onto latest (release train); wizard-app-manager#1974 [maintenance] Maintenance: mirror WizardOS stable 0.3.1027 (release train, feature); wizard-app-manager#1975 [maintenance] Maintenance: mirror WizardOS 0.3.1028 onto latest (release train); wizard-app-manager#1976 [maintenance] Maintenance: mirror WizardOS stable 0.3.1028 (release train, feature); wizard-app-manager#1977 [maintenance] Maintenance: mirror WizardOS 0.3.1029 onto latest (release train); wizard-app-manager#1978 [maintenance] Maintenance: mirror WizardOS stable 0.3.1029 (release train, feature). Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}

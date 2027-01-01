@@ -55,7 +55,7 @@ def service_origin(home: Path | None) -> str | None:
 def _req(origin: str, method: str, path: str, body: dict | None = None, timeout: float = 10):
     data = json.dumps(body).encode() if body is not None else None
     r = urllib.request.Request(f"{origin}{path}", data=data, method=method,
-                               headers={"Accept": "application/json", **browser_boundary.owner_headers(),
+                               headers={"Accept": "application/json", **browser_boundary.service_headers(origin),
                                         **({"Content-Type": "application/json"} if data is not None else {})})
     try:
         with urllib.request.urlopen(r, timeout=timeout) as resp:

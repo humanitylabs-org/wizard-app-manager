@@ -122,7 +122,7 @@ def test_leaving_alongside_mode_keeps_the_block(tmp_path, monkeypatch):
     import wam.host_dashboard as hd
     monkeypatch.setattr(hd, "disable", lambda: None)
     out = cli.alongside_cmd(c, False, True, None, None)
-    assert out["overrides_removed"] == [AS] and out["next"] == f"wam app update {AS}"
+    assert out["overrides_removed"] == [AS] and out["next"] == f"wam app update {AS} && wam bootstrap"
     doc = load_yaml(_ovr(rt).read_text())                  # the alongside lines are gone, private first stays
     assert doc["services"][AS] == {"environment": {"WIZARD_PRIVATE_FIRST": "1"}} and pf.MARK in doc
 

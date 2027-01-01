@@ -21,8 +21,13 @@ hand-provisioned boxes had it, so on a standard install every agent creation fai
 - when the main agent runs in its own container (the hermes-agent app), mounts that agent's output folders
   read-only at the paths the agent reports them (/opt/data/cache/...) and lists them in WIZARD_AGENT_ARTIFACT_ROOTS,
   so pictures and files the agent sends with MEDIA:/opt/data/... show in chat instead of "[file: x unavailable]";
+- under rootless Docker, starts the helper inside the Docker daemon's own user namespace (#1852): the containers'
+  users are the owner's subordinate uids there (uid 1000 in the Agent Service is host uid 100999), so the owner
+  can't read their private folders from outside it. Inside it the owner is root over exactly those uids, a right
+  the owner already has through Docker, and every uid reads as the containers see it;
 - leaves alone a hand-installed helper (a unit this command did not write) and alongside boxes, whose Agent Service
-  runs on the host network and keeps whatever its owner set up.
+  runs on the host network and keeps whatever its owner set up. Only the switch from alongside to standard sets such a
+  helper aside, and only when the switched Agent Service no longer names it (#1917).
 
 WIZARD_AGENT_RUNTIME=0 skips it. Status lands in ~/.wizard-os/agent-runtime.json.
 """
@@ -32,6 +37,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import socket
 import time
@@ -49,6 +55,7 @@ ROLES = ("service", "bundle")   # the apps that run an Agent Service (alongside.
 SOCKET_MOUNT = "/run/wizard-agent-runtime"
 TOKEN_MOUNT = "/run/wizard-agent-runtime-token"
 KEEP_RELEASES = 3
+UNIT_PATH = ("/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin")   # systemd's own default
 _SAFE = re.compile(r"^/[A-Za-z0-9._/@+-]+$")
 AGENT_APP = "hermes-agent"       # the main agent's app; its home folder is mounted at /opt/data in its container
 AGENT_HOME_MOUNT = "/opt/data"
@@ -169,8 +176,9 @@ def service_reads_unix(store: str, app_id: str, docker: list[str] | None = None)
 def foreign_writer(agents: Path) -> int | None:
     """The host uid the Agent Service writes its agent folders as, when that is not this user. The Service keeps
     each agent's folder 0700 and its files 0600, so a helper running as another uid can't read them (it answers
-    agent_not_found). That happens where the box owner is not uid 1000 (the Service image's user) or under rootless
-    Docker. None when every file the Service wrote here is ours, or it wrote none yet."""
+    agent_not_found). That happens on rootful Docker where the box owner is not uid 1000 (the Service image's user);
+    under rootless Docker the helper runs in the daemon's user namespace instead (`userns_exec`). None when every
+    file the Service wrote here is ours, or it wrote none yet."""
     me = os.getuid()
     try:
         for f in sorted(agents.iterdir()):
@@ -179,6 +187,22 @@ def foreign_writer(agents: Path) -> int | None:
     except OSError:
         return None
     return None
+
+
+def userns_exec(pid: str) -> list[str]:
+    """The command prefix that runs a program in the user namespace of process `pid` (only that namespace: files,
+    network and processes stay the host's), as the owner, who is root in it."""
+    return ["nsenter", "--user", "--preserve-credentials", "--target", pid, "--"]
+
+
+def rootless_pid() -> str | None:
+    """The owner's rootless Docker daemon, whose user namespace maps the containers' users; None when it isn't up."""
+    run = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    try:
+        pid = Path(run, "docker.pid").read_text().strip()
+    except OSError:
+        return None
+    return pid if pid.isdigit() and Path("/proc", pid).is_dir() else None
 
 
 def stage_release(p: dict, commit: str) -> tuple[Path, bool]:
@@ -211,13 +235,17 @@ def ensure_token(p: dict) -> bool:
     """The helper's bearer token, made once (32 random bytes, hex). Its folder is 0700; the file is 0644 so the Agent
     Service's container user can read its own read-only mount of it, whatever host uid it maps to. True when it was
     (re)made: a new file is a new inode, so the running helper (token in memory) and the Agent Service (a bind mount
-    of the old inode) both have to start again to see it."""
+    of the old inode) both have to start again to see it. Also True when a good token was private to the owner (a
+    hand-installed helper's, #1917): the Agent Service, another user in standard mode, could not read it at start."""
     t = p["token"]
     t.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(t.parent, 0o700)
     try:
         if _HEX.fullmatch(t.read_text().strip()):
-            return False
+            if t.stat().st_mode & 0o004:
+                return False
+            os.chmod(t, 0o644)
+            return True
     except OSError:
         pass
     tmp = t.with_name(t.name + ".tmp")
@@ -234,13 +262,33 @@ def agents_dir(runtipi_root: Path, store: str, app_id: str) -> Path:
     return Path(runtipi_root) / "app-data" / store / app_id / "data" / "wizard-os" / "agents"
 
 
+def docker_dir() -> str | None:
+    """The folder of the docker CLI this install uses (cli.main puts a ~/bin one on PATH). None when a unit file can't
+    carry it."""
+    found = shutil.which("docker")
+    folder = os.path.dirname(os.path.abspath(found)) if found else ""
+    return folder if _SAFE.fullmatch(folder) else None
+
+
 def unit_text(p: dict, python: str, wam_dir: Path, agents: Path, runtipi_root: Path, tinfoil_volume: str = "",
-              tinfoil_file: Path | None = None) -> str:
+              tinfoil_file: Path | None = None, rootless: bool = False, docker_bin: str | None = None) -> str:
     for v in (python, str(wam_dir), str(agents), str(runtipi_root), str(p["token"]), str(p["socket"]), str(p["current"]),
               *([str(tinfoil_file)] if tinfoil_file else [])):
         if not _SAFE.fullmatch(v):
             raise ValueError(f"path {v!r} has characters a unit file can't carry safely")
     current, token, sock = p["current"], p["token"], p["socket"]
+    start = (f"{python} {current}/agent_runtime.py --driver runtipi --wam {wam_dir} --agents-dir {agents} --token-file {token} "
+             f"--socket {sock} --home-mount alongside{f' --tinfoil-key-file {tinfoil_file}' if tinfoil_file else ''}"
+             f"{f' --tinfoil-key-volume {tinfoil_volume}' if tinfoil_volume else ''}")
+    env = ""
+    if rootless:
+        # The daemon's pid is read at every start ($$ is systemd's escape for $). Docker not up yet at boot: this
+        # exits non-zero and Restart= tries again.
+        enter = " ".join(userns_exec('"$$(cat %t/docker.pid)"'))
+        start = f"/bin/sh -c 'exec {enter} {start}'"
+        env = "Environment=DOCKER_HOST=unix://%t/docker.sock\n"
+    if docker_bin and docker_bin not in UNIT_PATH:   # it runs plain `docker`: the installer's, wherever it is (#1866)
+        env += f"Environment=PATH={':'.join((docker_bin, *UNIT_PATH))}\n"
     return f"""{MARKER}
 # The agent runtime helper (wizard-agent-service ops/agent-runtime): creates and runs agent containers for the
 # Agent Service, which reaches it only through the Unix socket below (mounted into its container).
@@ -254,7 +302,7 @@ Type=simple
 Environment=RUNTIPI_ROOT={runtipi_root}
 Environment=PYTHONDONTWRITEBYTECODE=1
 WorkingDirectory={current}
-ExecStart={python} {current}/agent_runtime.py --driver runtipi --wam {wam_dir} --agents-dir {agents} --token-file {token} --socket {sock} --home-mount alongside{f" --tinfoil-key-file {tinfoil_file}" if tinfoil_file else ""}{f" --tinfoil-key-volume {tinfoil_volume}" if tinfoil_volume else ""}
+{env}ExecStart={start}
 Restart=on-failure
 RestartSec=3
 UMask=0077
@@ -274,9 +322,66 @@ def hand_installed(p: dict) -> bool:
         return True
 
 
+def service_uses_helper(store: str, app_id: str, docker: list[str] | None = None) -> bool | None:
+    """Whether the Agent Service's container names any helper (WIZARD_AGENT_RUNTIME_URL). None when it can't be told."""
+    if docker is None:
+        from .network import docker_cmd
+        docker = docker_cmd()
+    try:
+        r = _run([*docker, "inspect", "-f", "{{json .Config.Env}}", f"{app_id}_{store}-{app_id}-1"], 60)
+        env = json.loads(r.stdout) if r.returncode == 0 else None
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    return any(re.match(r"WIZARD_AGENT_RUNTIME_URL=.", e) for e in env) if isinstance(env, list) else None
+
+
+def set_aside(p: dict, sc) -> list[str]:
+    """Stop a hand-installed helper and rename its unit (and drop-ins) to <name>.by-hand; nothing is deleted."""
+    sc("disable", "--now", UNIT)
+    moved = []
+    for f in (p["units"] / UNIT, p["units"] / f"{UNIT}.d"):
+        if not f.exists():
+            continue
+        to, n = f.with_name(f.name + ".by-hand"), 1
+        while to.exists():
+            n += 1
+            to = f.with_name(f"{f.name}.by-hand{n}")
+        f.rename(to)
+        moved.append(str(to))
+    return moved
+
+
+def kept_reason(p: dict) -> str:
+    """Why a hand-installed helper stays, and how its owner changes to WizardOS's own (#1915, #1917)."""
+    unit = p["units"] / UNIT
+    old = [unit, *(d for d in [unit.with_name(UNIT + ".d")] if d.is_dir())]   # a drop-in would override our unit too
+    away = " && ".join(f"mv {shlex.quote(str(f))} {shlex.quote(str(f) + '.by-hand')}" for f in old)
+    return (f"a hand-installed {UNIT} exists; left exactly as it is. WizardOS updates never change it, so newer tools "
+            "(the USB phone) may not work through it. To use WizardOS's own helper instead, first check no agent still "
+            f"needs the old one (its agents are not moved over), then: systemctl --user disable --now {UNIT} && {away} "
+            "&& wam agent-runtime")
+
+
 def agent_home(runtipi_root: Path, store: str) -> Path:
     """The containerised main agent's home on the host (its /opt/data), where it writes the files it sends."""
     return Path(runtipi_root) / "app-data" / store / AGENT_APP / "data"
+
+
+# Makes each missing output folder as the home's owner and prints the ones that are there. It becomes that user first,
+# so a link the agent planted in its home leads nowhere the agent couldn't write itself.
+_MAKE_OUTPUTS = """
+import os, sys
+home = sys.argv[1]
+os.chdir(home)   # before the switch: the agent's user can't walk through the owner's own home folder
+st = os.stat(".")
+os.setgroups([]); os.setgid(st.st_gid); os.setuid(st.st_uid)
+for rel in sys.argv[2:]:
+    try:
+        os.makedirs(rel, exist_ok=True)
+        print(rel)
+    except OSError:
+        pass
+"""
 
 
 def _agent_outputs(home: Path | None) -> list[tuple[str, str]]:
@@ -289,6 +394,10 @@ def _agent_outputs(home: Path | None) -> list[tuple[str, str]]:
         return []
     if not _SAFE.fullmatch(str(home)):
         raise ValueError(f"path {str(home)!r} has characters a compose file can't carry safely")
+    pid = rootless_pid() if Path(home).stat().st_uid != os.getuid() else None
+    if pid:   # rootless Docker: the agent's home is its container user's, closed to the owner outside the namespace
+        r = _run([*userns_exec(pid), sys.executable, "-c", _MAKE_OUTPUTS, str(home), *AGENT_OUTPUT_DIRS])
+        return [(f"{home}/{rel}", f"{AGENT_HOME_MOUNT}/{rel}") for rel in AGENT_OUTPUT_DIRS if rel in r.stdout.splitlines()]
     out = []
     for rel in AGENT_OUTPUT_DIRS:
         d = Path(home) / rel
@@ -371,14 +480,18 @@ def healthy(p: dict, timeout: float = 3.0) -> bool:
 
 def install(wizard_home: Path, runtipi_root: Path, app_ids, store: str = "wizardapps", alongside_box: bool = False,
             apply: bool = True, home: Path | None = None, systemctl=None, wait_s: float = 10.0,
-            reads_unix=None) -> dict:
-    """Install or update the helper and wire the one Agent Service app to it. Returns the status (also saved)."""
+            reads_unix=None, rootless: bool | None = None, switched: bool = False, uses_helper=None) -> dict:
+    """Install or update the helper and wire the one Agent Service app to it. Returns the status (also saved).
+    `switched`: this box just left alongside mode, which took the Agent Service's settings for a hand-installed helper
+    away. One it no longer names serves nobody, so it is set aside instead of kept (#1917)."""
     import time
     p = paths(home, wizard_home)
     sc = systemctl or (lambda *a: _run(["systemctl", "--user", *a], 60))
 
+    aside: dict = {}
+
     def done(state, **kw):
-        res = {"state": state, **kw}
+        res = {"state": state, **kw, **aside}
         if apply:
             p["status"].parent.mkdir(parents=True, exist_ok=True)
             tmp = p["status"].with_name(p["status"].name + ".tmp")
@@ -389,13 +502,21 @@ def install(wizard_home: Path, runtipi_root: Path, app_ids, store: str = "wizard
     if os.environ.get("WIZARD_AGENT_RUNTIME", "").strip() == "0":
         return done("skipped", reason="WIZARD_AGENT_RUNTIME=0")
     if alongside_box:
-        return done("skipped", reason="alongside box: its Agent Service runs on the host and keeps its own runtime setup")
+        return done("skipped", reason=("alongside box: WizardOS updates install and change no helper here; one you installed yourself "
+                                       "stays as it is. Your agent runs on this box, so it can use the box's own tools "
+                                       "(adb for a USB phone) directly"))
     ids = sorted(app_ids)
     if len(ids) != 1:
         return done("skipped", reason=f"needs exactly one installed Agent Service app, found {ids or 'none'}")
     app_id = ids[0]
-    if hand_installed(p):
-        return done("kept", app=app_id, reason=f"a hand-installed {UNIT} exists; left exactly as it is")
+    by_hand = hand_installed(p)
+    if by_hand:
+        uses = (uses_helper or service_uses_helper)(store, app_id) if switched else True
+        if uses is None:   # not "kept": that would end the switch, and the next bootstrap can tell
+            return done("skipped", app=app_id, reason="its Agent Service could not be read, so your hand-installed "
+                        "helper was left as it is; 'wam bootstrap' tries again")
+        if uses:
+            return done("kept", app=app_id, reason=kept_reason(p))
     ok = (reads_unix or service_reads_unix)(store, app_id)
     if not ok:
         # Never point an Agent Service at a socket it can't read: it would not start at all. Take back a block an
@@ -408,7 +529,10 @@ def install(wizard_home: Path, runtipi_root: Path, app_ids, store: str = "wizard
                "the installed Agent Service is older than wizard-agent-service#593 and can't use the helper's socket")
         return done("skipped", app=app_id, reason=f"{why}; rerun after the Agent Service updates",
                     override_changed=bool(removed))
-    other = foreign_writer(agents_dir(runtipi_root, store, app_id))
+    if rootless is None:
+        from .alongside import docker_rootless
+        rootless = docker_rootless()
+    other = None if rootless else foreign_writer(agents_dir(runtipi_root, store, app_id))
     if other is not None:
         # Wiring it anyway would look connected while every agent it creates stays unreadable to the helper; a
         # plain refusal keeps private first's runtime_unavailable answer visible and logged instead.
@@ -442,11 +566,18 @@ def install(wizard_home: Path, runtipi_root: Path, app_ids, store: str = "wizard
         os.chmod(p["sock_dir"], 0o711)   # the container user only needs to reach the socket inside
         text = unit_text(p, sys.executable, Path(__file__).resolve().parents[1], agents_dir(runtipi_root, store, app_id), Path(runtipi_root),
                          TINFOIL_VOLUME if supports_tinfoil_volume(p["current"]) else "",
-                         tinfoil_key_file(runtipi_root, store) if supports_tinfoil_json(p["current"]) else None)
+                         tinfoil_key_file(runtipi_root, store) if supports_tinfoil_json(p["current"]) else None,
+                         rootless=rootless, docker_bin=docker_dir())
     except (ValueError, OSError) as e:
         return done("failed", app=app_id, commit=commit, reason=str(e)[:300])
     p["units"].mkdir(parents=True, exist_ok=True)
     unit = p["units"] / UNIT
+    try:
+        if by_hand:
+            aside["set_aside"] = set_aside(p, sc)
+    except OSError as e:
+        return done("failed", app=app_id, commit=commit,
+                    reason=f"could not set the hand-installed helper aside: {e}"[:300])
     unit_changed = not unit.is_file() or unit.read_text() != text
     if unit_changed:
         tmp = unit.with_name(UNIT + ".tmp")
@@ -479,6 +610,8 @@ def describe(res: dict) -> str:
         line += f" (wizard-agent-service {res['commit'][:12]})"
     if res.get("reason"):
         line += f": {res['reason']}"
+    if res.get("set_aside"):
+        line += f"; your hand-installed helper is stopped and kept as {', '.join(res['set_aside'])}"
     if res.get("restart"):
         line += f"; Agent Service {res['restart']}"
     return line

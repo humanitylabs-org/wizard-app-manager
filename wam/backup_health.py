@@ -224,7 +224,7 @@ def include(c, room=None, turn_on=None) -> dict:
 
 def _turn_on(c, path: str) -> dict:
     from . import cli
-    return cli.alongside_cmd(c, False, False, path, None)
+    return cli.alongside_cmd(c, False, False, path, None, chosen=True)
 
 
 # ---- tell the owner once -------------------------------------------------------------------------------------------

@@ -18,6 +18,8 @@ DeFleur was running (release 0.2.2 end-to-end test). This is the same three-part
      container to the gateway.
   5. The owner's Files folders the plugin's Importer engine reads and writes (Inbox, Downloads read-only, Imported)
      mounted at /opt/wizard-files with `WIZARD_FILES_ROOT` set there (same override, wizard-importer#12).
+  6. The Files Inbox also at /media/Inbox (read-only): the path the Agent Service names for every file the owner
+     sends in chat (wizard-os#1952).
 
 Hermes' files are edited inside its own container as its own user (uid 1000), so host ownership of the app
 data never matters. An existing `mcp_servers.wizard` that is not a Wizard gateway is left alone and reported.
@@ -402,6 +404,37 @@ def add_files_mount(c, store='wizardapps'):
     return True
 
 
+# The Agent Service keeps chat attachments in Files under Inbox/<date>/<name> and tells the agent their path as
+# <WIZARD_MEDIA_AGENT_ROOT>/Inbox/..., /media in its recipe (wizard-os#1952).
+CHAT_FILES_TARGET = '/media/Inbox'
+
+
+def add_chat_files_mount(c, store='wizardapps'):
+    """Mount the Files Inbox read-only where chat messages say an attached file is (additive user-config override).
+    True when the override changed. A box without a Files folder, or an owner's own mount of /media or /media/Inbox,
+    is left alone (False)."""
+    from .builder_bundle import _atomic
+    from .network import dump_yaml, load_yaml
+    mount = {**files_mounts(c)[0], 'target': CHAT_FILES_TARGET, 'read_only': True}
+    if not Path(mount['source']).parent.is_dir():
+        return False
+    override = Path(c.runtipi_root) / 'user-config' / store / AGENT_APP / 'docker-compose.yml'
+    doc = (load_yaml(override.read_text()) or {}) if override.exists() else {}
+    service = doc.setdefault('services', {}).setdefault(AGENT_APP + '-engine', {})
+    vols = _untag(service.setdefault('volumes', []))
+    if not isinstance(vols, list):
+        raise ValueError(f'unexpected volumes shape in {override}; preserving override')
+    if any(_vol_target(v).rstrip('/') in ('/media', CHAT_FILES_TARGET) for v in vols):
+        return False
+    try:   # Docker would make a missing source as root, and the Agent Service could not save into it
+        Path(mount['source']).mkdir(exist_ok=True)
+    except OSError as e:
+        raise ValueError(f"can't create {mount['source']} ({e.strerror or e})") from None
+    vols.append(mount)
+    _atomic(override, dump_yaml(doc))
+    return True
+
+
 def ensure_plugin(docker, engine):
     """Install the pinned wizard-os plugin into the agent's data (stock `hermes plugins install`, as the agent's uid).
     Returns {plugin: installed|refreshed|current|owner-managed|owner-modified, changed}. Raises ValueError."""
@@ -432,7 +465,11 @@ def link(c, store='wizardapps', restart=True):
         files_changed, files_error = add_files_mount(c, store), None
     except Exception as e:  # noqa: BLE001 - an odd override is reported, never stops the gateway link
         files_changed, files_error = False, str(e)[:200]
-    mount_changed = add_skills_mount(c, store) or files_changed
+    try:   # files sent in chat (wizard-os#1952), apart from the Importer's folders: one can be refused, not both
+        chat_files_changed = add_chat_files_mount(c, store)
+    except Exception as e:  # noqa: BLE001 - as above
+        chat_files_changed, files_error = False, files_error or str(e)[:200]
+    mount_changed = add_skills_mount(c, store) or files_changed or chat_files_changed
     try:   # the ChatGPT app's sign-ins; the gateway link above never waits on it
         plugin = ensure_plugin(docker, _container(docker, AGENT_APP + '-engine')[0])
     except (ValueError, OSError, subprocess.SubprocessError) as e:
@@ -463,6 +500,7 @@ def link(c, store='wizardapps', restart=True):
         restarted = True
     check = edit(probe=True)
     return {'gateway': url, 'skills_dir': SKILLS_TARGET, 'mount_changed': mount_changed, 'files_changed': files_changed,
+            'chat_files_changed': chat_files_changed,
             **({'files_error': files_error} if files_error else {}), 'plugin': plugin['plugin'],
             **({'plugin_error': plugin['error']} if plugin.get('error') else {}),
             'config_changed': first['config_changed'], 'env_changed': first['env_changed'],

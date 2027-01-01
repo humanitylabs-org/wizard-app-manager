@@ -595,7 +595,7 @@ def write_share_overlay(files: Files, path: Path, mounts: dict[str, list[dict]])
     """Put (or with {}, remove) the share mounts in one app's user-config override; keep everything else in the file
     (wam's network block, the owner's own lines). Compose merges service volumes by target, so a share replaces the
     recipe's own placeholder at that path, and removing it brings the placeholder back. True when the file changed."""
-    from .network import dump_yaml, load_yaml
+    from .network import dump_yaml, load_yaml, same_override
     before = files.read(path)
     doc = (load_yaml(before) or {}) if before else {}
     if not isinstance(doc, dict):
@@ -641,7 +641,7 @@ def write_share_overlay(files: Files, path: Path, mounts: dict[str, list[dict]])
         text = "".join(head) + "services: {}\n"
     else:
         text = "".join(head) + (SHARES_HEADER if SHARES_MARK in doc else "") + dump_yaml(doc)
-    if text == (before or ""):
+    if same_override(before, doc or {"services": {}}):
         return False
     return files.write(path, text, 0o644)
 
@@ -692,7 +692,7 @@ def one_shot_jobs(compose: dict | None) -> list[str]:
 
 def write_jobs_overlay(files: Files, path: Path, jobs: list[str]) -> bool:
     """Put (or with [], remove) the jobs' `runtipi.managed: "false"` label in one app's override. True when changed."""
-    from .network import dump_yaml, load_yaml
+    from .network import dump_yaml, load_yaml, same_override
     before = files.read(path)
     doc = (load_yaml(before) or {}) if before else {}
     if not isinstance(doc, dict):
@@ -729,7 +729,7 @@ def write_jobs_overlay(files: Files, path: Path, jobs: list[str]) -> bool:
         if line + "\n" != JOBS_HEADER:
             head.append(line + "\n")
     text = "".join(head) + ((JOBS_HEADER if JOBS_MARK in doc else "") + dump_yaml(doc) if doc else "services: {}\n")
-    if text == (before or ""):
+    if same_override(before, doc or {"services": {}}):
         return False
     return files.write(path, text, 0o644)
 
@@ -752,6 +752,47 @@ def apply_jobs(apps: list[dict], root: Path, files: Files) -> list[str]:
         if write_jobs_overlay(files, path, jobs):
             changed.append(a["urn"])
     return changed
+
+
+def prepare_jobs(root: Path, app_id: str, files: Files | None = None, store: str = STORE) -> bool:
+    """Before an app's first start: its one-shot jobs are left out from the start, from the store's copy of its recipe,
+    so a fresh install never reads `stopped` and never needs a restart for the label (#1869)."""
+    root = Path(root)
+    files = files or Files(root)
+    jobs = one_shot_jobs(_compose(files.read(root / "repos" / store / "apps" / app_id / "docker-compose.yml")))
+    if not jobs:
+        return False
+    path = root / "user-config" / store / app_id / "docker-compose.yml"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except PermissionError:
+        pass                    # a root-owned user-config: the write goes through the runtipi container
+    return write_jobs_overlay(files, path, jobs)
+
+
+def counted_jobs(apps: list[dict]) -> dict[str, list[str]] | None:
+    """{urn: its one-shot jobs whose container Runtipi still counts}: made before the override said otherwise. The
+    override may have been written while the app was installing, by another wam process: that it did not change now says
+    nothing about the containers, so ask Docker (#1869). None when Docker does not answer: nothing is known then."""
+    import subprocess
+    from .network import docker_cmd
+    want = {a["urn"]: jobs for a in apps if (jobs := one_shot_jobs(a.get("compose")))}
+    if not want:
+        return {}
+    fmt = '{{.Label "runtipi.appurn"}}\t{{.Label "com.docker.compose.service"}}'
+    try:
+        out = subprocess.run(docker_cmd() + ["ps", "-a", "--filter", "label=runtipi.managed=true", "--format", fmt],
+                             capture_output=True, text=True, timeout=30)
+    except Exception:  # noqa: BLE001 - asked again on the next reconcile
+        return None
+    if out.returncode != 0:
+        return None
+    found: dict[str, list[str]] = {}
+    for line in out.stdout.splitlines():
+        urn, _, service = line.partition("\t")
+        if service in want.get(urn, []):
+            found.setdefault(urn, []).append(service)
+    return {urn: sorted(jobs) for urn, jobs in found.items()}
 
 
 def has_running_containers(urn: str) -> bool:
@@ -1037,6 +1078,7 @@ class Grants:
         self.rt = rt
         self.home = Path(home) if home else Path(os.environ.get("WIZARD_OS_HOME", Path.home() / ".wizard-os")).expanduser()
         self.files = files or Files(self.root)
+        self.busy = False
 
     @property
     def path(self) -> Path:
@@ -1104,9 +1146,19 @@ class Grants:
 
     def shares(self, apps: list[dict], f: dict) -> list[str]:
         """Write every consumer's share mounts; recreate the running ones whose mounts changed (Runtipi's restart
-        runs compose up again with the override, which recreates the containers). The urns that changed."""
+        runs compose up again with the override, which recreates the containers), and those with a finished job
+        Runtipi still counts. The urns whose mounts changed; `self.busy`: is an app with a counted job still being
+        installed, updated or started, so it has to be looked at again soon."""
         changed = apply_shares(apps, f, self.root, self.files)
         jobs = [u for u in apply_jobs(apps, self.root, self.files) if u not in changed]
+        seen = counted_jobs(apps)
+        counted = seen or {}
+        tried = self._jobs_tried()
+        # Recreated for these jobs before and still counted: the override does not reach them, so never loop.
+        jobs += [u for u, names in counted.items() if u not in changed + jobs and tried.get(u) != names]
+        if seen is not None:                # Docker answered: an app no longer counted is settled
+            tried = {u: names for u, names in tried.items() if u in counted}
+        self.busy = False
         for urn in changed + jobs:
             try:
                 status = ((self.rt.app(urn) or {}).get("app") or {}).get("status") if hasattr(self.rt, "app") else None
@@ -1114,9 +1166,31 @@ class Grants:
                 up = status == "running" or (urn in jobs and status == "stopped" and has_running_containers(urn))
                 if up and hasattr(self.rt, "restart"):
                     self.rt.restart(urn)
+                    if urn in counted:
+                        tried[urn] = counted[urn]
+                elif urn in counted and status not in (None, "running", "stopped", "missing"):
+                    self.busy = True
             except Exception:  # noqa: BLE001 - the mounts apply on the app's next start; never fails the reconcile
                 pass
+        self._jobs_tried(tried)
         return changed
+
+    def _jobs_tried(self, new: dict | None = None) -> dict:
+        """{urn: jobs} of the apps recreated for a counted job, until a reconcile finds it no longer counted."""
+        p = self.home / "stock-jobs.json"
+        try:
+            old = json.loads(p.read_text())
+        except (OSError, ValueError):
+            old = {}
+        old = old if isinstance(old, dict) else {}
+        if new is not None and new != old:
+            try:
+                tmp = p.with_name(p.name + ".tmp")
+                tmp.write_text(json.dumps(new) + "\n")
+                tmp.replace(p)
+            except OSError:
+                pass
+        return old
 
     @staticmethod
     def state(f: dict) -> dict:
@@ -1307,7 +1381,8 @@ class Grants:
                 f["seeded"] = [x for x in f.get("seeded") or [] if x not in gone]
             before = json.dumps(f, sort_keys=True)
             self._reconcile(apps, f)
-            return {"apps": len(apps), "removed": gone, "changed": before != json.dumps(f, sort_keys=True)}
+            return {"apps": len(apps), "removed": gone, "changed": before != json.dumps(f, sort_keys=True),
+                    **({"busy": True} if self.busy else {})}
 
 
 # ---------------------------------------------------------------- the routes (WizardSharesController)
@@ -1390,7 +1465,8 @@ def _stamp(root: Path, store: str = STORE) -> str:
 
 def tick(root: Path, rt, home: Path | None = None, force: bool = False, now: float | None = None) -> dict | None:
     """Reconcile when an app was installed, updated or removed, or an app's request file changed (and every 10
-    minutes anyway). None when nothing changed. A failed reconcile is tried again on the next tick."""
+    minutes anyway). None when nothing changed. A failed reconcile, or one that met an app it must recreate while
+    Runtipi was still busy with it, is tried again on the next tick."""
     from . import stock_move
     if stock_move.busy(home):           # the way back to the App Manager is swapping app folders: hands off
         return None
@@ -1400,7 +1476,10 @@ def tick(root: Path, rt, home: Path | None = None, force: bool = False, now: flo
     if not force and _stamps.get(key) == stamp and now - _last_full["at"] < FULL_EVERY and _last_full["at"]:
         return None
     res = Grants(root, rt, home).reconcile()
-    _stamps[key] = stamp
+    if res.get("busy"):
+        _stamps.pop(key, None)
+    else:
+        _stamps[key] = stamp
     _last_full["at"] = now
     return res
 

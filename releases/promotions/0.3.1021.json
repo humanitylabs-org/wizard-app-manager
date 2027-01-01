@@ -1,0 +1,16 @@
+{
+  "version": "0.3.1021",
+  "latest_since": "2027-01-01T01:17:37Z",
+  "promoted_at": "2027-01-01T01:55:11Z",
+  "upgrade_test": {
+    "from": "0.3.1020",
+    "to": "0.3.1021",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.1021.md"
+  },
+  "fast_track": {
+    "classification": "fix",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-app-manager#1948 Recommended fix: the update retires hand-written app overrides on a standard box (#1919)). Installed upgrade 0.3.1020 -> 0.3.1021 passed on a disposable KVM guest (public os.sh): 275 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-app-manager#1945 [maintenance] Maintenance: mirror WizardOS stable 0.3.1017 (release train, feature); wizard-app-manager#1946 [maintenance] Maintenance: mirror WizardOS 0.3.1018 onto latest (release train); wizard-app-manager#1947 [maintenance] Maintenance: mirror WizardOS stable 0.3.1018 (release train, fix); wizard-app-manager#1948 [fix] Recommended fix: the update retires hand-written app overrides on a standard box; wizard-app-manager#1949 [maintenance] Maintenance: mirror WizardOS 0.3.1019 onto latest (release train); wizard-app-manager#1950 [maintenance] Maintenance: mirror WizardOS stable 0.3.1019 (release train, feature); wizard-app-manager#1951 [maintenance] Maintenance: mirror WizardOS 0.3.1020 onto latest (release train). Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}

@@ -178,7 +178,13 @@ def _app_archive(box: Box, urn: str, info: dict, work: Path, volumes: list[str])
             return
         started["done"] = True
         try:
-            box.rt.start(urn)
+            try:
+                box.rt.start(urn)
+            except RuntipiError:
+                raise
+            except BaseException:     # the run is being stopped (time limit, low disk, SIGTERM; each comes once)
+                box.rt.start(urn)
+                raise
             started["at"] = time.monotonic()
             if box.wait_status(urn, {"running"}, timeout=900) != "running":
                 log(f"note: {app_id} did not report running again after its backup")
@@ -283,6 +289,26 @@ def _check_agent_zip(box: Box, a: Agent, z: Path, work: Path) -> None:
         dbs = _deferred_dbs(a, _kept_infos(z, zin))
     if dbs:
         box.runner.stream_dbs(a, list(dbs.values()), work).close()
+
+
+def _active_of_named(a: Agent, z: Path) -> dict:
+    """What was on in an agent whose `hermes backup` only named its files (#1854): those are empty in the archive, so
+    each is read where `_stream_agent_zip` will read it. A file that is there but cannot be read raises: a record that
+    silently says nothing was on would leave messaging off and every job paused after a restore."""
+    def read(zin: zipfile.ZipFile, rel: str) -> bytes | None:
+        i = agentlib.zip_member(zin, rel)
+        if i is None or not i.comment.startswith(DEFER_FILE_MARK):
+            return zin.read(i) if i else None
+        p = _home_file(a, i.comment[len(DEFER_FILE_MARK):].decode("utf-8", "surrogateescape"))
+        try:
+            if not stat.S_ISREG(datafs.lstat(p).st_mode):
+                return None                        # a link: the backup leaves it out too
+            with datafs.open(p, "rb") as f:
+                return f.read()
+        except FileNotFoundError:
+            return None                            # deleted since `hermes backup` listed it
+    with zipfile.ZipFile(z) as zin:
+        return agentlib.active_record(*(read(zin, rel) for rel in agentlib.ACTIVE_FILES))
 
 
 def _stream_agent_zip(box: Box, bw, a: Agent, z: Path, work: Path) -> None:
@@ -549,6 +575,7 @@ def export(box: Box, out: Path | None = None, *, keys: fmt.Keys | None = None, p
                 if plain_stream is not None:
                     box.runner.backup(a, z, defer_dbs=True, defer_files=0)   # every file named, none copied
                     _check_agent_zip(box, a, z, work)
+                    active = _active_of_named(a, z)
                 else:
                     box.runner.backup(a, z)
             except (HermesError, ExportError, PermissionError, zipfile.BadZipFile) as e:
@@ -564,7 +591,7 @@ def export(box: Box, out: Path | None = None, *, keys: fmt.Keys | None = None, p
             # every member stored (dedupe-friendly) as it streams, with no rewritten copy on disk (#771).
             if plain_stream is not None:
                 agent_zips[a.id] = z
-                agent_rows.append({**a.describe(), "bytes": None, "active": agentlib.active_from_zip(z)})
+                agent_rows.append({**a.describe(), "bytes": None, "active": active})
                 continue
             drop = agentlib.export_drop(z)
             if drop:

@@ -110,7 +110,7 @@ def test_scheduled_run_is_ok_but_its_status_carries_the_warning(tmp_path, monkey
                                             "target": {"kind": "path", "path": str(tmp_path / "repo")}}))
     monkeypatch.setattr(schedule, "open_repo", lambda *a, **k: _Repo())
 
-    def backup(box, repo, host, min_free_bytes=None):
+    def backup(box, repo, host, min_free_bytes=None, max_seconds=None):
         got = {}
 
         class Sink(io.RawIOBase):

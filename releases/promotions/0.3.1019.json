@@ -1,0 +1,16 @@
+{
+  "version": "0.3.1019",
+  "latest_since": "2026-12-31T23:54:27Z",
+  "promoted_at": "2027-01-01T00:25:12Z",
+  "upgrade_test": {
+    "from": "0.3.1018",
+    "to": "0.3.1019",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.1019.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-ux#3408 Recommended fix: the desktop AI usage meter keeps its height as the Apps rail expands). Installed upgrade 0.3.1018 -> 0.3.1019 passed on a disposable KVM guest (public os.sh): 259 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#3407 [feature] Strong suggestion: an app can open a new unsent chat with the request written in; wizard-ux#3408 [fix] Recommended fix: the desktop AI usage meter keeps its height as the Apps rail ex; wizard-ux#3409 [feature] Strong suggestion: the desktop's Project menu opens over its selector in a new c; wizard-agent-service#1074 [feature] Strong suggestion: apps can have their own voice notes transcribed, by private t. Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
