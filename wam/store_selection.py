@@ -4,8 +4,9 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
-from . import index, test_catalog
+from . import index, recipe_dir, test_catalog
 
 SHA = re.compile(r"[a-f0-9]{40}")
 REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*")
@@ -89,19 +90,57 @@ def _private_to_standard(existing, selection):
 
 
 def _pin(folder, pin):
-    """private.prepare wrote the same pin with the recipe already; on stock Runtipi that folder is root's, and writing
-    it again ended the owner's update of an app from a link (#1922)."""
+    """private.prepare wrote the same pin with the recipe already, so mostly there is nothing to write (#1922)."""
     f = folder / '.wizard-selection'
     try:
         if json.loads(f.read_text()) == pin:
             return
     except (OSError, ValueError):
         pass
-    f.write_text(json.dumps(pin) + '\n')
+    recipe_dir.write_file(folder, f.name, json.dumps(pin) + '\n')
+
+
+def _pinned(folder):
+    try:
+        return json.loads((folder / '.wizard-selection').read_text()).get('commit')
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _undo(c, folder, before, selection):
+    """After an install or update that did not happen (#1987). The release must not stay pinned: every later Get would
+    replay it, even after the publisher ships a fix. On stock Runtipi the recipe goes back to `before` too: nothing
+    else refreshes that folder there (the App Manager fetches its own again). Never hides the error that led here."""
+    from . import host_access_gate, stock_runtipi
+
+    def commit(d):
+        try:
+            return (d / '.wizard-commit').read_text().strip()
+        except OSError:
+            return None
+    live = c.runtipi_root / 'apps' / folder.parts[-3] / folder.name
+    runs = None if selection['operation'] == 'install' else commit(live)
+    ours = commit(folder) == selection['commit']   # else Runtipi refreshed its store meanwhile: that recipe stays
+    if runs == selection['commit']:
+        ours = False   # the error came after the new version landed and it still runs: never offer the older recipe
+    # With owner grants on, the owner allows host access for exactly the recipe lying here: it waits for the next try.
+    restore = stock_runtipi.on(c.home) and ours and not host_access_gate.enabled(c.home)
+    try:
+        if restore and before is None:
+            recipe_dir.remove(folder)
+        elif restore:
+            recipe_dir.put_back(folder, before)
+        # Put back with the recipe, a pin may stay only when it names what runs (a test build the owner pinned): one an
+        # earlier failed try left would hold back every later release.
+        if selection['operation'] == 'install' or (
+                selection['source'] == 'standard' and not (restore and runs and _pinned(folder) == runs)):
+            recipe_dir.drop_file(folder, '.wizard-selection')
+    except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+        print(f"WARNING: the Store folder {folder} could not be put back: {str(e)[:160]}", file=sys.stderr)
 
 
 def execute(c, app_id, selection):
-    from . import cli, private, stock_runtipi
+    from . import cli, stock_runtipi
     if selection['source'] == 'build':   # #997: resolved only with the switch on (resolve above)
         from . import agent_builds
         return agent_builds.execute(c, app_id, selection)
@@ -158,17 +197,27 @@ def execute(c, app_id, selection):
             raise ValueError(reason)
         return {'status': 'running', **json.loads(result.stdout)}
     # An exact local recipe remains under normal Runtipi install/update/backup handling.
+    folder = c.runtipi_root / 'repos' / cli.STORE / 'apps' / app_id
+    before = recipe_dir.keep(folder) if stock_runtipi.on(c.home) else None
+    try:
+        return _prepare_and_apply(c, app_id, selection, folder, before)
+    finally:
+        recipe_dir.forget(before)
+
+
+def _prepare_and_apply(c, app_id, selection, folder, before):
+    from . import app_updates, cli, private, stock_runtipi
+    source, entry = selection['source'], selection['entry']
     record = private.prepare(c.runtipi_root, cli.STORE, selection['repo'], source=source,
                              release=entry if source == 'owner-private' else None,
                              source_pin={'id': app_id, 'repo': selection['repo'], 'commit': selection['commit']} if source in ('standard', 'link') else None,
                              **stock_runtipi.recipe_args(c.home))
-    folder = c.runtipi_root / 'repos' / cli.STORE / 'apps' / app_id
-    from . import app_updates
     if selection['operation'] != 'install':
         # #857: a version that failed its check after an update lately (nightly or Store) is not installed again
-        # by a Store tap, unless the owner forces it. Refused before the pin is written: nothing changes.
+        # by a Store tap, unless the owner forces it. Nothing changes: the prepared release goes again.
         why = app_updates.store_refusal(c, app_id, bool(selection.get('force')))
         if why:
+            _undo(c, folder, before, selection)
             raise SystemExit(why)
     # The maintained manager respects this owner-local pin instead of replacing it with
     # a later public index response. It is not a remote-catalog field.
@@ -177,10 +226,8 @@ def execute(c, app_id, selection):
         try:
             result = cli.install(c, app_id, _record=record)
         except BaseException:
-            # Nothing got installed: never leave this release pinned, or every later Get replays it even
-            # after the publisher ships a fix.
-            if app_id not in cli.installed_ids(c.runtipi()):
-                (folder / '.wizard-selection').unlink(missing_ok=True)
+            if app_id not in cli.installed_ids(c.runtipi()):   # nothing got installed
+                _undo(c, folder, before, selection)
             raise
     else:
         # #857: checked like the nightly update (no restarting container, endpoint answers); a failed check is
@@ -191,13 +238,11 @@ def execute(c, app_id, selection):
             result = app_updates.store_update(c, app_id, lambda: cli.app_update(
                 c, app_id, settings=app_updates.settings_step(c, app_id)))
         except SystemExit:
-            if source == 'standard':
-                (folder / '.wizard-selection').unlink(missing_ok=True)
+            _undo(c, folder, before, selection)
             raise
         cli.write_registry(c)
         if result.get('error'):
-            if source == 'standard':   # rolled back: a pin to the failed commit would hold back every later release
-                (folder / '.wizard-selection').unlink(missing_ok=True)
+            _undo(c, folder, before, selection)   # a pin to the failed commit would hold back every later release
             return result
     installed_dir = c.runtipi_root / 'apps' / cli.STORE / app_id
     actual = json.loads((installed_dir / '.wizard-source').read_text())

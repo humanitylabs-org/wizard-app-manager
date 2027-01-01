@@ -777,7 +777,8 @@ def drop_stale_selection(c: Config, app_id: str, commit: str = "") -> bool:
         return False
     if commit and old == commit:
         return False
-    pin.unlink(missing_ok=True)
+    from . import recipe_dir
+    recipe_dir.drop_file(pin.parent, pin.name)
     print(f"{app_id}: dropped the pin to {str(old)[:12]} left by an earlier install that did not finish", file=sys.stderr)
     return True
 

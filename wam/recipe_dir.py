@@ -11,6 +11,8 @@ import io
 import os
 import re
 import shutil
+import subprocess
+import sys
 import tarfile
 import tempfile
 from pathlib import Path
@@ -83,4 +85,51 @@ def remove(dst: Path) -> None:
         shutil.rmtree(dst, ignore_errors=True)
         return
     from .app_rename import _sh
-    _sh('rm -rf "$1"', _inside(dst))
+    if _sh('rm -rf "$1"', _inside(dst)).returncode:
+        print(f"WARNING: {dst.name}'s recipe could not be removed from the store folder", file=sys.stderr)
+
+
+def write_file(dst: Path, name: str, text: str) -> None:
+    """Write one file in the recipe folder, as root through the runtipi container where the folder is root's."""
+    try:
+        (Path(dst) / name).write_text(text)
+    except PermissionError:
+        from .app_rename import rt_write
+        rt_write(f"{_inside(dst)}/{name}", text.encode())
+
+
+def drop_file(dst: Path, name: str) -> None:
+    """Delete one file from the recipe folder (a missing one is fine), the same two ways."""
+    try:
+        (Path(dst) / name).unlink(missing_ok=True)
+    except PermissionError:
+        from .app_rename import _ok, _sh
+        _ok(_sh('rm -f "$1"', f"{_inside(dst)}/{name}"), f"remove {Path(dst).name}'s {name}")
+
+
+def keep(dst: Path) -> Path | None:
+    """A private copy of the folder as it is now, for `put_back`; None when there is none."""
+    if not dst.is_dir():
+        return None
+    copy = Path(tempfile.mkdtemp(prefix=".wizard-recipe-before-"))
+    shutil.copytree(dst, copy / "recipe", symlinks=True)
+    return copy
+
+
+def forget(copy: Path | None) -> None:
+    if copy is not None:
+        shutil.rmtree(copy, ignore_errors=True)
+
+
+def put_back(dst: Path, copy: Path | None) -> None:
+    """Make the folder what it was at `keep`, best effort; the copy is gone afterwards."""
+    if copy is None:
+        return
+    try:
+        tmp = staging(dst)
+        shutil.copytree(copy / "recipe", tmp, symlinks=True)
+        replace(tmp, dst)
+    except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+        print(f"WARNING: {dst.name}'s recipe could not be put back: {str(e)[:160]}", file=sys.stderr)
+    finally:
+        forget(copy)

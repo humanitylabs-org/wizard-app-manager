@@ -278,7 +278,12 @@ def unpin_standard(runtipi_root: Path, store: str, app_id: str, managed: set[str
         return False
     if not have or sel.get("commit") != have or sel.get("repo") != src.get("repo"):
         return False
-    pin.unlink(missing_ok=True)
+    from . import recipe_dir
+    try:
+        recipe_dir.drop_file(pin.parent, pin.name)
+    except (OSError, RuntimeError, subprocess.SubprocessError) as e:   # the app itself is fine; the next check retries
+        print(f"WARNING: {app_id}: the Store pin could not be dropped: {str(e)[:160]}", file=sys.stderr)
+        return False
     print(f"{app_id}: the Store pin to {have[:12]} is no longer needed; it follows the App Index again",
           file=sys.stderr)
     return True
@@ -827,6 +832,12 @@ def open_restored_folders(c, urn: str) -> list[str]:
                       file=sys.stderr)
         except Exception:  # noqa: BLE001 - best effort: the App Manager also copes with an unreadable app
             continue
+    try:   # its settings are wam's to write again (#1987)
+        if (Path(c.runtipi_root) / "user-config" / store / app_id).is_dir():
+            from .gateway_keys import user_config_dir
+            user_config_dir(Path(c.runtipi_root), app_id, store)
+    except Exception as e:  # noqa: BLE001 - best effort too; the app runs, and its next install tries again
+        print(f"note: {app_id}'s settings folder was not checked after the restore: {str(e)[:160]}", file=sys.stderr)
     return fixed
 
 
