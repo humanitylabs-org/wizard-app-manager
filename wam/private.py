@@ -24,7 +24,7 @@ from pathlib import Path
 
 import yaml
 
-from . import registry, wizardmd
+from . import registry, stock_runtipi, wizardmd
 
 CATEGORIES = ("agent", "interface", "app", "system")
 IMAGE_VAR = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*(?::?-([^}]*))?\}")
@@ -376,7 +376,8 @@ def prepare(runtipi_root: Path, store: str, repo: str, tok: str | None = None, *
         write_recipe(runtipi_root, store, src, d, wtext, cfg_p, compose, commit,
                      source_url=f"https://github.com/{repo}",
                      source_doc={"repo": repo, "git": f"https://github.com/{repo}", "private": True, "source": source},
-                     selection={"repo": repo, "commit": commit} if (release or source_pin) else None)
+                     selection={"repo": repo, "commit": commit} if (release or source_pin) else None,
+                     stock=stock_runtipi.on())
     return rec
 
 

@@ -15,8 +15,11 @@ storage layout, DECISIONS #79/#80):
   4. file shares: the fork mounts them itself; on stock wam writes them into the app's user-config override.
 
 To stock (`check`, then `to-stock` while the App Manager still runs, then `finish` once stock Runtipi runs):
-  - refuses before changing anything when an installed app is not in the stock store, or when the store would move
-    the Hermes engine (hermes-agent at another commit than the box runs: that pin is James's);
+  - carries the owner's own apps (built on this box, or from their own repo: never in the stock store) along in this
+    box's copy of the store (wam/stock_private.py, #1922);
+  - refuses before changing anything when another installed app is not in the stock store, when one of the owner's own
+    can't be carried, or when the store would move the Hermes engine (hermes-agent at another commit than the box
+    runs: that pin is James's);
   - keeps a copy of every app folder, the fork's store folder and the image override, and records each app's version, so
     the way back restores exactly what ran;
   - after the swap, puts the store's copy in each app folder and restarts the running ones.
@@ -40,7 +43,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import runtipi_base
+from . import runtipi_base, stock_private
 
 STORE = "wizardapps"
 STATE = "stock-move.json"                 # in the Wizard home: the last move and what it saved
@@ -157,17 +160,34 @@ def fork_box(root: Path) -> bool:
 
 def plan(root: Path, store_dir: Path, apps: list[dict], read=None) -> dict:
     """What a move to the stock store would do with each installed Wizard app, or why it can't.
-    {ok, move: [{id, version, store_version, commit, store_commit}], missing: [ids], hermes: reason|None}"""
+    {ok, move: [{id, version, store_version, commit, store_commit, private?}], missing: {id: why}, blocked: {id: why},
+    other_stores: {store: [ids]}, hermes: reason|None}. `private`: the owner's own app, carried along (#1922);
+    `missing`: a store app the stock store lacks; `blocked`: the owner's own app that can't be carried."""
     root, store_dir = Path(root), Path(store_dir)
-    move, missing, hermes = [], [], None
+    move, hermes = [], None
+    missing: dict[str, str] = {}
+    blocked: dict[str, str] = {}
+    others: dict[str, list[str]] = {}
     for a in apps:
-        if a["store"] != STORE:
-            continue                       # another git store: stock Runtipi reads it as it is
-        src = store_dir / "apps" / a["id"]
-        if not (src / "config.json").is_file():
-            missing.append(a["id"])
+        if a["store"] != STORE:            # another git store: stock Runtipi reads it as it is
+            others.setdefault(a["store"], []).append(a["id"])
             continue
-        here = _commit(root / "apps" / STORE / a["id"])
+        src, live = store_dir / "apps" / a["id"], root / "apps" / STORE / a["id"]
+        mine = stock_private.source(live)
+        if not (src / "config.json").is_file():
+            if a["id"] == HERMES or not stock_private.is_private(mine):
+                missing[a["id"]] = stock_private.missing_reason(mine)
+            elif why := stock_private.refusal(root, a):
+                blocked[a["id"]] = why
+            else:
+                commit = _commit(live)
+                move.append({"id": a["id"], "version": a["version"], "store_version": _tipi(live), "commit": commit,
+                             "store_commit": commit, "status": a["status"], "private": True})
+            continue
+        if why := stock_private.collision(mine, stock_private.source(src)):
+            blocked[a["id"]] = why
+            continue
+        here = _commit(live)
         if not here and read:              # a root-only folder: read it as root through the runtipi container
             here = (read(f"apps/{STORE}/{a['id']}/.wizard-commit") or "").strip()
         there = _commit(src)
@@ -182,7 +202,8 @@ def plan(root: Path, store_dir: Path, apps: list[dict], read=None) -> dict:
                       "moving it would move the engine (James's call), so the box stays as it is")
         move.append({"id": a["id"], "version": a["version"], "store_version": _tipi(src) or a["version"],
                      "commit": here, "store_commit": there, "status": a["status"]})
-    return {"ok": not missing and not hermes, "move": move, "missing": missing, "hermes": hermes}
+    return {"ok": not (missing or blocked or hermes), "move": move, "missing": missing, "blocked": blocked,
+            "other_stores": others, "hermes": hermes}
 
 
 def refusal(p: dict) -> str | None:
@@ -190,7 +211,9 @@ def refusal(p: dict) -> str | None:
         return None
     why = []
     if p["missing"]:
-        why.append("not in the stock Wizard store: " + ", ".join(p["missing"]))
+        why.append("not in the stock Wizard store: " + ", ".join(f"{i} ({w})" for i, w in p["missing"].items()))
+    if p["blocked"]:
+        why.append("can't come along: " + ", ".join(f"{i} ({w})" for i, w in p["blocked"].items()))
     if p["hermes"]:
         why.append(p["hermes"])
     return "; ".join(why)
@@ -298,23 +321,53 @@ def _release_moves_hermes_to(commit: str) -> bool:
     return bool(commit and pin == commit and promotion(doc))
 
 
-def check(root: Path, home: Path, box, url: str, stamp: str, base: str | None = None) -> tuple[dict, Path]:
-    """Download the stock store into the Wizard home (the owner's own folder: Runtipi's repos folder can be
-    root-owned) and compare it with what is installed. Changes nothing on the box. `base`: the Runtipi release the
-    installer brings the box to before the move (wam/runtipi_base.py), when it isn't there yet."""
+def _base_refusal(root: Path, base: str | None) -> str | None:
     if not (base and runtipi_base.due(root, base)):
         base = runtipi_base.installed(root)
-    if not base.startswith(STOCK_BASE):
-        raise MoveRefused(f"this box stays on the App Manager: its Runtipi base is {base or 'unknown'}, and the stock "
-                          f"Wizard store runs on Runtipi {STOCK_BASE}x (a WizardOS update brings an older base there)")
+    if base.startswith(STOCK_BASE):
+        return None
+    return (f"its Runtipi base is {base or 'unknown'}, and the stock Wizard store runs on Runtipi {STOCK_BASE}x "
+            "(a WizardOS update brings an older base there)")
+
+
+def preflight(root: Path, home: Path, box, url: str, stamp: str, base: str | None = None) -> dict:
+    """What a move would do with each installed app, by the store it is installed from. Changes nothing, refuses
+    nothing, and only prints: the list of apps stays on this box."""
+    clone = Path(home) / f"stock-move-store-{stamp}"
+    try:
+        clone_store(url, clone)
+        p = plan(root, clone, installed(box), read=getattr(box, "read", None))
+    finally:
+        shutil.rmtree(clone, ignore_errors=True)
+    why = [w for w in (_base_refusal(root, base), refusal(p)) if w]
+    return {"ok": not why, "reason": "; ".join(why) or None,
+            "in_stock_store": [m["id"] for m in p["move"] if not m.get("private")],
+            "private": [m["id"] for m in p["move"] if m.get("private")],
+            "private_blocked": p["blocked"], "missing": p["missing"], "other_stores": p["other_stores"]}
+
+
+def check(root: Path, home: Path, box, url: str, stamp: str, base: str | None = None) -> tuple[dict, Path]:
+    """Download the stock store into the Wizard home (the owner's own folder: Runtipi's repos folder can be
+    root-owned), compare it with what is installed and lay the owner's own apps into that download. Changes nothing
+    on the box. `base`: the Runtipi release the installer brings the box to before the move (wam/runtipi_base.py),
+    when it isn't there yet."""
+    if why := _base_refusal(root, base):
+        raise MoveRefused(f"this box stays on the App Manager: {why}")
     clone = Path(home) / f"stock-move-store-{stamp}"
     clone_store(url, clone)
     p = plan(root, clone, installed(box), read=getattr(box, "read", None))
     why = refusal(p)
     if why:
-        later = not p["missing"] and _release_moves_hermes_to(_commit(clone / "apps" / HERMES))
+        later = not (p["missing"] or p["blocked"]) and _release_moves_hermes_to(_commit(clone / "apps" / HERMES))
         shutil.rmtree(clone, ignore_errors=True)
         raise (MoveLater if later else MoveRefused)(f"this box stays on the App Manager: {why}")
+    try:
+        for m in p["move"]:
+            if m.get("private"):
+                stock_private.carry(root, clone, m["id"])
+    except (OSError, ValueError) as e:        # shutil.Error is an OSError, StockRecipeError a ValueError
+        shutil.rmtree(clone, ignore_errors=True)
+        raise MoveRefused(f"this box stays on the App Manager: {m['id']} can't come along ({str(e)[:200]})") from None
     return p, clone
 
 
@@ -403,7 +456,10 @@ def finish(root: Path, home: Path, box, restart=None) -> dict:
     for app_id, m in sorted(state["apps"].items()):
         try:
             src, dst = box.data(f"repos/{STORE}/apps/{app_id}"), box.data(f"apps/{STORE}/{app_id}")
-            box.sh('[ -f "$1/config.json" ] || exit 3; rm -rf "$2.wam-new"; cp -a "$1" "$2.wam-new" && '
+            # The owner's own app keeps its installed folder as it is, but for the files stock Runtipi reads otherwise.
+            fill = ('cp -a "$2" "$2.wam-new" && cp "$1/docker-compose.yml" "$1/config.json" "$2.wam-new/"'
+                    if m.get("private") else 'cp -a "$1" "$2.wam-new"')
+            box.sh(f'[ -f "$1/config.json" ] || exit 3; rm -rf "$2.wam-new"; {fill} && '
                    'rm -rf "$2" && mv "$2.wam-new" "$2"', src, dst)
             box.psql(f"UPDATE app SET version={int(m['store_version'])} WHERE app_name={_q(app_id)} "
                      f"AND app_store_slug={_q(STORE)};")

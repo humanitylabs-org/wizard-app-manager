@@ -303,7 +303,9 @@ def unpin_standard_all(runtipi_root: Path, store: str, installed: list[dict]) ->
 def _installed_unpinned(c, rt) -> list[dict]:
     """Runtipi's installed list after freeing apps a Store Get/Update pinned (wizard-os#614). When a pin went,
     ask again: that read makes the index store look at the index for the app, so its newer version shows."""
-    from . import cli
+    from . import cli, stock_private, stock_runtipi
+    if stock_runtipi.on(getattr(c, "home", None)):   # before asking: never offer the store's app of the same name (#1922)
+        stock_private.keep_recipes(c.runtipi_root)
     installed = rt.installed()
     try:
         if unpin_standard_all(c.runtipi_root, cli.STORE, installed):

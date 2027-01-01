@@ -1777,6 +1777,11 @@ def stock_move_cmd(c: Config, step: str, base: str | None = None) -> int:
             p, clone = sm.check(c.runtipi_root, c.home, box, stock_runtipi.store_url(), stamp, base=base)
             shutil.rmtree(clone, ignore_errors=True)
             res = p
+        elif step == "preflight":
+            stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+            res = sm.preflight(c.runtipi_root, c.home, box, stock_runtipi.store_url(), stamp, base=base)
+            print(json.dumps(res, indent=2))
+            return 0 if res["ok"] else 2
         elif step == "to-stock":
             res = sm.to_stock(c.runtipi_root, c.home, box, stock_runtipi.store_url())
         elif step == "finish":
@@ -4621,8 +4626,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("runtipi-start", help="start the App Manager container (runtipi) when it is down (WAM#1165)")
     sm = sub.add_parser("stock-move", help="move this box between the App Manager and stock Runtipi (wizard-os#822; "
                         "the installer runs it)")
-    sm.add_argument("step", choices=["check", "to-stock", "finish", "undo", "to-fork", "settle"])
-    sm.add_argument("--base", help="check: the Runtipi release the installer brings this box to first (#1918)")
+    sm.add_argument("step", choices=["preflight", "check", "to-stock", "finish", "undo", "to-fork", "settle"])
+    sm.add_argument("--base", help="preflight, check: the Runtipi release the installer brings this box to first (#1918)")
     rb = sub.add_parser("runtipi-base", help="bring an older Runtipi base (runtipi-cli and its files) to this release; "
                         "the installer runs it, then recreates the runtipi container (#1918)")
     rb.add_argument("version", help="vX.Y.Z")

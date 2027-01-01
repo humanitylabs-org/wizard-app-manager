@@ -28,7 +28,7 @@ curl -fsSL https://aiwizards.com/os.sh | WIZARD_STOCK_RUNTIPI=0 bash   # stock R
 To stock (`wam stock-move check`, `to-stock`, `finish`; the installer runs them):
 - A box on an older Runtipi base gets 4.12 first, in the same run (see "The Runtipi base" below).
 - Checked first, nothing changed when refused: the box's Runtipi base must be 4.12 or get there, every installed
-  Wizard app must be in the stock store, and hermes-agent must be at the commit the box runs (a move never moves the
+  Wizard app must be in the stock store or be the owner's own (below), and hermes-agent must be at the commit the box runs (a move never moves the
   Hermes engine).
 - A box whose engine is behind the approved one the release pins (the store carries that same pin) updates on the App
   Manager first, its engine included, and moves at the end of the same installer run (#1918).
@@ -44,6 +44,20 @@ To stock (`wam stock-move check`, `to-stock`, `finish`; the installer runs them)
 - Then each app folder becomes the store's compiled copy (data stays in app-data, same layout as the fork's file
   storage), its version the store's, and the apps that were running restart on it. Grants, networks and shares
   continue from the same files (wam's stock paths, above).
+
+The owner's own apps (`wam/stock_private.py`, #1922):
+- An app the owner's agent built here (`.wizard-source`: `local/<id>`) or that was installed from the owner's own repo
+  or a link is never in the stock store. It comes along: `check` puts its installed recipe, in the shape stock Runtipi
+  runs (`wam/stock_recipe.py`), into the downloaded store before that becomes this box's store folder. It keeps its
+  URN, so its data, address, grants, networks and version stay; nothing about it leaves the box.
+- Refused before any change, with the reason per app: a store app the stock store lacks, an app with no record of where
+  it came from, an own app whose id is another app in the stock store, and an own app stock Runtipi can't run (it
+  builds its image here, its volumes are not its own plain ones, its source copy is gone, or it is mid-update).
+- Apps in other Runtipi stores are not touched.
+- `wam stock-move preflight` prints all of this as JSON, by the store each app is installed from, and changes nothing
+  (exit 2 when the box can't move yet).
+- Runtipi downloads a store again when a pull fails, which drops what was laid into it. `wam serve` and every app-update
+  run put an own app's recipe back from its installed copy, also when the store later publishes another app by its id.
 
 Back (`wam stock-move to-fork`, `settle`):
 - Every app not updated on stock gets
@@ -81,7 +95,7 @@ A WizardOS release moves boxes by itself when its `releases/<v>.json` carries
   Manager, as `WIZARD_STOCK_RUNTIPI=0` does. That is the undo: cut a release without it.
 - The owner's choice always wins: `WIZARD_STOCK_RUNTIPI=1|0` on the installer, and a box moved by hand (no
   `by: release`) is never moved back by a release. An unpinned run (`WAM_REF`) has no release, so nothing moves.
-- A move the release asked for never stops the update: when the box can't move (an installed app missing from the
+- A move the release asked for never stops the update: when the box can't move (an installed store app missing from the
   stock store, a base that can't be brought to 4.12, the Hermes engine would change) or the move fails and is undone, the box
   updates on the App Manager as before, `~/.wizard-os/stock-move-held.json` says why, and it tries again with the
   next release.
