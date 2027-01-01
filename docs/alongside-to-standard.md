@@ -17,8 +17,9 @@ wam backup activate --old-is-off     # 5. resumes what was active on the host He
 Apps, their data, the Wizard home and Files stay where they are: nothing of them is copied (#1853). What the host
 Hermes is told between steps 3 and 4 is not in the main agent, so do them one after the other.
 
-`wam backup undo` reverses step 3. `wam alongside` (it returns a host Hermes that was set aside), then `hermes gateway install` and `wizard link`, goes back to the
-host Hermes.
+`wam backup undo` reverses step 3. To go back to the host Hermes, stop the main agent with `wam app stop hermes-agent`,
+then run `wam alongside` (it returns a host Hermes that was set aside), `hermes gateway install` and `wizard link`. While
+the Hermes Agent app runs, `wam alongside` changes nothing and says so (#1921).
 
 ## What `move-agent` does
 
@@ -40,6 +41,12 @@ rootless Docker, the owner's uid on rootful Docker. Its files belong to that ide
 `1000:1000`. For each such app `--off` stops it, changes the owner of exactly those files in its data folder (and in
 `media/Inbox` and `media/.wizard-uploads`), and starts it without the alongside settings. Files of any other user, such
 as an extra agent's home, are left alone. It also sets `mode` in `release.json` to `fresh`, which get.sh reads on a re-run.
+
+Alongside, the apps that sign in through the agent's dashboard (Claude, ChatGPT, Tinfoil, Importer) used the host's, run
+by `wizard-host-dashboard.service`. `--off` removes that service and takes its address and login out of those apps'
+settings. They then use the Hermes Agent app (`http://hermes-agent:9119`) with its login, and restart. This happens as
+soon as that app is installed: in `--off` when it already is, else in `wam bootstrap`. Every later update checks it
+again, and `wam app update <app>` does it for one app (#1921). An address you set yourself is left alone.
 
 What is not done yet is kept in `~/.wizard-os/alongside-off.json`. The next `wam bootstrap` or `wam app update <app>`
 finishes it, for example when the App Manager was down or a disk was full. A box switched off by an older version has no

@@ -1336,8 +1336,28 @@ def _app_fallback_images(c: Config, st: dict, app_id: str) -> list[str]:
     return [i for i in out if i]
 
 
+def agent_app_runs(c: Config) -> bool:
+    """The Hermes Agent app runs: this box has its own agent. Docker is asked, as the App Manager may be down."""
+    try:
+        return any(s in ("running", "restarting") for s in _app_container_states(f"hermes-agent:{STORE}"))
+    except (RuntimeError, OSError, subprocess.SubprocessError):
+        return False
+
+
+def alongside_refusal(c: Config, home: Path, chosen: bool) -> str | None:
+    """#1921: why `wam alongside` must not take a standard box back to a Hermes on this computer. `chosen`: the owner
+    asked for that very change (the installer's WIZARD_MODE=alongside, or Include it in Health)."""
+    if alongside.load(c.home) or not agent_app_runs(c):
+        return None
+    if chosen and alongside.api_up(alongside.api_origin(home)):
+        return None
+    return ("nothing was changed: this Wizard has its own agent, the Hermes Agent app, which is running. If an app can't "
+            "reach the agent, run `wam app update <app>`. To go back to the Hermes on this computer, run `wam app stop "
+            "hermes-agent` first, then `wam alongside`")
+
+
 def alongside_cmd(c: Config, detect_only: bool, off: bool, hermes_home: str | None, shell_port: int | None,
-                  share_history: bool | None = None, share_sessions: bool | None = None) -> dict:
+                  share_history: bool | None = None, share_sessions: bool | None = None, chosen: bool = False) -> dict:
     home = alongside.hermes_home(hermes_home)
     if detect_only:
         return alongside.detect(home)
@@ -1356,13 +1376,28 @@ def alongside_cmd(c: Config, detect_only: bool, off: bool, hermes_home: str | No
                 _pf.sync_app(c.home, c.runtipi_root, STORE, a)
         removed += [a for a in claude_login_off(c) if a not in removed]
         session_mounts.ensure_timer(c.home, c.runtipi_root, False)
+        cleared = host_dashboard.clear(c.home, c.runtipi_root, STORE)     # before the restarts below
         done = finish_alongside_off(c) or {}
+        dash = None
+        try:
+            rt = c.runtipi()
+            if was and "hermes-agent" in installed_ids(rt):     # stopped to run alongside: it is the agent again
+                start_stopped_apps(c, rt, ["hermes-agent"])
+            dash = standard_dashboard(c, rt)
+        except (RuntipiError, OSError, AttributeError) as e:
+            print(f"note: apps not connected to the Hermes Agent app yet ({str(e)[:120]}); `wam bootstrap` does it",
+                  file=sys.stderr)
+        if cleared or dash:
+            done["agent_dashboard"] = {**(dash or {}), "cleared": cleared}
         left = [a for a in removed if a not in done.get("restarted", [])]
         steps = [f"wam app update {a}" for a in left]
         if was:   # the container main agent, and the API key the Agent Service shares with it
             steps.append("wam bootstrap")
         return {"mode": "fresh", "was_alongside": was, "shell_override_removed": bool(removed), "overrides_removed": removed,
                 **{k: v for k, v in done.items() if v}, "next": " && ".join(steps) or "nothing to update"}
+    why = alongside_refusal(c, home, chosen or os.environ.get("WIZARD_MODE") == "alongside")
+    if why:
+        raise SystemExit(why)
     host_leftovers.back_for_alongside(c)
     st = alongside.enable(c.home, home, shell_port, share_history, share_sessions)
     out = {k: v for k, v in st.items() if k != "detected"}
@@ -1459,6 +1494,54 @@ def finish_alongside_off(c: Config, rt: Runtipi | None = None, only: set[str] | 
     for app_id, why in out["errors"].items():
         print(f"WARNING: {app_id} is not switched to standard mode yet: {why}", file=sys.stderr)
     return out
+
+
+def standard_dashboard(c: Config, rt: Runtipi, only: str | None = None) -> dict | None:
+    """#1921: on a box that ran alongside a host Hermes and doesn't any more, the apps that sign in through the agent's
+    dashboard go to the Hermes Agent app: its address, its login, and a restart of each whose containers still carry
+    the old ones. Safe to repeat. None: nothing to do. `only`: just this app, which the caller restarts.
+    {"restarted": [...], "errors": {id: why}}"""
+    from . import host_dashboard as hd
+    if not getattr(c, "home", None) or alongside.load(c.home) or not hd.env_path(c.home).is_file():
+        return None
+    hd.disable()
+    hd.clear(c.home, c.runtipi_root, STORE, only)
+    have = installed_ids(rt)
+    agent = hd.settings(c.runtipi_root, STORE, hd.AGENT_APP) if hd.AGENT_APP in have else {}
+    password = agent.get(hd.PASSWORD_VAR)
+    if not password:
+        return None
+    login = {hd.PASSWORD_VAR: password, hd.USERNAME_VAR: agent.get(hd.USERNAME_VAR) or hd.USER}
+    out: dict = {"restarted": [], "errors": {}}
+    for app_id, url_vars in hd.consumers(c.runtipi_root, STORE, have - {hd.AGENT_APP}).items():
+        env = hd.settings(c.runtipi_root, STORE, app_id)
+        if only not in (None, app_id) or any(env.get(v) and env[v].rstrip("/") != hd.STANDARD_URL for v in url_vars):
+            continue      # the owner sends it to another dashboard
+        urn = f"{app_id}:{STORE}"
+        try:
+            app = (rt.app(urn) or {}).get("app") or {}
+            if env.get(hd.PASSWORD_VAR) != password:
+                rt.req("PATCH", f"/app-lifecycle/{urn}/update-config", {**(app.get("config") or {}), **login}, timeout=120)
+            if not only and app.get("status") == "running" \
+                    and hd.carries_other(c.runtipi_root, STORE, app_id, url_vars, password):
+                res = app_lifecycle(c, "restart", urn)
+                if res.get("error"):
+                    raise RuntimeError(res["error"])
+                out["restarted"].append(app_id)
+        except (SystemExit, RuntimeError, OSError) as e:
+            out["errors"][app_id] = f"not connected to the Hermes Agent app yet: {e}"[:200]
+    return out if out["restarted"] or out["errors"] else None
+
+
+def connect_dashboard(c: Config, rt: Runtipi, app_id: str) -> None:
+    """Point one app, about to be restarted, at the dashboard of the agent this box runs (#1921)."""
+    if app_id == "hermes-agent" or not getattr(c, "home", None) or app_id not in host_dashboard_consumers(c, {app_id}):
+        return
+    out = host_dashboard_cmd(c, rt, only={app_id}) if alongside.load(c.home) else \
+        standard_dashboard(c, rt, only=app_id) or {}
+    why = out.get("error") or (out.get("errors") or {}).get(app_id) or (out.get("state") == "refused" and out["note"])
+    if why:
+        print(f"note: {app_id} may not reach the agent: {why}", file=sys.stderr)
 
 
 def share_agent_key(c: Config, rt: Runtipi) -> bool:
@@ -1837,6 +1920,10 @@ def host_dashboard_cmd(c: Config, rt: Runtipi | None = None, apply: bool = True,
     al = alongside.load(c.home)
     if not al:
         return {"state": "skipped", "note": "not an alongside box (fresh boxes use the Hermes Agent app's dashboard)"}
+    if not alongside.api_up(al["agent"]["origin"]) and agent_app_runs(c):     # #1921: never point apps at a dead agent
+        return {"state": "refused", "note": "nothing was changed: the Hermes on this computer does not answer, and the "
+                "Hermes Agent app runs here. Start that Hermes (`hermes gateway start`), or make the app this Wizard's "
+                "agent: `wam alongside --off && wam bootstrap`"}
     rt = rt or c.runtipi()
     try:
         return host_dashboard.ensure(c.home, c.runtipi_root, STORE, installed_ids(rt), alongside.hermes_binary(),
@@ -2121,6 +2208,13 @@ def _bootstrap(c: Config) -> dict:
         share_agent_key(c, rt)
     except (SystemExit, RuntimeError, RuntipiError, OSError) as e:
         failed.setdefault("wizard-agent-service", f"does not have the agent's API key yet: {e}"[:200])
+    dash = None
+    try:
+        dash = standard_dashboard(c, rt)   # #1921: also heals a box that switched before this existed
+    except (RuntimeError, RuntipiError, OSError) as e:
+        print(f"note: the apps' agent address was not checked ({str(e)[:160]})", file=sys.stderr)
+    for app_id, why in ((dash or {}).get("errors") or {}).items():
+        failed.setdefault(app_id, why)
     for app_id, why in ((left or {}).get("errors") or {}).items():
         failed.setdefault(app_id, f"not switched out of alongside mode: {why}"[:200])
     relink_fresh_agent(c, rt)
@@ -2142,6 +2236,8 @@ def _bootstrap(c: Config) -> dict:
     out = {"installed": done, "updated": updated, "failed": failed, "spots": slots.table(reg), "networks": _net_brief(net)}
     if hand:
         out["hand_overrides"] = hand
+    if dash and dash["restarted"]:
+        out["agent_dashboard"] = dash["restarted"]
     if old:
         out["host_leftovers"] = old
     if fresh:
@@ -4154,6 +4250,10 @@ def _app_update(c: "Config", app_id: str, backup: bool = True, timeout: int | No
         inbox_tokens.before_start(c, app, prefer="store")
         if alongside.load(c.home):   # #1645: a version that starts mounting the Claude login gets the live one
             link_claude_login(c, app, (registry_apps(c).get(app) or {}).get("provides") or [], store_first=True)
+        try:   # #1921: an update is also how an owner or agent reconnects an app that can't reach the agent
+            connect_dashboard(c, rt, app)
+        except Exception as e:  # noqa: BLE001 - never fail the update for it
+            print(f"note: {app}'s agent address was not checked ({str(e)[:160]})", file=sys.stderr)
     started_ms = int(time.time() * 1000)
     if timeout is None:
         timeout = update_wait_s(c)
