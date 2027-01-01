@@ -41,6 +41,11 @@ def on(home: Path | None = None) -> bool:
     return isinstance(doc, dict) and doc.get("on") is True
 
 
+def recipe_args(home: Path | None = None) -> dict:
+    """What private.prepare needs so that a recipe it writes into the store folder fits the Runtipi this box runs."""
+    return {"stock": True} if on(home) else {}
+
+
 # ------------------------------------------------------------------ the store a stock box installs from
 # The installer switch (WIZARD_STOCK_RUNTIPI=1) adds this git store to stock Runtipi as `wizardapps`, the slug every
 # Wizard urn uses. It is generated from the Wizard App Index by wizard-app-store (scripts/stock-store, its `stock`
