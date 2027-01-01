@@ -68,7 +68,7 @@ def test_only_a_desktops_own_mount_counts_as_one(tmp_path):
 @pytest.mark.parametrize("marks,held", [("", True), ("master:5 ", False), ("shared:9 ", False)])
 def test_a_volume_a_container_holds_is_never_closed(tmp_path, monkeypatch, marks, held):
     ran = []
-    monkeypatch.setattr(half.os, "stat", lambda p: SimpleNamespace(st_rdev=os.makedev(8, 17)))
+    monkeypatch.setattr(half, "_device", lambda path: "8:17")
     monkeypatch.setattr(half, "run", lambda *a, **k: ran.append(a) or "")
     (tmp_path / "42").mkdir()
     (tmp_path / "42/mountinfo").write_text(f"31 24 8:17 / /data rw,relatime {marks}- exfat /dev/sdb1 rw\n")

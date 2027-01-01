@@ -184,12 +184,15 @@ def look(ident: str, seal: str) -> dict:
     return {"volumes": out}
 
 
+def _device(path: str) -> str:
+    """`8:17`, as mountinfo names it."""
+    at = os.stat(path).st_rdev
+    return f"{os.major(at)}:{os.minor(at)}"
+
+
 def _kept_elsewhere(drive: dict, proc: Path = Path("/proc")) -> bool:
     """Does a container hold one of its volumes? Closing ours would not close that one (no shared or master mark)."""
-    devices = set()
-    for v in drive["volumes"]:
-        at = os.stat(v["path"]).st_rdev
-        devices.add(f"{os.major(at)}:{os.minor(at)}")
+    devices = {_device(v["path"]) for v in drive["volumes"]}
     for info in proc.glob("[0-9]*/mountinfo"):
         try:
             lines = info.read_text().splitlines()
