@@ -21,7 +21,6 @@ import hashlib
 import json
 import os
 import shutil
-import stat
 import subprocess
 import sys
 import tempfile
@@ -243,7 +242,7 @@ def erase(ident: str, seal: str) -> dict:
         for _ in range(40):
             run("udevadm", "settle", "--timeout=5", ok=False)
             kids = [p.name for p in Path(f"/sys/block/{drive['kname']}").glob(f"{drive['kname']}*") if (p / "partition").exists()]
-            if len(kids) == 1 and stat.S_ISBLK(os.stat(f"/dev/{kids[0]}").st_mode):
+            if len(kids) == 1 and Path(f"/dev/{kids[0]}").is_block_device():      # its /dev entry can come a moment later
                 part = f"/dev/{kids[0]}"
                 break
             still()

@@ -394,7 +394,7 @@ def test_after_a_restart_only_a_copy_goes_on(with_pin, phase, after):
     ed.check(box.c)
     if ed._worker:
         ed._worker.join(20)
-    assert ed.job(box.c)["phase"] == after
+    assert ed.job(box.c)["phase"] == after and len(box.told) == 1        # he hears of it either way
     assert not [c for c in box.calls if c[0] == "erase"]
 
 
@@ -732,6 +732,40 @@ def test_an_agent_sees_no_file_names_and_no_serial_number(box):
     text = json.dumps(box.given[-1])
     assert box.given[-1]["able"] and box.given[-1]["drives"][0]["can_erase"]
     assert "Taxes" not in text and "OLD" not in text and "seal" not in text and box.calls == []
+
+
+def test_the_library_is_counted_often_only_while_a_drive_is_there(box, monkeypatch):
+    counted, now = [], [1000.0]
+    monkeypatch.setattr(ed, "photos", lambda c: counted.append(1) or {"files": len(counted)})
+    monkeypatch.setattr(ed.time, "monotonic", lambda: now[0])
+    box.here = False
+    for _ in range(5):
+        ed.view(box.c)
+        now[0] += 200
+    assert len(counted) == 1
+    box.here = True
+    assert ed.view(box.c)["photos"] == {"files": 2}
+
+
+def test_a_new_partition_whose_dev_entry_comes_later_is_waited_for(monkeypatch, tmp_path):
+    [d] = read(disk("sdb", "S1", [part("sdb1")]))
+    (tmp_path / "sys/block/sdb/sdb1").mkdir(parents=True)
+    (tmp_path / "sys/block/sdb/sdb1/partition").write_text("1")
+    real, looks = Path, []
+
+    class Node:
+        def is_block_device(self):
+            looks.append(1)
+            return len(looks) > 2
+    monkeypatch.setattr(half, "Path", lambda p: Node() if p == "/dev/sdb1" else real(str(tmp_path) + p))
+    monkeypatch.setattr(half, "run", lambda *a, **k: "NEW-1\n" if a[0] == "blkid" else "")
+    monkeypatch.setattr(half, "_need_format_tool", lambda: None)
+    monkeypatch.setattr(half, "find", lambda i, s: d)
+    monkeypatch.setattr(half, "_seq", lambda k: d["plugged"])
+    monkeypatch.setattr(half, "_free", lambda path: True)
+    monkeypatch.setattr(half, "read_drives", lambda: [{**d, "volumes": [{"uuid": "NEW-1"}]}])
+    monkeypatch.setattr(half.time, "sleep", lambda s: None)
+    assert half.erase(d["id"], d["seal"]) == {"uuid": "NEW-1"} and len(looks) == 3
 
 
 def test_a_box_that_cannot_says_so_and_offers_no_drive(box, monkeypatch):
