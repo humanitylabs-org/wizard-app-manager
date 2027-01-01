@@ -46,6 +46,9 @@ def test_the_store_accepts_the_origin_a_browser_sends_from_the_root_address(box,
     headers = {"Tailscale-User-Login": "o@example.com", "X-Forwarded-For": "100.64.0.9", "X-Wizard-Store": "1",
                "Content-Type": "application/json"}
     assert si.check_request({**headers, "Origin": ROOT}, "o@example.com", got) is None
+    assert si.check_request({**headers, "Origin": f"{ROOT}:443"}, "o@example.com", got) is None   # the same origin
+    for other in (f"http://{HOST}", f"http://{HOST}:443", HOST, f"{ROOT}:443:443", "https://evil.test:443", ""):
+        assert si.check_request({**headers, "Origin": other}, "o@example.com", got) == "wrong origin"
     assert si.check_request({**headers, "Origin": f"{ROOT}:9999"}, "o@example.com", got) == "wrong origin"
 
 

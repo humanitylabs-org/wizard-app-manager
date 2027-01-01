@@ -120,7 +120,10 @@ def check_request(headers, owner: str, origins: set[str], ips: set[str] | None =
         return "only the box owner can install from the Store"
     if from_box(headers, own_ips() if ips is None else ips):
         return FROM_BOX
-    if (headers.get("Origin") or "") not in origins:
+    origin = headers.get("Origin") or ""
+    if origin.startswith("https://"):
+        origin = origin.removesuffix(":443")   # the same origin spelled out; browsers leave it off (WAM#1923)
+    if origin not in origins:
         return "wrong origin"
     if headers.get("X-Wizard-Store") != "1" or "application/json" not in (headers.get("Content-Type") or ""):
         return "bad request"
