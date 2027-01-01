@@ -6645,3 +6645,8 @@ Fast-tracked as **feature** after 0h 30m on For testers (2027-01-01T11:22:24Z �
 Canonical: wizard-os releases/0.3.1035.json (release train). SHA256: `016047510d84df4270a3236303215a1420e7822c60f0acec13eed0a529c7a1fd`.
 Latest 0.3.1034 with Wizard UX a3b8ff56 -> 9174fd02, Agent Service b9dd6d7e -> 3043bb19. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3436 Recommended fix: the iPhone's edge swipe back shows the list at once, no blank screen. Stable stays 0.3.1034 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.1035
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2013 (release train). `releases/stable` → 0.3.1035; `promotions/0.3.1035.json` sha256 `f0808a1a6ab4486bb4a98d411291095f100331cd8f84ab016dadc03d256a4e45`.
+Fast-tracked as **fix** after 0h 30m on For testers (2027-01-01T12:20:46Z → 2027-01-01T12:50:47Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1035.json`. Installed upgrade 0.3.1034 → 0.3.1035 passed: wizard-os docs/acceptance/promote-0.3.1035.md.
