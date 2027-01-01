@@ -162,6 +162,8 @@ def _library(c) -> Path:
 def originals(c) -> dict[str, os.stat_result]:
     """Every original in the library by its path in there. A folder that can't be read is an error, never "no photos"."""
     base, out = _library(c), {}
+    if _photos_app(c) and not any((base / top).is_dir() for top in ORIGINALS):
+        raise FileNotFoundError(f"no library at {base}")
 
     def fail(e: OSError):
         raise e
@@ -336,8 +338,10 @@ def review(c, ident, action, with_photos, now: float) -> dict:
         for old in [t for t, v in _tickets.items() if v["until"] <= now or v["drive"]["id"] == ident]:
             del _tickets[old]
         _tickets[ticket] = {"drive": drive, "action": action, "photos": copying, "until": now + TICKET_S,
-                            "uuid": volume["uuid"] if action == "copy" and volume else "", "replugged": False}
-    return {"ticket": ticket, "expires": int(now + TICKET_S), "action": action, "photos": lib if copying else None, "fits": fits,
+                            "uuid": volume["uuid"] if action == "copy" and volume else "", "replugged": False,
+                            "fits": fits or not copying}
+    return {"ticket": ticket, "expires": int(now + TICKET_S), "action": action, "photos": lib if copying else None,
+            "fits": fits or not copying,
             "drive": public_drive(drive), "serial": drive["serial"], "pin": pin_state(c.home, now),
             "inside": [{"format": _kind(v), "label": v["label"], "size": v["size"], "used": v["used"], "names": v["names"],
                         "more": v["more"]} for v in inside]}
@@ -371,6 +375,8 @@ def approve(c, body: dict, now: float) -> dict:
     """The owner's yes: the ticket, used up here, and the PIN."""
     with _lock:
         got = _ticket(body.get("ticket"), now)
+        if not got["fits"]:
+            raise Refused(409, "too_full", "Your photos don't fit on this drive, so nothing was erased.")
         if job(c).get("phase") in (*WORKING, "waiting"):
             raise Refused(409, "working", "Your Wizard is still working on a drive.")
         if body.get("new_pin") is True:
@@ -435,8 +441,10 @@ def _start(c, record: dict) -> None:
     _worker.start()
 
 
-def _plugged_in(record: dict) -> bool:
-    return any(d["id"] == record["drive"]["id"] and not d["refused"] for d in drives())
+def _plugged_in(record: dict, ready: bool = False) -> bool:
+    """`ready`: its volume is known too, which takes the system a moment after plugging in."""
+    return any(d["id"] == record["drive"]["id"] and not d["refused"]
+               and (not ready or any(v["uuid"] == record["uuid"] for v in d["volumes"])) for d in drives())
 
 
 def _finish(c, record: dict, phase: str, message: str) -> None:
@@ -479,7 +487,9 @@ def _run(c, record: dict) -> None:
     except Stop as e:
         with contextlib.suppress(Refused):
             root("unmount")
-        if e.phase == "waiting":
+        if e.phase == "waiting" and _stop.is_set():
+            _finish(c, record, "stopped", "Stopped. What was copied stays on the drive.")
+        elif e.phase == "waiting":
             _note(c, record, phase="waiting", message=e.why)
         else:
             _finish(c, record, e.phase, e.why)
@@ -619,6 +629,7 @@ def _copy(c, record: dict) -> None:
                     row["checked"] = int(time.time())
                 else:
                     wrong[rel], _ = rows[rel], done.pop(rel)
+                    (base / row["to"]).unlink(missing_ok=True)      # never leave a bad copy that looks like a good one
                 record["checked"] = sum(1 for r in rows if done.get(r, {}).get("checked"))
             _save(rows_file, {"files": done})
             if not wrong:
@@ -709,7 +720,7 @@ def check(c) -> bool:
             if record["phase"] == "erasing":         # this Wizard restarted in the middle: never erase again without a new yes
                 _finish(c, record, "interrupted", "Your Wizard restarted while the drive was being erased, so it isn't ready. "
                                                   "Ask to set it up again. Your photos were not touched.")
-            elif record["phase"] in ("copying", "checking", "waiting") and _plugged_in(record):
+            elif record["phase"] in ("copying", "checking", "waiting") and _plugged_in(record, ready=True):
                 _note(c, record, phase="copying", message="")
                 _start(c, record)
             elif record["phase"] in ("copying", "checking"):

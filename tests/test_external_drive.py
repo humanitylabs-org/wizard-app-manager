@@ -28,8 +28,8 @@ def disk(name, serial, children=(), tran="usb", **more):
             "uuid": None, "ptuuid": "pt1", "mountpoints": [None], "children": list(children), **more}
 
 
-def read(*disks, seq=lambda k: "7"):
-    return half.read_drives(lambda: json.dumps({"blockdevices": list(disks)}), seq)
+def read(*disks, seq=lambda k: "7", desktop=()):
+    return half.read_drives(lambda: json.dumps({"blockdevices": list(disks)}), seq, lambda: set(desktop))
 
 
 # --- which drives may be used -------------------------------------------------------------------------------------------
@@ -48,12 +48,39 @@ def test_internal_disks_are_never_offered():
     ([part("sdb1", fstype="linux_raid_member")], {}, "busy"),
     ([part("sdb1")], {"ro": True}, "read_only"),
     ([part("sdb1")], {"size": 1000}, "too_small"),
-    ([part("sdb1", ["/media/owner/OLD"])], {}, ""),
+    ([part("sdb1", ["/media/storage"])], {}, "busy"),
+    ([part("sdb1", ["/media/owner/MY DISK"])], {}, ""),
     ([part("sdb1")], {}, ""),
 ])
 def test_what_refuses_a_drive(children, more, why):
-    [d] = read(disk("sdb", "S1", children, **more))
+    [d] = read(disk("sdb", "S1", children, **more), desktop={"/media/owner/MY DISK"})
     assert d["refused"] == why
+
+
+def test_only_a_desktops_own_mount_counts_as_one(tmp_path):
+    utab = tmp_path / "utab"
+    utab.write_text("SRC=/dev/sdb1 TARGET=/media/owner/MY\\040DISK ROOT=/ OPTS=uhelper=udisks2\n"
+                    "SRC=/dev/sdc1 TARGET=/media/storage ROOT=/ OPTS=_netdev\n")
+    assert half.desktop_mounts(utab) == {"/media/owner/MY DISK"}
+    assert half.desktop_mounts(tmp_path / "none") == set()
+
+
+@pytest.mark.parametrize("marks,held", [("", True), ("master:5 ", False), ("shared:9 ", False)])
+def test_a_volume_a_container_holds_is_never_closed(tmp_path, monkeypatch, marks, held):
+    ran = []
+    monkeypatch.setattr(half.os, "stat", lambda p: SimpleNamespace(st_rdev=os.makedev(8, 17)))
+    monkeypatch.setattr(half, "run", lambda *a, **k: ran.append(a) or "")
+    (tmp_path / "42").mkdir()
+    (tmp_path / "42/mountinfo").write_text(f"31 24 8:17 / /data rw,relatime {marks}- exfat /dev/sdb1 rw\n")
+    drive = {"volumes": [{"path": "/dev/sdb1", "mounts": ["/media/owner/X"]}]}
+    assert half._kept_elsewhere(drive, tmp_path) is held
+    monkeypatch.setattr(half, "_kept_elsewhere", lambda d: held)
+    if held:
+        with pytest.raises(half.Refused, match="busy"):
+            half._let_go(drive)
+    else:
+        half._let_go(drive)
+    assert ran == ([] if held else [("umount", "/media/owner/X")])
 
 
 def test_drives_that_look_the_same_or_have_no_serial_are_ambiguous():
@@ -99,11 +126,12 @@ def test_erase_stops_before_the_next_write_when_the_drive_is_swapped(monkeypatch
     monkeypatch.setattr(half, "_need_format_tool", lambda: None)
     monkeypatch.setattr(half, "find", lambda i, s: d)
     monkeypatch.setattr(half, "_seq", lambda k: next(seqs, "9"))
+    monkeypatch.setattr(half, "_kept_elsewhere", lambda d: False)
     monkeypatch.setattr(half.os, "open", lambda *a: 99)
     monkeypatch.setattr(half.os, "close", lambda fd: None)
     with pytest.raises(half.Refused, match="gone"):
         half.erase(d["id"], d["seal"])
-    assert ran == ["wipefs", "wipefs"]           # the volume and the table of the right drive, then nothing
+    assert ran == ["udevadm", "wipefs", "wipefs"]           # the volume and the table of the right drive, then nothing
 
 
 @pytest.mark.parametrize("argv", [[], ["rm", "-rf"], ["look"], ["erase", "a"], ["mount", "a", "b", "c"], ["unmount", "x"]])
@@ -298,7 +326,7 @@ def test_a_photo_that_reads_back_wrong_is_copied_again_then_reported(with_pin, m
     monkeypatch.setattr(ed, "_hash_file", rotten)
     start(box)
     done = box.finish()
-    assert len(tries) == 2
+    assert len(tries) == 2 and len(box.copied()) == 4      # the bad copy is gone from the drive
     assert (done["phase"], done["checked"], done["not_copied"]) == ("failed", 4, 1)
     assert "Keep every original" in done["message"]
 
@@ -371,6 +399,58 @@ def test_the_private_gateway_reaches_it_and_nothing_below_it():
     from wam import store_install
     assert store_install.gateway_path_ok("/_external-drive")
     assert not store_install.gateway_path_ok("/_external-drive/erase")
+
+
+def test_photos_that_do_not_fit_never_cost_the_drive_its_content(with_pin, monkeypatch):
+    box = with_pin
+    monkeypatch.setattr(ed, "photos", lambda c: {"installed": True, "readable": True, "files": 9, "bytes": 501 * GB})
+    seen = box.review()
+    assert seen["fits"] is False
+    assert box.ask(op="approve", ticket=seen["ticket"], pin=PIN)[1]["error"] == "too_full"
+    assert box.review(photos=False)["fits"] is True and not [c for c in box.calls if c[0] == "erase"]
+
+
+def test_a_library_that_is_not_where_it_should_be_is_not_an_empty_one(box):
+    (box.c.home / "apps.json").write_text(json.dumps({"apps": [{"id": "photos"}]}))
+    assert ed.photos(box.c)["files"] == 5
+    box.c.runtipi_root = box.c.home / "elsewhere"
+    assert ed.photos(box.c)["readable"] is False
+
+
+def test_stopped_just_before_the_plug_was_pulled_stays_stopped(with_pin, monkeypatch):
+    box = with_pin
+
+    def put(src, to, tick):
+        box.ask(op="stop")
+        box.here = False
+        raise OSError(5, "Input/output error")
+    monkeypatch.setattr(ed, "_put", put)
+    start(box)
+    assert box.finish()["phase"] == "stopped"
+
+
+def test_a_copy_goes_on_only_once_the_volume_is_known_again(with_pin):
+    box = with_pin
+    drive, known = box.drives()[0], box.parts
+    ed._note(box.c, {"id": "j", "action": "copy", "photos": True, "phase": "waiting", "uuid": "AAAA-0001",
+                     "drive": {"id": drive["id"], "name": "x", "size": 1}})
+    box.parts = []
+    ed.check(box.c)
+    assert ed._worker is None and ed.job(box.c)["phase"] == "waiting"
+    box.parts = known
+    ed.check(box.c)
+    assert box.finish()["phase"] == "done"
+
+
+@pytest.mark.parametrize("hop,code", [("100.64.0.1", 403), ("", 403), ("100.64.0.9", 200)])
+def test_a_program_on_the_box_cannot_even_read(box, monkeypatch, hop, code):
+    from wam import cli, store_install
+    monkeypatch.setattr(store_install, "own_ips", lambda: {"100.64.0.1"})
+    said = []
+    handler = SimpleNamespace(headers={"X-Forwarded-For": hop}, cfg=box.c, path="/_external-drive?ticket=",
+                              _json=lambda status, doc: said.append((status, doc)))
+    cli.StoreHandler._external_drive(handler, "GET")
+    assert said[0][0] == code and ("drives" in said[0][1]) is (code == 200)
 
 
 def test_an_unreadable_library_is_never_an_empty_one(with_pin, monkeypatch):

@@ -23,8 +23,8 @@ on it, from a card in the chat. No terminal, and the agent never touches a disk.
 
 ## Drives that are refused
 
-Only USB drives are ever listed. `system` (WizardOS or swap is on it), `busy` (mounted outside a desktop's own
-`/media`, in a RAID, LVM or ZFS pool, or in use), `read_only`, `too_small`, `ambiguous` (no serial number, or two drives
+Only USB drives are ever listed. `system` (WizardOS or swap is on it), `busy` (mounted by anyone but a desktop's own
+automount, held by a container, in a RAID, LVM or ZFS pool, or in use), `read_only`, `too_small`, `ambiguous` (no serial number, or two drives
 look the same), `gone` and `changed` (another drive, or other content, than the owner saw). The root half checks all of
 it again, and the kernel's disk sequence number before each step that writes.
 

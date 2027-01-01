@@ -19,6 +19,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -32,7 +33,7 @@ LOCK = Path("/run/wizard-os/external-drive.lock")
 PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 COLUMNS = "NAME,KNAME,PATH,TYPE,SIZE,VENDOR,MODEL,SERIAL,WWN,TRAN,RO,FSTYPE,LABEL,UUID,PTUUID,MOUNTPOINTS"    # NAME makes it a tree
 MIN_BYTES = 128 * 1024 ** 2
-DESKTOP = ("/media/", "/run/media/")                        # where a desktop opens a drive by itself
+UTAB = Path("/run/mount/utab")                              # who mounted what; a desktop's own mounts say udisks
 POOLS = ("LVM2_member", "linux_raid_member", "zfs_member", "bcache", "drbd", "ceph_bluestore")
 MAC_READS = ("exfat", "vfat", "apfs", "hfsplus", "hfs")     # without extra software; NTFS is read-only there
 LOOK_AT = {"exfat": "ro", "vfat": "ro", "ext2": "ro", "ext3": "ro,noload", "ext4": "ro,noload", "ntfs": "ro",
@@ -79,10 +80,20 @@ def _digest(*parts) -> str:
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 
 
-def _state(nodes: list[dict]) -> str:
+def desktop_mounts(utab: Path = UTAB) -> set[str]:
+    """Where a desktop opened a drive by itself. Everything else somebody mounted on purpose, also under /media."""
+    try:
+        rows = [dict(f.partition("=")[::2] for f in line.split()) for line in utab.read_text().splitlines()]
+    except OSError:
+        return set()
+    return {re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), r.get("TARGET", "")) for r in rows
+            if "uhelper=udisks2" in r.get("OPTS", "").split(",")}
+
+
+def _state(nodes: list[dict], desktop: set[str]) -> str:
     """Why this drive can't be used, "" when it can."""
     mounts = [m for n in nodes for m in n.get("mountpoints") or [] if m]
-    outside = [m for m in mounts if m != str(MOUNT) and not m.startswith(DESKTOP)]
+    outside = [m for m in mounts if m != str(MOUNT) and m not in desktop]
     if any(m == "[SWAP]" or m == "/" or m.startswith(("/boot", "/usr", "/var", "/home", "/etc")) for m in outside):
         return "system"
     if outside or any(n.get("fstype") in POOLS or n["type"] not in ("disk", "part") for n in nodes):
@@ -92,7 +103,7 @@ def _state(nodes: list[dict]) -> str:
     return "" if int(nodes[0].get("size") or 0) >= MIN_BYTES else "too_small"
 
 
-def read_drives(lsblk=None, seq=_seq) -> list[dict]:
+def read_drives(lsblk=None, seq=_seq, desktop=desktop_mounts) -> list[dict]:
     """Every USB drive plugged in, with `refused` naming why one can't be used. Internal disks are never in the list."""
     doc = json.loads((lsblk or (lambda: run("lsblk", "-J", "-b", "-o", COLUMNS, timeout=20)))() or "{}")
     found: list[dict] = []
@@ -116,7 +127,7 @@ def read_drives(lsblk=None, seq=_seq) -> list[dict]:
         content = _digest(disk.get("ptuuid") or "", [[v["fstype"], v["uuid"], v["label"], v["size"]] for v in volumes])
         found.append({"id": ident, "name": name or "USB drive", "serial": serial, "size": size, "kname": disk["kname"],
                       "path": disk["path"], "plugged": plugged, "content": content, "volumes": volumes,
-                      "seal": _digest(ident, content, plugged), "refused": _state(nodes) or
+                      "seal": _digest(ident, content, plugged), "refused": _state(nodes, desktop()) or
                       ("ambiguous" if not (serial or wwn) or not plugged else "")})
     for d in found:
         if ids.count(d["id"]) > 1:
@@ -173,8 +184,28 @@ def look(ident: str, seal: str) -> dict:
     return {"volumes": out}
 
 
+def _kept_elsewhere(drive: dict, proc: Path = Path("/proc")) -> bool:
+    """Does a container hold one of its volumes? Closing ours would not close that one (no shared or master mark)."""
+    devices = set()
+    for v in drive["volumes"]:
+        at = os.stat(v["path"]).st_rdev
+        devices.add(f"{os.major(at)}:{os.minor(at)}")
+    for info in proc.glob("[0-9]*/mountinfo"):
+        try:
+            lines = info.read_text().splitlines()
+        except OSError:                      # it ended meanwhile
+            continue
+        for fields in (line.split() for line in lines):
+            marks = fields[6:fields.index("-")]
+            if fields[2] in devices and not any(m.startswith(("shared:", "master:")) for m in marks):
+                return True
+    return False
+
+
 def _let_go(drive: dict) -> None:
     """Close what a desktop opened by itself, and our own mount. A volume something still uses stays: busy."""
+    if _kept_elsewhere(drive):
+        raise Refused("busy")
     for v in drive["volumes"]:
         for m in v["mounts"]:
             try:
@@ -208,6 +239,7 @@ def erase(ident: str, seal: str) -> dict:
         os.close(os.open(disk, os.O_RDWR | os.O_EXCL))      # the kernel refuses this while anything uses the disk
     except OSError:
         raise Refused("busy") from None
+    run("udevadm", "settle", "--timeout=10", ok=False)      # closing it can make the system read the partitions again
     try:
         for v in reversed(drive["volumes"]):
             still()
