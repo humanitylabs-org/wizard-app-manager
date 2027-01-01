@@ -187,7 +187,11 @@ def user_config_dir(runtipi_root: Path, app_id: str, store: str = STORE) -> Path
     then made as root through the runtipi container and handed to wam's user, owner-only (Runtipi reads it as root).
     An existing folder is left as it is, unless wam can't write in it: a restore (also an update's rollback) puts it
     back as root's, and the app could then not be installed again (#1987)."""
-    d = Path(runtipi_root) / "user-config" / store / app_id
+    base = os.path.normpath(os.path.join(str(runtipi_root), "user-config", store))
+    full = os.path.normpath(os.path.join(base, app_id))
+    if not full.startswith(base + os.sep):   # an app id is one folder name, never a way out of the store's folder
+        raise RuntimeError(f"not an app id: {app_id}")
+    d = Path(full)
     if d.is_dir() and not d.is_symlink():
         if not os.access(d, os.W_OK):
             try:

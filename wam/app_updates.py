@@ -832,9 +832,12 @@ def open_restored_folders(c, urn: str) -> list[str]:
                       file=sys.stderr)
         except Exception:  # noqa: BLE001 - best effort: the App Manager also copes with an unreadable app
             continue
-    if (Path(c.runtipi_root) / "user-config" / store / app_id).is_dir():
-        from .gateway_keys import user_config_dir
-        user_config_dir(Path(c.runtipi_root), app_id, store)   # its settings are wam's to write again (#1987)
+    try:   # its settings are wam's to write again (#1987)
+        if (Path(c.runtipi_root) / "user-config" / store / app_id).is_dir():
+            from .gateway_keys import user_config_dir
+            user_config_dir(Path(c.runtipi_root), app_id, store)
+    except Exception as e:  # noqa: BLE001 - best effort too; the app runs, and its next install tries again
+        print(f"note: {app_id}'s settings folder was not checked after the restore: {str(e)[:160]}", file=sys.stderr)
     return fixed
 
 
