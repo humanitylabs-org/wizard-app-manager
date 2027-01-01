@@ -749,7 +749,7 @@ def migrate(c=None, old: str = "", new: str | None = None, *, dry_run: bool = Fa
 
 
 def _migrate(c, old, new, *, dry_run, settle, probe_seconds, backup_root, repo=None, staging=False):
-    from . import cli, network
+    from . import cli, network, recipe_dir
     store = cli.STORE
     rt = c.runtipi()
     if not ID.fullmatch(old or ""):
@@ -962,8 +962,9 @@ def _migrate(c, old, new, *, dry_run, settle, probe_seconds, backup_root, repo=N
         base = {k: v for k, v in saved.items() if k != "port"}
         if old_port:
             base["port"] = int(old_port)
-        res = cli.install(c, new, {k: str(v) for k, v in saved.items() if k.isupper() and v is not None},
-                          _record=rec, _form_base=base)
+        with recipe_dir.held(c.home, Path(c.runtipi_root) / "repos" / cli.STORE / "apps" / new):   # #2013
+            res = cli.install(c, new, {k: str(v) for k, v in saved.items() if k.isupper() and v is not None},
+                              _record=rec, _form_base=base)
         log(f"new app installed ({res.get('status')})")
         _record_source(c, new, rec)
         if res.get("status") == "running" and old_status == "stopped":

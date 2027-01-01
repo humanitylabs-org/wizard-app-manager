@@ -6,6 +6,7 @@ lifecycle calls stubbed.
 import json
 import shutil
 import subprocess
+import time
 
 import pytest
 import yaml
@@ -191,3 +192,33 @@ def test_a_store_recipe_comes_back_when_the_build_does_not_install(box, monkeypa
     assert [p.name for p in recipe.iterdir()] == ["config.json"]
     assert json.loads((recipe / "config.json").read_text())["tipi_version"] == 7
     shutil.rmtree(recipe)
+
+
+@pytest.mark.parametrize("operation", ["install", "update"])
+def test_a_build_keeps_its_recipe_across_a_store_refresh(box, monkeypatch, operation):  # noqa: F811
+    """#2013: stock Runtipi puts the store's recipe of the same id back while the build installs or updates."""
+    from wam import stock_runtipi
+    monkeypatch.setattr(stock_runtipi, "on", lambda home=None: True)
+    monkeypatch.setattr(recipe_dir, "HOLD_SECONDS", 0.02)
+    recipe = box.root / "repos/wizardapps/apps/galaxy-calc"
+    head = box.root / "repos/wizardapps/.git/HEAD"
+    head.parent.mkdir(parents=True)
+    head.write_text("ref: refs/heads/stock\n")
+    if operation == "update":
+        ss.execute(box.c, "galaxy-calc", ss.resolve(box.c, "galaxy-calc", _sel(box)))
+        (box.src / "web/styles.css").write_text("/* v2 */\n")
+    name = "install" if operation == "install" else "app_update"
+    lands = getattr(cli, name)
+
+    def refreshed(*a, **k):
+        mine = (recipe / "config.json").read_text()
+        (recipe / "config.json").write_text('{"id": "galaxy-calc", "tipi_version": 7}')
+        for _ in range(500):
+            if (recipe / "config.json").is_file() and (recipe / "config.json").read_text() == mine:
+                break
+            time.sleep(0.02)
+        return lands(*a, **k)
+    monkeypatch.setattr(cli, name, refreshed)
+    ss.execute(box.c, "galaxy-calc", ss.resolve(box.c, "galaxy-calc", _sel(box, operation)))
+    live = json.loads((box.root / "apps/wizardapps/galaxy-calc/config.json").read_text())
+    assert live["name"] == "Galaxy Calc" and live["tipi_version"] != 7

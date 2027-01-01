@@ -290,6 +290,23 @@ def test_migrate_moves_everything_then_retires_the_old_app(box):
     assert (Path(res["backup"]) / "grants.bak").is_file() and (Path(res["backup"]) / "routes.bak").is_file()
 
 
+def test_migrate_holds_the_new_recipe_until_the_install_is_done(box, monkeypatch):
+    """#2013: stock Runtipi's store refresh must not swap it while the new app installs."""
+    import contextlib
+    from wam import cli, recipe_dir
+    c, log, install = box[0], [], cli.install
+
+    @contextlib.contextmanager
+    def held(home, dst):
+        log.append(("held", home, dst))
+        yield
+        log.append("let go")
+    monkeypatch.setattr(recipe_dir, "held", held)
+    monkeypatch.setattr(cli, "install", lambda *a, **k: (log.append("install"), install(*a, **k))[1])
+    assert ar.migrate(c, "cinequeue", "movies", settle=0, probe_seconds=0).get("renamed") is True
+    assert log == [("held", c.home, c.runtipi_root / "repos/wizardapps/apps/movies"), "install", "let go"]
+
+
 def test_migrate_rolls_back_when_the_new_app_does_not_answer(box, monkeypatch):
     from wam import app_updates
     c, rt, fs, installs = box

@@ -7,6 +7,8 @@ folder goes in through the runtipi container, swapped into place in one step.
 """
 from __future__ import annotations
 
+import contextlib
+import filecmp
 import io
 import os
 import re
@@ -15,6 +17,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 from pathlib import Path
 
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]*")
@@ -121,14 +124,72 @@ def forget(copy: Path | None) -> None:
         shutil.rmtree(copy, ignore_errors=True)
 
 
+def same_files(a: Path, b: Path) -> bool:
+    def files(d: Path) -> list[str]:
+        return sorted(str(p.relative_to(d)) for p in d.rglob("*") if not p.is_dir())
+    names = files(a)
+    return names == files(b) and not any(filecmp.cmpfiles(a, b, names, shallow=False)[1:])
+
+
+def _lay(dst: Path, copy: Path) -> None:
+    tmp = staging(dst)
+    try:
+        shutil.copytree(copy / "recipe", tmp, symlinks=True)
+        replace(tmp, dst)
+    finally:
+        discard(tmp, dst)
+
+
+HOLD_SECONDS = 0.25
+
+
+@contextlib.contextmanager
+def held(home: Path | None, dst: Path):
+    """Keep the recipe now in `dst` there while Runtipi installs or updates from it (#2013).
+
+    Stock Runtipi downloads its store again every 15 minutes (and on any pull) and puts the store's own, maybe older,
+    recipe back. It reads this folder when the app's own install starts, minutes after the release was written here if
+    dependencies go first, and an update reads it a second time after its backup. So look all the way through, and
+    compare every file: a download replaces them one by one. The App Manager respects the pin: nothing to hold there."""
+    from . import stock_runtipi
+    copy = keep(dst) if stock_runtipi.on(home) else None
+    if copy is None:
+        yield
+        return
+    done, told = threading.Event(), set()
+
+    def tell(line: str) -> None:
+        if line not in told:
+            told.add(line)
+            print(line, file=sys.stderr, flush=True)
+
+    def watch() -> None:
+        while not done.wait(HOLD_SECONDS):
+            try:
+                # Without its git folder the store is being downloaded anew: a folder made now would stop that.
+                if same_files(copy / "recipe", dst) or not (dst.parents[1] / ".git" / "HEAD").is_file() \
+                        or not dst.parent.is_dir():
+                    continue
+                _lay(dst, copy)
+                tell(f"{dst.name}: Runtipi refreshed its store meanwhile; the chosen release's recipe is back in place")
+            except (OSError, RuntimeError, subprocess.SubprocessError) as e:   # files come and go: look again
+                tell(f"note: {dst.name}'s recipe not checked against the store's refresh ({str(e)[:160]})")
+    t = threading.Thread(target=watch, name=f"hold-{dst.name}", daemon=True)
+    t.start()
+    try:
+        yield
+    finally:
+        done.set()
+        t.join()
+        forget(copy)
+
+
 def put_back(dst: Path, copy: Path | None) -> None:
     """Make the folder what it was at `keep`, best effort; the copy is gone afterwards."""
     if copy is None:
         return
     try:
-        tmp = staging(dst)
-        shutil.copytree(copy / "recipe", tmp, symlinks=True)
-        replace(tmp, dst)
+        _lay(dst, copy)
     except (OSError, RuntimeError, subprocess.SubprocessError) as e:
         print(f"WARNING: {dst.name}'s recipe could not be put back: {str(e)[:160]}", file=sys.stderr)
     finally:
