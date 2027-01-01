@@ -210,3 +210,18 @@ def test_finding_the_service_and_reading_pages_share_one_timeout(bare_box, servi
     monkeypatch.setattr(fs, "_looks_like_service", lambda origin, timeout=2: seen.setdefault("probe", timeout) or True)
     p = fs._pages(bare_box, 2)
     assert seen["probe"] == 2 and abs(p.timeout - 0.5) < 1e-6
+
+
+def test_agent_access_and_restarts_send_the_owner_proof_too(bare_box, service, monkeypatch):
+    """wizard-agent-service#1083: every owner route answers 401 to a caller without a key, `wam`'s own calls included."""
+    from wam import agent_access, graceful_restart
+    _private(bare_box / fs.OWNER_PROOF_FILE, PROOF)
+    monkeypatch.setattr(FakeService, "do_GET", lambda self: self._send(200, {"agents": []}) if self._owner()
+                        else self._send(401, {"error": "owner_required"}))
+    origin = f"http://127.0.0.1:{service}"
+    assert agent_access._req(origin, "GET", "/wizard/v1/agents") == {"agents": []}
+    assert graceful_restart.http("GET", origin + graceful_restart.ROUTE) == (200, {"agents": []})
+    (bare_box / fs.OWNER_PROOF_FILE).unlink()
+    with pytest.raises(agent_access.AccessError, match="owner_required"):
+        agent_access._req(origin, "GET", "/wizard/v1/agents")
+    assert graceful_restart.http("GET", origin + graceful_restart.ROUTE)[0] == 401
