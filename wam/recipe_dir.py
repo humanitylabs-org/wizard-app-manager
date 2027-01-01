@@ -85,7 +85,8 @@ def remove(dst: Path) -> None:
         shutil.rmtree(dst, ignore_errors=True)
         return
     from .app_rename import _sh
-    _sh('rm -rf "$1"', _inside(dst))
+    if _sh('rm -rf "$1"', _inside(dst)).returncode:
+        print(f"WARNING: {dst.name}'s recipe could not be removed from the store folder", file=sys.stderr)
 
 
 def write_file(dst: Path, name: str, text: str) -> None:

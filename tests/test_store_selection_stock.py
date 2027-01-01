@@ -88,6 +88,7 @@ def _run(b, operation, source="standard"):
         b.installed.add("demo")
         b.live.mkdir(parents=True)
         (b.live / ".wizard-source").write_text(json.dumps({"repo": REPO, "source": source}))
+        (b.live / ".wizard-commit").write_text(OLD)
     return ss.execute(b.c, "demo", {"source": source, "repo": REPO, "commit": NEW, "operation": operation, "entry": {}})
 
 
@@ -167,6 +168,21 @@ def test_an_update_that_did_not_happen_leaves_the_store_folder_as_it_was(box, mo
         with pytest.raises(SystemExit):
             _run(box, "update")
     assert _files(box.store) == before
+
+
+@pytest.mark.parametrize("pinned,stays", [("d" * 40, False), (OLD, True)])
+def test_a_failed_update_keeps_only_a_pin_to_what_runs(box, monkeypatch, pinned, stays):
+    """A pin to another commit is what an earlier failed try left: it would hold back every later release."""
+    before = _files(box.store)
+    pin = json.dumps({"repo": REPO, "commit": pinned})
+    recipe_dir.write_file(box.store, PIN, pin)
+
+    def fail(*a, **k):
+        raise SystemExit("needs an API key")
+    monkeypatch.setattr(cli, "app_update", fail)
+    with pytest.raises(SystemExit):
+        _run(box, "update")
+    assert _files(box.store) == {**before, **({PIN: pin} if stays else {})}
 
 
 def test_an_update_that_landed_but_reports_an_error_keeps_its_recipe(box, monkeypatch):

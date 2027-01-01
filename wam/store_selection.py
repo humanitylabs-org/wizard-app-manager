@@ -100,19 +100,28 @@ def _pin(folder, pin):
     recipe_dir.write_file(folder, f.name, json.dumps(pin) + '\n')
 
 
+def _pinned(folder):
+    try:
+        return json.loads((folder / '.wizard-selection').read_text()).get('commit')
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 def _undo(c, folder, before, selection):
     """After an install or update that did not happen (#1987). The release must not stay pinned: every later Get would
     replay it, even after the publisher ships a fix. On stock Runtipi the recipe goes back to `before` too: nothing
     else refreshes that folder there (the App Manager fetches its own again). Never hides the error that led here."""
     from . import host_access_gate, stock_runtipi
 
-    def holds(d):
+    def commit(d):
         try:
-            return (d / '.wizard-commit').read_text().strip() == selection['commit']
+            return (d / '.wizard-commit').read_text().strip()
         except OSError:
-            return False
-    ours = holds(folder)   # else Runtipi refreshed its store meanwhile: that recipe stays
-    if selection['operation'] != 'install' and holds(c.runtipi_root / 'apps' / folder.parts[-3] / folder.name):
+            return None
+    live = c.runtipi_root / 'apps' / folder.parts[-3] / folder.name
+    runs = None if selection['operation'] == 'install' else commit(live)
+    ours = commit(folder) == selection['commit']   # else Runtipi refreshed its store meanwhile: that recipe stays
+    if runs == selection['commit']:
         ours = False   # the error came after the new version landed and it still runs: never offer the older recipe
     # With owner grants on, the owner allows host access for exactly the recipe lying here: it waits for the next try.
     restore = stock_runtipi.on(c.home) and ours and not host_access_gate.enabled(c.home)
@@ -121,7 +130,10 @@ def _undo(c, folder, before, selection):
             recipe_dir.remove(folder)
         elif restore:
             recipe_dir.put_back(folder, before)
-        if selection['operation'] == 'install' or (selection['source'] == 'standard' and not restore):
+        # Put back with the recipe, a pin may stay only when it names what runs (a test build the owner pinned): one an
+        # earlier failed try left would hold back every later release.
+        if selection['operation'] == 'install' or (
+                selection['source'] == 'standard' and not (restore and runs and _pinned(folder) == runs)):
             recipe_dir.drop_file(folder, '.wizard-selection')
     except (OSError, RuntimeError, subprocess.SubprocessError) as e:
         print(f"WARNING: the Store folder {folder} could not be put back: {str(e)[:160]}", file=sys.stderr)
