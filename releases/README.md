@@ -6567,3 +6567,9 @@ Channel: on latest only.
 
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1994 (release train). `releases/stable` → 0.3.1027; `promotions/0.3.1027.json` sha256 `63c838e6403a9bce72901c8695deda9747aa009fa4ec3e2e0e4439f454328a44`.
 Fast-tracked as **feature** after 0h 32m on For testers (2027-01-01T05:57:55Z → 2027-01-01T06:30:42Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1027.json`. Installed upgrade 0.3.1026 → 0.3.1027 passed: wizard-os docs/acceptance/promote-0.3.1027.md.
+
+## 0.3.1028 provenance
+
+Canonical: wizard-os releases/0.3.1028.json (release train). SHA256: `39d7c26bda012854d49f9b28a8c66c9fcee66d14871df184094f77b0e5decc21`.
+Latest 0.3.1027 with Wizard UX 2da36be2 -> 1e4eef4a, Agent Service 0aa4fe63 -> 698f3970. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3426 Recommended fix: the Sending pill keeps a clear gap above the Inbox / Sent bar on the desk. Stable stays 0.3.1027 until the installed upgrade test passes.
+Channel: on latest only.
