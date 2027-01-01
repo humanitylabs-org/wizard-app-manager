@@ -120,7 +120,10 @@ def check_request(headers, owner: str, origins: set[str], ips: set[str] | None =
         return "only the box owner can install from the Store"
     if from_box(headers, own_ips() if ips is None else ips):
         return FROM_BOX
-    if (headers.get("Origin") or "") not in origins:
+    origin = headers.get("Origin") or ""
+    if origin.startswith("https://"):
+        origin = origin.removesuffix(":443")   # the same origin spelled out; browsers leave it off (WAM#1923)
+    if origin not in origins:
         return "wrong origin"
     if headers.get("X-Wizard-Store") != "1" or "application/json" not in (headers.get("Content-Type") or ""):
         return "bad request"
@@ -129,11 +132,12 @@ def check_request(headers, owner: str, origins: set[str], ips: set[str] | None =
 
 def served_origins(host: str) -> set[str]:
     """Only owner-configured Serve mounts to this listener, not arbitrary browser ports."""
+    from .root_origin import browser_origin
     try:
         r = subprocess.run(tailscale_cmd('serve', 'status', '--json') or ['tailscale', 'serve', 'status', '--json'],
                            capture_output=True, text=True, timeout=15)
         web = json.loads(r.stdout).get('Web', {})
-        return {f'https://{authority}' for authority, site in web.items()
+        return {browser_origin(authority) for authority, site in web.items()
                 if authority.rsplit(':', 1)[0] == host
                 and site.get('Handlers', {}).get(PREFIX, {}).get('Proxy') == f'http://127.0.0.1:{PORT}'}
     except (OSError, ValueError, subprocess.TimeoutExpired):
@@ -315,12 +319,13 @@ def gateway_proof_ok(headers, home) -> bool:
 
 def gateway_origins(home) -> set[str]:
     """The Wizard's own browser origin(s): settings `network.base_url` and its aliases. Nothing else is ever allowed."""
+    from .root_origin import browser_origin
     try:
         net = (json.loads((Path(home) / "settings.json").read_text()).get("network") or {})
     except (OSError, ValueError, AttributeError):
         return set()
     urls = [net.get("base_url"), *(net.get("aliases") or [])]
-    return {u.rstrip("/") for u in urls if isinstance(u, str) and re.fullmatch(r"https://[A-Za-z0-9.-]+(:\d{1,5})?/?", u)}
+    return {browser_origin(u) for u in urls if isinstance(u, str) and re.fullmatch(r"https://[A-Za-z0-9.-]+(:\d{1,5})?/?", u)}
 
 
 def peer_uid(peer_port: int, local_port: int = PORT) -> int | None:

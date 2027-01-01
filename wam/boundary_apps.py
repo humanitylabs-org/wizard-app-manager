@@ -66,8 +66,10 @@ def same_origin(app_id: str, url, repo, shell_origins=()) -> bool:
     home, want = SAME_ORIGIN.get(app_id, (None, None)) if isinstance(app_id, str) else (None, None)
     if not home or repo != want or not isinstance(url, str) or not url:
         return False
+    from .root_origin import browser_origin
     u = urlsplit(url)
-    if u.netloc and f"{u.scheme}://{u.netloc}".lower() not in {str(o).rstrip("/").lower() for o in shell_origins}:
+    if u.netloc and browser_origin(f"{u.scheme}://{u.netloc}".lower()) not in {
+            browser_origin(str(o).lower()) for o in shell_origins}:
         return False
     return (u.scheme in ("", "http", "https")) and u.path.startswith(home) and "//" not in u.path and ".." not in u.path
 
