@@ -1,14 +1,18 @@
 """#1987: on stock Runtipi `repos/wizardapps` is root's. A Store install, Update and a failed one must work there, and a
 failed one must leave the store's own recipe as it was. The store folder here really is read-only for this user; only
 the stand-in for the runtipi container (`app_rename._sh`) may write in it."""
+import http.server
 import json
 import os
 import subprocess
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
 
-from wam import app_rename, app_updates as au, cli, private, recipe_dir, registry, store_selection as ss
+from wam import app_rename, app_updates as au, cli, private, recipe_dir, registry, runtipi, store_selection as ss
+from wam.runtipi import RuntipiError
 
 NEW, OLD = "a" * 40, "c" * 40
 REPO = "org/demo"
@@ -216,3 +220,67 @@ def test_on_the_app_manager_a_failed_install_only_drops_the_pin(box, monkeypatch
         _run(box, "install")
     assert (box.store / ".wizard-commit").read_text() == NEW and not (box.store / PIN).exists()
     assert box.asked == []
+
+
+@pytest.mark.parametrize("source,pinned", [("standard", False), ("link", True)])
+def test_a_failed_install_keeps_its_own_error_when_runtipi_does_not_answer(box, monkeypatch, capsys, source, pinned):
+    """A link pin stays: the app may be installed, and only the pin holds it to the version the owner chose."""
+    def install(*a, **k):
+        monkeypatch.setattr(cli, "installed_ids", lambda rt: (_ for _ in ()).throw(RuntipiError("-> 429")))
+        raise RuntimeError("no such image")
+    monkeypatch.setattr(cli, "install", install)
+    with pytest.raises(RuntimeError, match="no such image"):
+        _run(box, "install", source)
+    assert (box.store / PIN).exists() is pinned and "did not say whether demo is installed" in capsys.readouterr().err
+
+
+def test_a_failed_update_drops_its_pin_when_the_registry_cannot_be_written(box, monkeypatch):
+    before = _files(box.store)
+    monkeypatch.setattr(cli, "app_update", lambda *a, **k: {"error": "keeps crashing; kept 0.3.1"})
+    monkeypatch.setattr(cli, "write_registry", lambda c: (_ for _ in ()).throw(RuntipiError("down")))
+    with pytest.raises(RuntipiError):
+        _run(box, "update")
+    assert _files(box.store) == before
+
+
+@pytest.fixture
+def throttled(monkeypatch):
+    """A real server that answers 429 `left` times, then 200; the clock only moves when wam sleeps."""
+    t = SimpleNamespace(left=0, seen=[], slept=[], now=0.0)
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            t.seen.append(self.rfile.read(int(self.headers["Content-Length"])))
+            t.left -= 1
+            self.send_response(429 if t.left >= 0 else 200)
+            if t.left >= 0:
+                self.send_header("Retry-After", "20")
+            self.end_headers()
+            self.wfile.write(b'{"ok": true}')
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def sleep(s):
+        t.slept.append(s)
+        t.now += s
+    monkeypatch.setattr(runtipi, "time", SimpleNamespace(time=time.time, sleep=sleep, monotonic=lambda: t.now))
+    t.rt = runtipi.Runtipi(f"http://127.0.0.1:{srv.server_port}", "secret")
+    yield t
+    srv.shutdown()
+    srv.server_close()
+
+
+def test_too_many_requests_is_waited_out(throttled):
+    throttled.left = 2
+    assert throttled.rt.req("POST", "/x", {"a": 1}) == {"ok": True}
+    assert throttled.slept == [20, 20] and throttled.seen == [b'{"a": 1}'] * 3
+
+
+def test_too_many_requests_for_over_a_minute_is_an_error(throttled):
+    throttled.left = 99
+    with pytest.raises(RuntipiError, match="-> 429:"):
+        throttled.rt.req("POST", "/x", {"a": 1})
+    assert sum(throttled.slept) == runtipi.THROTTLE_WAIT
