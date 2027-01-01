@@ -6601,3 +6601,8 @@ Channel: on latest only.
 Canonical: wizard-os releases/0.3.1031.json (release train). SHA256: `f10826a523c68c76b5a027e23b4b8a261f61bd7d25f30288469085e2908b1cfe`.
 Latest 0.3.1030 with Wizard UX c5b8b3ee -> 0a0ccd1d, Agent Service 5b17b389 -> 8950edfd. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3427 Recommended fix: a message held while WizardOS updates says it waits for the update, not "; humanitylabs-org/wizard-agent-service#1080 Recommended fix: box_logs keeps progress lines and survives one unreadable container; humanitylabs-org/wizard-app-manager#1970 Recommended fix: an external drive job tells every ending and waits for a late partition. Stable stays 0.3.1029 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.1031
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2003 (release train). `releases/stable` → 0.3.1031; `promotions/0.3.1031.json` sha256 `3b65fd461f0b7da9a38d38971db646a73adaa774b4c91690c4f48f590dfd55be`.
+Fast-tracked as **feature** after 0h 42m on For testers (2027-01-01T09:04:14Z → 2027-01-01T09:46:23Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1031.json`. Installed upgrade 0.3.1029 → 0.3.1031 passed: wizard-os docs/acceptance/promote-0.3.1031.md.
