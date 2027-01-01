@@ -9,9 +9,12 @@ there. Every WizardOS update and the nightly maintenance run `step`, which goes 
 3. delete  KEEP_DAYS after the owner was told.
 
 Only a home that `wam backup move-agent` copied into the container agent, and whose move was activated (the owner said
-the old Hermes is off), is ever touched. Stages 2 and 3 both need that nothing still uses the folder (`users`) and that
-nothing was added to it since the switch (`added_since`); otherwise it stays, and `wam doctor` says why. When the move
-was undone, or the box runs alongside again, a folder that was set aside goes back to its place.
+the old Hermes is off), is ever touched. Otherwise it stays, and `wam doctor` says why:
+- stages 2 and 3 both need that nothing still uses the folder (`users`);
+- it is not set aside when something was added to it after the activation: the owner still works with it;
+- it is never deleted by itself when it holds something from after the copy, which the container agent does not have.
+  The owner is told what, and `wam host-leftovers --delete` is his yes.
+When the move was undone, or the box runs alongside again, a folder that was set aside goes back to its place.
 
 `wam host-leftovers --keep` keeps it for good, `--put-back` also returns it. State: ~/.wizard-os/host-leftovers.json.
 The hand-made host files of the same era are in wam/host_files.py.
@@ -85,8 +88,8 @@ def _journal(home, stamp) -> dict:
 
 
 def the_move(home) -> dict | None:
-    """{stamp, hermes_home, activated_at} of the newest activated `move-agent` on this box. An import is not enough:
-    its backup may come from another machine, whose Hermes is not the one found here."""
+    """{stamp, hermes_home, copied_at, activated_at} of the newest activated `move-agent` on this box. An import is not
+    enough: its backup may come from another machine, whose Hermes is not the one found here."""
     from .backup.move_agent import KIND
     found = None
     for p in sorted((Path(home) / "restores").glob("*/journal.json")):
@@ -94,7 +97,10 @@ def the_move(home) -> dict | None:
         src = ((j.get("manifest") or {}).get("source") or {}).get("hermes_home")
         if j.get("kind") == KIND and j.get("status") == "restored" and j.get("activated_at") and src:
             if not found or j["activated_at"] > found["activated_at"]:
-                found = {"stamp": p.parent.name, "hermes_home": str(src), "activated_at": int(j["activated_at"])}
+                # `seconds` counts from before the copy to after `started_at`: this is never later than the copy
+                copied = j["started_at"] - (j.get("receipt") or {}).get("seconds", DAY)
+                found = {"stamp": p.parent.name, "hermes_home": str(src), "copied_at": copied,
+                         "activated_at": int(j["activated_at"])}
     return found
 
 
@@ -279,15 +285,12 @@ def added_since(path: Path, since: float) -> str | None:
     return None
 
 
-def _may_go(c, path: Path, since: float) -> None:
+def _unused(c, path: Path) -> None:
     if path.is_symlink() or not path.is_dir():
         raise Stays(f"{path} is not a plain folder")
     used = users(c, path)
     if used:
         raise Stays("still used by " + ", ".join(used[:4]) + (f" and {len(used) - 4} more" if len(used) > 4 else ""))
-    new = added_since(path, since)
-    if new:
-        raise Stays(f"something was added to it after the switch, which your Wizard's agent does not have: {new}")
 
 
 # ---------------------------------------------------------------- the stages
@@ -375,11 +378,16 @@ def _tell(c, st: dict, now: float) -> None:
     from .cli import registry_apps
     h = st["hermes"]
     gone = now + KEEP_DAYS * DAY
+    only = h.get("only_here")
+    then = (f"It also holds something from after that copy, which your Wizard's agent does not have: {only}. So it is "
+            "not deleted by itself. When you don't need it, run `wam host-leftovers --delete` in a terminal on this "
+            "computer." if only else
+            f"It will be deleted on {_date(gone)} to free the space. To keep it, run `wam host-leftovers --keep` in a "
+            "terminal on this computer before then.")
     told = _notify(c, "Your old Hermes was set aside",
                    f"Your Wizard has its own agent now, so the old Hermes on this computer was moved to {h['aside']} "
                    f"({h['bytes'] / 1e9:.1f} GB). Its chats, memory and schedules were copied to your Wizard's agent "
-                   f"when you switched. It will be deleted on {_date(gone)} to free the space. To keep it, run "
-                   "`wam host-leftovers --keep` in a terminal on this computer before then.", required=True)
+                   f"when you switched. {then}", required=True)
     if told or "notifications" not in registry_apps(c):
         h["delete_after"] = int(gone)
         save(c.home, st)
@@ -432,7 +440,7 @@ def _advance(c, rt, st: dict, now: float) -> None:
             return
         if h.get("move") != move["stamp"]:
             h = st["hermes"] = {"move": move["stamp"], "path": move["hermes_home"], "stage": "wait",
-                                "healthy_since": None}
+                                "healthy_since": None, "keep": bool(h.get("keep"))}
         if not os.path.lexists(h["path"]):
             st.pop("hermes")
             save(c.home, st)
@@ -452,9 +460,12 @@ def _advance(c, rt, st: dict, now: float) -> None:
     if now < h["healthy_since"] + HEALTHY_DAYS * DAY:
         raise Stays(f"it is set aside once your Wizard's agent has run well until "
                     f"{_date(h['healthy_since'] + HEALTHY_DAYS * DAY)}")
-    since = move["activated_at"] + GRACE
     if h["stage"] == "wait":
-        _may_go(c, Path(h["path"]), since)
+        _unused(c, Path(h["path"]))
+        new = added_since(Path(h["path"]), move["activated_at"] + GRACE)
+        if new:
+            raise Stays(f"something was added to it after the switch: {new}")
+        h["only_here"] = added_since(Path(h["path"]), move["copied_at"])
         _set_aside(c, st, now)
     if not h.get("delete_after"):
         _tell(c, st, now)
@@ -462,13 +473,20 @@ def _advance(c, rt, st: dict, now: float) -> None:
         return
     if (Path(h["path"]) / "config.yaml").exists():
         raise Stays(f"a Hermes is in {h['path']} again")
-    _may_go(c, Path(h["aside"]), since)
+    _unused(c, Path(h["aside"]))
+    if not h.get("delete_ok"):
+        h["only_here"] = added_since(Path(h["aside"]), move["copied_at"])
+        if h["only_here"]:
+            raise Stays(f"your Wizard's agent does not have everything in it: {h['only_here']}; "
+                        "`wam host-leftovers --delete` deletes it anyway")
     _delete(c, st, now)
 
 
 def step(c, rt, now: float | None = None) -> dict | None:
     """Every update and every night. Never raises. None: this box never made the switch."""
     from . import host_files, restore_lock
+    if not getattr(c, "home", None):
+        return None
     st = load(c.home)
     if not st and not switched(c.home):
         return None
@@ -502,6 +520,19 @@ def back_for_alongside(c) -> None:
                 _put_back(c, st)
 
 
+def delete_now(c, rt, now: float | None = None) -> dict | None:
+    """The owner's yes (`--delete`): an old home that was set aside goes at once. What uses it still stops this."""
+    with _only_one(c.home) as mine:
+        st = load(c.home)
+        h = st.get("hermes") or {}
+        if not mine or h.get("stage") != "aside":
+            raise SystemExit("no old host Hermes is set aside here" if mine else
+                             "an update is looking at it right now: try again in a few minutes")
+        h.update(delete_ok=True, delete_after=1, keep=False)
+        save(c.home, st)
+    return step(c, rt, now)
+
+
 def choose(c, put_back: bool) -> dict:
     """The owner keeps the old home (`--keep`), or also wants it back in its place (`--put-back`)."""
     with _only_one(c.home) as mine:
@@ -531,8 +562,9 @@ def _hermes_line(h: dict) -> str | None:
     why = f" ({h['why']})" if h.get("why") else ""
     if h.get("stage") in ("aside", "deleting"):
         when = "kept, as you chose" if h.get("keep") else \
+            f"kept because only it has {h['only_here']} (`wam host-leftovers --delete`)" if h.get("only_here") else \
             f"deleted after {_date(h['delete_after'])}" if h.get("delete_after") else "kept until you are told about it"
-        return f"old Hermes set aside at {h['aside']}, {when}{why}"
+        return f"old Hermes set aside at {h['aside']}, {when}{'' if h.get('only_here') else why}"
     if h.get("stage") in ("wait", "moving"):
         return f"old Hermes still at {h['path']}" + (", kept as you chose" if h.get("keep") else why)
     return None

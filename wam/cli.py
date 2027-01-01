@@ -51,8 +51,8 @@ Wizard additions:
                                 run next to this box's existing Hermes: it fills the agent spot (never migrated).
                                 --share-history lets the shell read the Hermes home (titles, archive; exposes credentials)
                                 --share-sessions shares only state.db read-only (helper status, titles, archive; no credentials)
-  wam host-leftovers [--status|--keep|--put-back]  after --off: sets the old host Hermes aside, later deletes it, and
-                                puts released host files back (docs/alongside-to-standard.md; every update runs it)
+  wam host-leftovers [--status|--keep|--put-back|--delete]  after --off: sets the old host Hermes aside, later
+                                deletes it, and puts released host files back (docs/alongside-to-standard.md; every update runs it)
   wam serve                     HTTP API on 127.0.0.1:7790 (changes need the token in ~/.wizard-os/api-token);
                                 the Connections view at /views/ (the other App Manager views run on the shell)
   wam backup export|verify|import|undo|activate|key|schedule|run|status
@@ -4510,6 +4510,7 @@ def main(argv: list[str] | None = None) -> int:
                                                "put released host files back (#1920; every update runs it)")
     hl.add_argument("--status", action="store_true", help="only say what is left")
     hl.add_argument("--keep", action="store_true", help="never delete the old host Hermes")
+    hl.add_argument("--delete", action="store_true", help="delete it now, once it is set aside")
     hl.add_argument("--put-back", action="store_true", help="return it to its place, and keep it")
     ho = sub.add_parser("hand-overrides", help="retire hand-written app overrides, list the ones that stay (#1582, #1919)")
     ho.add_argument("--dry-run", action="store_true")
@@ -4849,6 +4850,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(hand_overrides_step(c, c.runtipi(), dry_run=args.dry_run), indent=2))
         elif args.cmd == "host-leftovers":
             res = host_leftovers.choose(c, args.put_back) if args.keep or args.put_back \
+                else host_leftovers.delete_now(c, c.runtipi()) if args.delete \
                 else host_leftovers.describe(c.home) if args.status else host_leftovers.step(c, c.runtipi())
             print(json.dumps(res or {"left": []}, indent=2))
         elif args.cmd == "shell-split":

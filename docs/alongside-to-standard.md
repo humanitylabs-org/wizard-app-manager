@@ -63,10 +63,12 @@ Only a box that made this switch is touched.
 
 - **The old Hermes home.** Once the main agent was seen healthy for 3 days, the folder is renamed to
   `~/.hermes.wizardos-old-<stamp>`, together with the `hermes` commands in `~/.local/bin`. You get a notification with
-  the date it will be deleted: 14 days after that notification. This happens only after `move-agent` and `activate`, and
-  it stays when anything still uses it (a program, service, cron job, container, app setting, link or mount) or when a
-  chat or file was added to it after the switch. `wam host-leftovers --keep` keeps it, `--put-back` also returns it. It
-  returns by itself when the move is undone or the box runs alongside again.
+  the date it will be deleted: 14 days after that notification. This happens only after `move-agent` and `activate`. It
+  stays in its place when anything still uses it (a program, service, cron job, container, app setting, link or mount)
+  or when something was added to it after `activate`. It is never deleted by itself when it holds a chat or file from
+  after the copy, which the main agent does not have: the notification names it, and `wam host-leftovers --delete` is
+  your yes. `--keep` keeps it, `--put-back` also returns it. It returns by itself when the move is undone or the box runs
+  alongside again.
 - **The Backup app's host helper** (`~/.local/share/wizard-backup-bridge`) gets the files of the installed Backup release.
 - **Drop-ins** of WizardOS's own services (`~/.config/systemd/user/wizard-*.d/`) are taken out.
 - **Other services** on the host are only listed.

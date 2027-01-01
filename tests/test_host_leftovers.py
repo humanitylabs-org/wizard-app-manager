@@ -46,9 +46,9 @@ def box(tmp_path, monkeypatch):
     (old / "hermes-agent/hermes").write_text("code\n")
     with sqlite3.connect(old / "state.db") as db:
         db.execute("create table messages (timestamp real)")
-        db.execute("insert into messages values (?)", (T0 - 50,))
+        db.execute("insert into messages values (?)", (T0 - 1000,))
     for p in old.rglob("*"):
-        os.utime(p, (T0 - 100, T0 - 100))
+        os.utime(p, (T0 - 1000, T0 - 1000))
     (user / ".local/bin/hermes").write_text(f'#!/bin/sh\nexec {old}/hermes-agent/hermes "$@"\n')
     monkeypatch.setenv("HOME", str(user))
     monkeypatch.setenv("WIZARD_OS_HOME", str(home))
@@ -77,7 +77,8 @@ def journal(b, stamp="20270101-000000-aaaaaa", **change):
     d = b.home / "restores" / stamp
     d.mkdir(parents=True, exist_ok=True)
     (d / "journal.json").write_text(json.dumps({
-        "kind": "agent-move", "status": "restored", "activated_at": T0,
+        "kind": "agent-move", "status": "restored", "activated_at": T0, "started_at": T0 - 600,
+        "receipt": {"seconds": 60},
         "manifest": {"source": {"mode": "alongside", "hermes_home": str(b.old)}}, **change}))
 
 
@@ -179,6 +180,28 @@ def test_an_undone_move_or_alongside_brings_it_back(box):
     run(box, 6)
     assert (box.old / "config.yaml").is_file() and aside(box) is None
     assert (box.user / ".local/bin/hermes").is_file() and not (box.old / ".wizardos-launchers").exists()
+
+
+def test_what_only_the_old_one_has_is_not_deleted_without_a_yes(box):
+    with sqlite3.connect(box.old / "state.db") as db:            # told after the copy, before the gateway stopped
+        db.execute("insert into messages values (?)", (T0 - 100,))
+    run(box, 1)
+    run(box, 5)
+    assert aside(box) and "chats (state.db)" in box.sent[0] and "--delete" in box.sent[0]
+    res = run(box, 60)
+    assert aside(box) and "only it has chats" in res["left"][0]
+    hl.delete_now(box, box.rt, now=T0 + 61 * DAY)
+    assert aside(box) is None
+
+
+def test_a_choice_made_before_the_move_counts(box):
+    journal(box, activated_at=None)
+    run(box, 1)
+    hl.choose(box, put_back=False)
+    journal(box)
+    run(box, 2)
+    run(box, 30)
+    assert box.old.is_dir()
 
 
 def test_a_run_cut_off_half_way_is_undone_first(box, monkeypatch):
