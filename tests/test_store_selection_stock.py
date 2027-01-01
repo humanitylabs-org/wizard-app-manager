@@ -234,6 +234,16 @@ def test_a_failed_install_keeps_its_own_error_when_runtipi_does_not_answer(box, 
     assert (box.store / PIN).exists() is pinned and "did not say whether demo is installed" in capsys.readouterr().err
 
 
+def test_a_store_refreshed_meanwhile_that_installs_its_own_version_leaves_no_pin(box, monkeypatch):
+    def install(*a, **k):   # Runtipi pulled the store while a dependency installed: its own recipe is what lands
+        recipe_dir.write_file(box.store, ".wizard-commit", OLD)
+        return box.lands()
+    monkeypatch.setattr(cli, "install", install)
+    with pytest.raises(ValueError, match="did not match the selection"):
+        _run(box, "install")
+    assert not (box.store / PIN).exists()
+
+
 def test_a_failed_update_drops_its_pin_when_the_registry_cannot_be_written(box, monkeypatch):
     before = _files(box.store)
     monkeypatch.setattr(cli, "app_update", lambda *a, **k: {"error": "keeps crashing; kept 0.3.1"})

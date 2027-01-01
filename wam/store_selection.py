@@ -139,6 +139,16 @@ def _undo(c, folder, before, selection):
         print(f"WARNING: the Store folder {folder} could not be put back: {str(e)[:160]}", file=sys.stderr)
 
 
+def _drop_standard_pin(folder, selection):
+    """A Standard pin to a release that is not what got installed holds back every later one. Best effort."""
+    if selection['source'] != 'standard':
+        return
+    try:
+        recipe_dir.drop_file(folder, '.wizard-selection')
+    except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+        print(f"WARNING: {folder.name}'s Store pin could not be dropped: {str(e)[:160]}", file=sys.stderr)
+
+
 def _undo_install(c, app_id, folder, before, selection):
     """`_undo` when nothing got installed. Runtipi may not say (down, or too busy): its error must not replace the one
     the install failed with. The recipe then stays, as the app may be there, but a Standard pin goes: an installed app
@@ -150,11 +160,7 @@ def _undo_install(c, app_id, folder, before, selection):
         return
     except Exception as e:  # noqa: BLE001 - any failure to answer
         print(f"WARNING: Runtipi did not say whether {app_id} is installed: {str(e)[:160]}", file=sys.stderr)
-    if selection['source'] == 'standard':
-        try:
-            recipe_dir.drop_file(folder, '.wizard-selection')
-        except (OSError, RuntimeError, subprocess.SubprocessError) as e:
-            print(f"WARNING: {app_id}'s Store pin could not be dropped: {str(e)[:160]}", file=sys.stderr)
+    _drop_standard_pin(folder, selection)
 
 
 def execute(c, app_id, selection):
@@ -266,6 +272,8 @@ def _prepare_and_apply(c, app_id, selection, folder, before):
     actual = json.loads((installed_dir / '.wizard-source').read_text())
     actual_commit = (installed_dir / '.wizard-commit').read_text().strip()
     if (actual.get('repo'), actual_commit) != (selection['repo'], selection['commit']):
+        # e.g. stock Runtipi refreshed its store meanwhile, which put the store's own recipe back (#1987)
+        _drop_standard_pin(folder, selection)
         raise ValueError('installed release identity did not match the selection')
     if actual.get('source') != source:
         raise ValueError('installed source did not match the selection')
