@@ -245,17 +245,20 @@ def containers(spots: list[str]) -> list[str]:
 
 
 def users(volume: dict) -> str:
-    """Names of programs that still have the volume mounted or a file on it open."""
+    """Names of programs with a file on the volume open; without any, of those with a mount of it of their own."""
     device = Path(f"/sys/class/block/{volume['kname']}/dev").read_text().strip()
-    found = set()
+    files, mounts, ours = set(), set(), os.readlink("/proc/self/ns/mnt")
     for p in Path("/proc").glob("[0-9]*"):
         try:
-            held = any(line.split()[2] == device for line in (p / "mountinfo").read_text().splitlines())
-            if held or any(_on(link, device) for link in (p / "cwd", p / "root", *(p / "fd").iterdir())):
-                found.add((p / "comm").read_text().strip())
+            name = (p / "comm").read_text().strip()
+            if any(_on(link, device) for link in (p / "cwd", p / "root", *(p / "fd").iterdir())):
+                files.add(name)
+            elif os.readlink(p / "ns/mnt") != ours and \
+                    any(line.split()[2] == device for line in (p / "mountinfo").read_text().splitlines()):
+                mounts.add(name)
         except (OSError, IndexError):
             continue
-    return ", ".join(sorted(found)[:5])
+    return ", ".join(sorted(files or mounts)[:5])
 
 
 def _on(link: Path, device: str) -> bool:
