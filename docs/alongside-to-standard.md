@@ -1,7 +1,8 @@
 # From alongside to standard mode (#1839)
 
 An alongside box runs WizardOS next to the owner's own Hermes. This moves such a box to standard mode, where the main
-agent is the `hermes-agent` app in a container. The host Hermes' files are never changed or deleted.
+agent is the `hermes-agent` app in a container. These steps never change or delete the host Hermes' files; later
+updates tidy them up ([What is left on the host](#what-is-left-on-the-host)).
 
 ```sh
 wam alongside --off                  # 1. apps get their data back under their own user and restart
@@ -16,7 +17,7 @@ wam backup activate --old-is-off     # 5. resumes what was active on the host He
 Apps, their data, the Wizard home and Files stay where they are: nothing of them is copied (#1853). What the host
 Hermes is told between steps 3 and 4 is not in the main agent, so do them one after the other.
 
-`wam backup undo` reverses step 3. `wam alongside`, then `hermes gateway install` and `wizard link`, goes back to the
+`wam backup undo` reverses step 3. `wam alongside` (it returns a host Hermes that was set aside), then `hermes gateway install` and `wizard link`, goes back to the
 host Hermes.
 
 ## What `move-agent` does
@@ -26,8 +27,8 @@ It copies the host Hermes' home (the one `--off` noted, or `--hermes-home DIR`) 
 check asks for the size of what is copied plus 256 MB, whatever the apps and Files take; on a disk that can share blocks
 (btrfs, xfs) only the databases need room. With too little room it says how much it needs and changes nothing.
 
-The copy is never made of hard links: both agents would then write the same files. The host's files stay until you
-delete them, and what the new main agent held before is set aside until `wam backup undo`.
+The copy is never made of hard links: both agents would then write the same files. The host's files stay where they
+are for now, and what the new main agent held before is set aside until `wam backup undo`.
 
 Moving to another machine is `wam backup export` there and `wam backup import FILE` here ([BACKUP.md](BACKUP.md)).
 Those carry every app and Files, so they need room for several copies of them.
@@ -54,3 +55,21 @@ A backup made alongside holds the Agent Service's data as the owner's. `wam back
 when the box it restores onto is a standard one.
 
 `wam backup activate` refuses while the original gateway still runs on the same box, so one gateway owns the agent.
+
+## What is left on the host
+
+The container agent can't reach the host, so every WizardOS update and the nightly maintenance tidy up there (#1920).
+Only a box that made this switch is touched.
+
+- **The old Hermes home.** Once the main agent was seen healthy for 3 days, the folder is renamed to
+  `~/.hermes.wizardos-old-<stamp>`, together with the `hermes` commands in `~/.local/bin`. You get a notification with
+  the date it will be deleted: 14 days after that notification. This happens only after `move-agent` and `activate`, and
+  it stays when anything still uses it (a program, service, cron job, container, app setting, link or mount) or when a
+  chat or file was added to it after the switch. `wam host-leftovers --keep` keeps it, `--put-back` also returns it. It
+  returns by itself when the move is undone or the box runs alongside again.
+- **The Backup app's host helper** (`~/.local/share/wizard-backup-bridge`) gets the files of the installed Backup release.
+- **Drop-ins** of WizardOS's own services (`~/.config/systemd/user/wizard-*.d/`) are taken out.
+- **Other services** on the host are only listed.
+
+Replaced host files are kept in `~/.wizard-os/host-leftovers/`. A service that doesn't run on the released files gets its
+own back. `wam doctor` shows what is left and why, and so does `wam host-leftovers --status`.

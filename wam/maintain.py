@@ -589,6 +589,13 @@ def cloud_step(home: Path) -> dict:
     return {"state": "error" if any(not u["off"] for u in r["unopted"]) else "ok", **r}
 
 
+def leftovers_step() -> dict | None:
+    """#1920: what a switch from alongside to standard left on the host, one stage further when it is time."""
+    from . import cli, host_leftovers
+    c = cli.Config()
+    return host_leftovers.step(c, c.runtipi()) if host_leftovers.doctor_row(c.home) else None
+
+
 def run(home: Path | None = None, runner=subprocess.run, wait: float = 1800, is_busy=None, sleep=time.sleep,
         with_updates: bool = True) -> dict:
     h = _home(home)
@@ -616,6 +623,7 @@ def run(home: Path | None = None, runner=subprocess.run, wait: float = 1800, is_
             t0 = time.monotonic()
             bk = qr.safe_step(backup_step, h, runner)
             cloud = qr.safe_step(cloud_step, h)
+            leftovers = qr.safe_step(leftovers_step)
             os_res = qr.safe_step(os_step, mode, h, runner, wait, is_busy, sleep)
             # Launch updates only after releasing the installer/app-update locks below.
             up = {"state": "skipped"}
@@ -636,7 +644,7 @@ def run(home: Path | None = None, runner=subprocess.run, wait: float = 1800, is_
             rec = {"run_id": f"{started}-{os.getpid()}", "started_at": started, "finished_at": _now(),
                    "seconds": round(time.monotonic() - t0, 1), "os_security": mode, "backup": _slim_backup(bk),
                    "os": os_res, "updates": up, "restarts": restarts, "state": _overall(os_res, bk, up),
-                   "cloud_switches": cloud}
+                   "cloud_switches": cloud, **({"host_leftovers": leftovers} if leftovers else {})}
             parts = [restarts, *(restarts.get(k) or {} for k in ("held", "services", "reboot"))]
             if any(p.get("state") in qr.BAD for p in parts):
                 rec["state"] = "error"

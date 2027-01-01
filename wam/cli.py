@@ -51,6 +51,8 @@ Wizard additions:
                                 run next to this box's existing Hermes: it fills the agent spot (never migrated).
                                 --share-history lets the shell read the Hermes home (titles, archive; exposes credentials)
                                 --share-sessions shares only state.db read-only (helper status, titles, archive; no credentials)
+  wam host-leftovers [--status|--keep|--put-back]  after --off: sets the old host Hermes aside, later deletes it, and
+                                puts released host files back (docs/alongside-to-standard.md; every update runs it)
   wam serve                     HTTP API on 127.0.0.1:7790 (changes need the token in ~/.wizard-os/api-token);
                                 the Connections view at /views/ (the other App Manager views run on the shell)
   wam backup export|verify|import|undo|activate|key|schedule|run|status
@@ -76,7 +78,7 @@ from urllib.parse import parse_qs, quote, urlparse
 
 import yaml
 
-from . import alongside, index, private, registry, session_mounts, slots, release_pins, update_backups
+from . import alongside, host_leftovers, index, private, registry, session_mounts, slots, release_pins, update_backups
 from .runtipi import Runtipi, RuntipiBusy, RuntipiError, read_env
 
 STORE = "wizardapps"
@@ -1361,6 +1363,7 @@ def alongside_cmd(c: Config, detect_only: bool, off: bool, hermes_home: str | No
             steps.append("wam bootstrap")
         return {"mode": "fresh", "was_alongside": was, "shell_override_removed": bool(removed), "overrides_removed": removed,
                 **{k: v for k, v in done.items() if v}, "next": " && ".join(steps) or "nothing to update"}
+    host_leftovers.back_for_alongside(c)
     st = alongside.enable(c.home, home, shell_port, share_history, share_sessions)
     out = {k: v for k, v in st.items() if k != "detected"}
     out["detected"] = st["detected"]
@@ -2135,9 +2138,12 @@ def _bootstrap(c: Config) -> dict:
     if auto:
         boundary = {**(boundary or {}), **auto}
     reg = write_registry(c, rt)
+    old = host_leftovers.step(c, rt)   # #1920: what a switch from alongside left on the host
     out = {"installed": done, "updated": updated, "failed": failed, "spots": slots.table(reg), "networks": _net_brief(net)}
     if hand:
         out["hand_overrides"] = hand
+    if old:
+        out["host_leftovers"] = old
     if fresh:
         out["fresh_install_apps"] = fresh
     if runtime:
@@ -2993,6 +2999,9 @@ def doctor(c: Config, fix: bool = False) -> list[tuple[str, bool | None, str]]:
         out.append(hand_overrides.doctor_row(c.runtipi_root, STORE, c.home))
     except Exception as e:  # noqa: BLE001 - a doctor row, never a crash
         out.append(("No hand-written app overrides", None, str(e)[:120]))
+    row = host_leftovers.doctor_row(c.home)   # #1920: only on a box that switched from alongside to standard
+    if row:
+        out.append(row)
     try:
         from . import network
         rep = network.report(c)
@@ -4497,6 +4506,11 @@ def main(argv: list[str] | None = None) -> int:
     rb = sub.add_parser("runtipi-base", help="bring an older Runtipi base (runtipi-cli and its files) to this release; "
                         "the installer runs it, then recreates the runtipi container (#1918)")
     rb.add_argument("version", help="vX.Y.Z")
+    hl = sub.add_parser("host-leftovers", help="after a switch from alongside to standard: set the old host Hermes aside, "
+                                               "put released host files back (#1920; every update runs it)")
+    hl.add_argument("--status", action="store_true", help="only say what is left")
+    hl.add_argument("--keep", action="store_true", help="never delete the old host Hermes")
+    hl.add_argument("--put-back", action="store_true", help="return it to its place, and keep it")
     ho = sub.add_parser("hand-overrides", help="retire hand-written app overrides, list the ones that stay (#1582, #1919)")
     ho.add_argument("--dry-run", action="store_true")
     ss = sub.add_parser("shell-split", help="move this box from the wizard-shell bundle to the split Agent Service + shell")
@@ -4833,6 +4847,10 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if res["ok"] else 1
         elif args.cmd == "hand-overrides":
             print(json.dumps(hand_overrides_step(c, c.runtipi(), dry_run=args.dry_run), indent=2))
+        elif args.cmd == "host-leftovers":
+            res = host_leftovers.choose(c, args.put_back) if args.keep or args.put_back \
+                else host_leftovers.describe(c.home) if args.status else host_leftovers.step(c, c.runtipi())
+            print(json.dumps(res or {"left": []}, indent=2))
         elif args.cmd == "shell-split":
             print(json.dumps(shell_split(c, rollback=args.rollback, force=args.force), indent=2))
         elif args.cmd == "apps":
