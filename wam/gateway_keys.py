@@ -21,6 +21,7 @@ import os
 import re
 import secrets
 import stat
+import subprocess
 import sys
 import threading
 import time
@@ -184,9 +185,15 @@ def user_config_dir(runtipi_root: Path, app_id: str, store: str = STORE) -> Path
     """The app's Runtipi user-config folder, made when missing so wam (the owner's user) can write its app.env and
     compose override there. Runtipi makes `user-config/<store>` root-owned 755 on owner boxes (#1672): the folder is
     then made as root through the runtipi container and handed to wam's user, owner-only (Runtipi reads it as root).
-    An existing folder is left as it is."""
+    An existing folder is left as it is, unless wam can't write in it: a restore (also an update's rollback) puts it
+    back as root's, and the app could then not be installed again (#1987)."""
     d = Path(runtipi_root) / "user-config" / store / app_id
     if d.is_dir() and not d.is_symlink():
+        if not os.access(d, os.W_OK):
+            try:
+                RuntipiFiles(Path(runtipi_root)).own_dir(d, os.getuid(), os.getgid())
+            except (OSError, RuntimeError, subprocess.SubprocessError) as e:   # as before: whoever writes there says so
+                print(f"note: {d} could not be given back to this user: {str(e)[:160]}", file=sys.stderr)
         return d
     try:
         d.mkdir(parents=True, exist_ok=True)

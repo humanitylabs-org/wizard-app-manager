@@ -832,6 +832,9 @@ def open_restored_folders(c, urn: str) -> list[str]:
                       file=sys.stderr)
         except Exception:  # noqa: BLE001 - best effort: the App Manager also copes with an unreadable app
             continue
+    if (Path(c.runtipi_root) / "user-config" / store / app_id).is_dir():
+        from .gateway_keys import user_config_dir
+        user_config_dir(Path(c.runtipi_root), app_id, store)   # its settings are wam's to write again (#1987)
     return fixed
 
 

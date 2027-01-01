@@ -89,3 +89,18 @@ def test_first_install_succeeds_without_manual_steps(root_owned, tmp_path, monke
     env = (rt / "user-config" / cli.STORE / "phone-watcher" / "app.env").read_text()
     assert "WIZARD_TRUSTED_HOSTS=box.tail1.ts.net" in env
 
+
+
+def test_a_folder_a_rollback_left_as_roots_is_given_back(root_owned):
+    """#1987: after a rolled-back update the app could not be installed again ("override not written")."""
+    from types import SimpleNamespace
+    from wam import app_updates
+    rt, calls = root_owned
+    d = gateway_keys.user_config_dir(rt, "wisdom")
+    (d / "app.env").write_text("KEPT=1\n")
+    d.chmod(0o555)   # root's 0755 folder, seen by this user
+    calls.clear()
+    app_updates.open_restored_folders(SimpleNamespace(runtipi_root=rt), f"wisdom:{cli.STORE}")
+    assert len(calls) == 1 and os.access(d, os.W_OK) and (d / "app.env").read_text() == "KEPT=1\n"
+    app_updates.open_restored_folders(SimpleNamespace(runtipi_root=rt), f"notes:{cli.STORE}")
+    assert len(calls) == 1 and not (rt / "user-config" / cli.STORE / "notes").exists()
