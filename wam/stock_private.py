@@ -19,6 +19,7 @@ import fcntl
 import filecmp
 import json
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -208,10 +209,12 @@ def keep_all(home: Path, store_dir: Path, ids: list[str]) -> None:
 
 
 def forget(home: Path, app_id: str) -> None:
-    """The owner uninstalled the app."""
-    if kept(home, app_id).is_dir():
+    """The owner uninstalled the app. `app_id` is only compared, never made into a path."""
+    top = Path(home) / KEPT
+    if top.is_dir():
         with _locked(home):
-            shutil.rmtree(kept(home, app_id), ignore_errors=True)
+            for copy in [d for d in top.iterdir() if d.name == app_id]:
+                shutil.rmtree(copy, ignore_errors=True)
 
 
 def forget_all(home: Path) -> None:
@@ -289,7 +292,7 @@ def keep_recipes(root: Path, home: Path) -> list[str]:
                         _refresh(dst, copy)
                 elif not same and _lost(dst) and _repo(source(copy)).lower() == repo and _put_back(copy, dst):
                     out.append(d.name)
-            except (OSError, RuntimeError) as e:     # shutil.Error is an OSError; tried again on the next round
+            except (OSError, RuntimeError, subprocess.SubprocessError) as e:      # tried again on the next round
                 print(f"note: {d.name}'s own recipe not kept in step with the store folder ({str(e)[:160]})",
                       file=sys.stderr)
     return out

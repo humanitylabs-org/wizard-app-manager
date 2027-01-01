@@ -274,6 +274,8 @@ def test_rounds_at_the_same_time_and_an_uninstall_leave_whole_copies_or_none(box
         with ThreadPoolExecutor(8) as pool:
             got = [x for r in pool.map(lambda _: sp.keep_recipes(root, home), range(8)) for x in r]
         assert got == ["synth"] and _tree(dst) == good == _tree(sp.kept(home, "synth"))
+    sp.forget(home, f"../{sp.KEPT}")
+    assert sp.kept(home, "synth").is_dir()
     sp.forget(home, "synth")
     assert not list((home / sp.KEPT).iterdir())
 
