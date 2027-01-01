@@ -667,7 +667,8 @@ def execute(c, build: str, selection: dict) -> dict:
         raise
     if operation == "install":
         try:
-            result = cli.install(c, app_id, _record=record)
+            with recipe_dir.held(c.home, folder):   # #2013
+                result = cli.install(c, app_id, _record=record)
         except BaseException:
             try:
                 gone = app_id not in cli.installed_ids(c.runtipi())
@@ -684,8 +685,9 @@ def execute(c, build: str, selection: dict) -> dict:
         return result
     # an app update: the installed data stays; a failed check rolls back from the update's own backup
     try:   # #1655: new required settings filled like the hourly run; owner-only ones refuse it, nothing changed
-        result = app_updates.store_update(c, app_id, lambda: cli.app_update(
-            c, app_id, settings=app_updates.settings_step(c, app_id)))
+        with recipe_dir.held(c.home, folder):
+            result = app_updates.store_update(c, app_id, lambda: cli.app_update(
+                c, app_id, settings=app_updates.settings_step(c, app_id)))
     except SystemExit:
         recipe_dir.put_back(folder, before)
         raise

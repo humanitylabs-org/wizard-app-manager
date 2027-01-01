@@ -121,6 +121,7 @@ def _undo(c, folder, before, selection):
     live = c.runtipi_root / 'apps' / folder.parts[-3] / folder.name
     runs = None if selection['operation'] == 'install' else commit(live)
     ours = commit(folder) == selection['commit']   # else Runtipi refreshed its store meanwhile: that recipe stays
+    # (A refresh during the install itself was undone by recipe_dir.held; `before` then lasts until the next one.)
     if runs == selection['commit']:
         ours = False   # the error came after the new version landed and it still runs: never offer the older recipe
     # With owner grants on, the owner allows host access for exactly the recipe lying here: it waits for the next try.
@@ -250,7 +251,8 @@ def _prepare_and_apply(c, app_id, selection, folder, before):
     _pin(folder, {'repo': selection['repo'], 'commit': selection['commit']})
     if selection['operation'] == 'install':
         try:
-            result = cli.install(c, app_id, _record=record)
+            with recipe_dir.held(c.home, folder):
+                result = cli.install(c, app_id, _record=record)
         except BaseException:
             _undo_install(c, app_id, folder, before, selection)
             raise
@@ -260,8 +262,9 @@ def _prepare_and_apply(c, app_id, selection, folder, before):
         # #1655: settings the new version newly requires are filled like the hourly run; one only the owner can
         # give refuses the update (SystemExit) with nothing changed, so this release's pin goes too
         try:
-            result = app_updates.store_update(c, app_id, lambda: cli.app_update(
-                c, app_id, settings=app_updates.settings_step(c, app_id)))
+            with recipe_dir.held(c.home, folder):
+                result = app_updates.store_update(c, app_id, lambda: cli.app_update(
+                    c, app_id, settings=app_updates.settings_step(c, app_id)))
         except SystemExit:
             _undo(c, folder, before, selection)
             raise
@@ -274,7 +277,7 @@ def _prepare_and_apply(c, app_id, selection, folder, before):
     actual = json.loads((installed_dir / '.wizard-source').read_text())
     actual_commit = (installed_dir / '.wizard-commit').read_text().strip()
     if (actual.get('repo'), actual_commit) != (selection['repo'], selection['commit']):
-        # e.g. stock Runtipi refreshed its store meanwhile, which put the store's own recipe back (#1987)
+        # e.g. stock Runtipi read the folder in the moment its store refresh had put the store's own recipe there
         _drop_standard_pin(folder, selection)
         raise ValueError('installed release identity did not match the selection')
     if actual.get('source') != source:

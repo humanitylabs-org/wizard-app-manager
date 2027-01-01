@@ -1,6 +1,7 @@
 """#1987: on stock Runtipi `repos/wizardapps` is root's. A Store install, Update and a failed one must work there, and a
 failed one must leave the store's own recipe as it was. The store folder here really is read-only for this user; only
 the stand-in for the runtipi container (`app_rename._sh`) may write in it."""
+import contextlib
 import http.server
 import json
 import os
@@ -44,16 +45,19 @@ def box(tmp_path, monkeypatch):
     b = SimpleNamespace(store=store, live=live, apps=apps, asked=[], down=False, installed=set(),
                         c=SimpleNamespace(home=home, runtipi_root=root, index="https://index.test", runtipi=lambda: None))
 
+    one = threading.Lock()
+
     def as_root(script, *args, stdin=None, timeout=600):
         if b.down:
             raise subprocess.TimeoutExpired("docker", timeout)
         b.asked.append(args[0])
-        _lock(apps, 0o755)
-        try:
-            return subprocess.run(["sh", "-c", script, "_", str(root) + args[0].removeprefix("/data"), *args[1:]],
-                                  input=stdin, capture_output=True)
-        finally:
-            _lock(apps, 0o555)
+        with one:   # the hold (#2013) writes from its own thread
+            _lock(apps, 0o755)
+            try:
+                return subprocess.run(["sh", "-c", script, "_", str(root) + args[0].removeprefix("/data"), *args[1:]],
+                                      input=stdin, capture_output=True)
+            finally:
+                _lock(apps, 0o555)
 
     def prepare(root_, slug, repo, **kw):
         assert kw["stock"] is True
@@ -309,3 +313,95 @@ def test_a_caller_with_a_short_timeout_hears_too_many_requests_at_once(throttled
     with pytest.raises(RuntipiError, match="-> 429:"):
         throttled.rt.req("POST", "/x", {"a": 1}, timeout=3)
     assert throttled.slept == []
+
+
+# ---------------------------------------------------------------- #2013: Runtipi refreshes its store meanwhile
+
+def _refresh():
+    """What stock Runtipi's store download does to the folder: its own files are back, the pin is not one of them."""
+    for name, text in {".wizard-commit": OLD, "config.json": '{"tipi_version": 3}'}.items():
+        app_rename.rt_write(f"/data/repos/wizardapps/apps/demo/{name}", text.encode())
+
+
+def _until(ok, seconds=10):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        with contextlib.suppress(OSError):   # the folder is being swapped
+            if ok():
+                return True
+        time.sleep(0.02)
+    return False
+
+
+@pytest.fixture
+def quick(monkeypatch):
+    monkeypatch.setattr(recipe_dir, "HOLD_SECONDS", 0.02)
+    monkeypatch.setattr(recipe_dir, "own", lambda dst: False)   # also while the stand-in has the folder unlocked
+
+
+def _git(b, there=True):
+    head = b.c.runtipi_root / "repos/wizardapps/.git/HEAD"
+    head.parent.mkdir(exist_ok=True)
+    head.write_text("ref: refs/heads/stock\n") if there else head.unlink()
+
+
+@pytest.mark.parametrize("operation", ["install", "update"])
+def test_the_selected_release_lands_across_a_store_refresh(box, quick, monkeypatch, operation):
+    _git(box)
+    chosen = {}
+
+    def slow(*a, **k):   # its dependencies, or the update's backup, take minutes: two refreshes go by
+        chosen.update(_files(box.store))
+        for _ in range(2):
+            _refresh()
+            assert _until(lambda: _files(box.store) == chosen)
+        return box.lands()
+    monkeypatch.setattr(cli, "install" if operation == "install" else "app_update", slow)
+    assert _run(box, operation)["status"] == "running"
+    assert (box.live / ".wizard-commit").read_text() == NEW
+    assert json.loads((box.live / "config.json").read_text())["tipi_version"] == 4
+    assert not (box.store / PIN).exists()
+
+
+def test_one_replaced_file_is_enough_to_put_the_recipe_back(box, quick):
+    """Runtipi replaces file by file: the right commit beside another compose file is not the chosen release."""
+    _git(box)
+    before = _files(box.store)
+    with recipe_dir.held(box.c.home, box.store):
+        recipe_dir.write_file(box.store, "config.json", '{"tipi_version": 99}')
+        assert _until(lambda: _files(box.store) == before)
+    recipe_dir.write_file(box.store, "config.json", '{"tipi_version": 99}')   # the hold ended: the store's own again
+    time.sleep(0.2)
+    assert _files(box.store) != before
+
+
+def test_nothing_is_written_while_the_store_is_downloaded_anew(box, quick):
+    """Runtipi deletes the whole store after a failed pull; a folder made then would stop its new download."""
+    _git(box)
+    before = _files(box.store)
+    with recipe_dir.held(box.c.home, box.store):
+        _git(box, there=False)
+        recipe_dir.remove(box.store)
+        time.sleep(0.2)
+        assert not box.store.exists()
+        _git(box)
+        assert _until(lambda: _files(box.store) == before)
+
+
+def test_the_hold_goes_on_after_a_write_that_failed(box, quick, capsys):
+    _git(box)
+    before = _files(box.store)
+    with recipe_dir.held(box.c.home, box.store):
+        recipe_dir.write_file(box.store, "config.json", "{}")
+        box.down = True
+        time.sleep(0.1)
+        box.down = False
+        assert _until(lambda: _files(box.store) == before)
+    assert capsys.readouterr().err.count("not checked against") <= 1
+
+
+def test_the_app_manager_needs_no_hold(box, monkeypatch):
+    (box.c.home / "stock-runtipi.json").unlink()
+    monkeypatch.setattr(recipe_dir, "keep", lambda d: pytest.fail("nothing to keep"))
+    with recipe_dir.held(box.c.home, box.store):
+        pass
