@@ -250,8 +250,8 @@ def public_job(record: dict) -> dict | None:
     if not record:
         return None
     return {k: record.get(k) for k in ("id", "action", "photos", "drive", "phase", "files", "files_done", "bytes",
-                                       "bytes_done", "copied", "checked", "skipped", "not_copied", "library_opens", "message", "held",
-                                       "started", "updated", "finished")}
+                                       "bytes_done", "copied", "checked", "skipped", "not_copied", "library_opens", "message",
+                                       "held", "started", "updated", "finished")}
 
 
 # --- the owner PIN ------------------------------------------------------------------------------------------------------
@@ -280,7 +280,8 @@ def _check_pin(home: Path, pin, now: float) -> None:
     if rec["fails"] >= PIN_TRIES:
         rec.update(fails=0, locked_until=now + PIN_WAIT_S)
     _save(path, rec)
-    if not isinstance(pin, str) or len(pin) > 64 or not hmac.compare_digest(_hash(pin, rec["salt"]), rec["hash"]):
+    text = isinstance(pin, str) and pin.isascii() and len(pin) <= 64
+    if not text or not hmac.compare_digest(_hash(pin, rec["salt"]), rec["hash"]):
         raise Refused(403, "pin_wrong", "That PIN is not right.")
     _save(path, {**rec, "fails": 0, "locked_until": 0})
 
@@ -348,12 +349,13 @@ def review(c, ident, action, with_photos, now: float) -> dict:
         raise Refused(409, "cant_copy", "Photos are only added to a drive your Wizard set up. "
                                         "This one would have to be erased first.")
     inside = root("look", ident, drive["seal"], timeout=300)["volumes"]
-    lib, copying, fits = photos(c), action == "copy" or bool(with_photos), True
+    copying, fits, lib = action == "copy" or bool(with_photos), True, None
     if copying:
         try:
             rows = originals(c)
         except OSError:
             raise Refused(409, "library") from None
+        lib = {"files": len(rows), "bytes": sum(s.st_size for s in rows.values())}
         if action == "erase":
             fits = _fits_empty(rows, drive["size"])
         else:
@@ -370,7 +372,7 @@ def review(c, ident, action, with_photos, now: float) -> dict:
             del _tickets[old]
         _tickets[ticket] = {"drive": drive, "action": action, "photos": copying, "until": now + TICKET_S,
                             "uuid": volume["uuid"] if action == "copy" else "", "replugged": False, "fits": fits}
-    return {"ticket": ticket, "expires": int(now + TICKET_S), "action": action, "photos": lib if copying else None,
+    return {"ticket": ticket, "expires": int(now + TICKET_S), "action": action, "photos": lib,
             "fits": fits,
             "drive": public_drive(c, drive), "serial": drive["serial"], "pin": pin_state(c.home, now),
             "inside": [{"format": _kind(v), "label": v["label"], "size": v["size"], "used": v["used"], "names": v["names"],
@@ -491,20 +493,20 @@ def _end(c, record: dict, end: Stop) -> None:
             end = Stop("stopped", STOPPED)
         last = {"finished": int(time.time())} if end.phase != "waiting" else {}
         here = any(d["id"] == record["drive"]["id"] for d in drives())
+        held = held and here and end.phase != "waiting"          # going on opens it again, and closes it first
         after = "" if end.phase == "waiting" or not here else HELD if held else FREE
-        _note(c, record, phase=end.phase, message=f"{end.why} {after}".strip(), held=held and here, **last)
+        _note(c, record, phase=end.phase, message=f"{end.why} {after}".strip(), held=held, **last)
 
 
 def _let_go(c, record: dict) -> None:
-    """The drive was still in use when the job ended: close it once that is over, and say so."""
-    try:
-        root("unmount", record["drive"]["id"])
-    except Refused:
+    """The drive was still in use when the job ended: close it once that is over, and say so. The caller holds _lock, so no
+    new job can open the drive meanwhile."""
+    here = next((d for d in drives() if d["id"] == record["drive"]["id"]), None) if record.get("held") else None
+    if not record.get("held") or (here and here["refused"]):         # a desktop has it: no need to try
         return
-    here = any(d["id"] == record["drive"]["id"] for d in drives())
-    with _lock:
-        if job(c).get("id") == record["id"]:
-            _note(c, record, held=False, message=record["message"].removesuffix(HELD) + (FREE if here else ""))
+    with contextlib.suppress(Refused):
+        root("unmount", record["drive"]["id"])
+        _note(c, record, held=False, message=record["message"].removesuffix(HELD) + (FREE if here else ""))
 
 
 def _work(c, record: dict) -> None:
@@ -644,6 +646,7 @@ def _copy(c, record: dict) -> None:
     volume = _own_volume(c, drive) if drive else None
     if drive and (not volume or volume["uuid"] != record["uuid"]):
         raise Stop("failed", WORDS["changed"])
+    record["plugged"] = drive["plugged"] if drive else None      # only a pull from here on counts as unplugged
     done = Ledger(_copies(c, record["drive"]["id"], record["uuid"]))
     have, last = done.rows, {"note": 0.0, "look": time.monotonic()}
 
@@ -780,7 +783,7 @@ def _gb(n: int) -> str:
 def _lost(record: dict, error: OSError | None = None, why: str = "") -> Stop:
     for _ in range(3):                       # the kernel needs a moment to notice a pulled plug
         now = next((d["plugged"] for d in drives() if d["id"] == record["drive"]["id"]), None)
-        if now is None or now != record.get("plugged", now):
+        if now is None or now != (record.get("plugged") or now):
             return Stop("waiting", "The drive was unplugged. Plug it back in and the copy goes on by itself.")
         time.sleep(1)
     if error is not None and error.errno == errno.ENOSPC:
@@ -817,8 +820,11 @@ def turned_off(c) -> None:
     with _lock:
         _tickets.clear()
         record = job(c)
-        if record.get("phase") in (*WORKING, "waiting") and not (_worker and _worker.is_alive()):
-            _end(c, record, Stop("stopped", "Stopped: external drives were switched off."))
+        if not (_worker and _worker.is_alive()):
+            if record.get("phase") in (*WORKING, "waiting"):
+                _end(c, record, Stop("stopped", "Stopped: external drives were switched off."))
+            else:
+                _let_go(c, record)
 
 
 def check(c) -> bool:
@@ -837,16 +843,20 @@ def check(c) -> bool:
                 _end(c, record, Stop("interrupted", "Your Wizard restarted while the drive was being erased, so it isn't ready. "
                                                     "Ask to set it up again. Your photos were not touched."))
             elif record["phase"] in ("copying", "checking", "waiting") and _plugged_in(record, ready=True):
-                _note(c, record, phase="copying", message="")
+                _note(c, record, phase="copying", message="", missing=0)
                 _start(c, record)
             elif record["phase"] in ("copying", "checking"):
                 _note(c, record, phase="waiting", message="Plug the drive back in and the copy goes on by itself.")
             elif record["phase"] == "waiting":
                 there = next((d for d in drives() if d["id"] == record["drive"]["id"]), None)
-                if there and there["refused"] and record["message"] != WORDS[there["refused"]]:
+                if there and there["refused"]:
                     _note(c, record, message=WORDS[there["refused"]])
-    if record.get("held") and not working:
-        _let_go(c, record)
+                elif there:                             # it is back, but the volume is not: erased elsewhere, or damaged
+                    _note(c, record, missing=record.get("missing", 0) + 1)
+                    if record["missing"] >= 6:
+                        _end(c, record, Stop("failed", f"{WORDS['changed']} Every original is still in Photos."))
+            else:
+                _let_go(c, record)
     share(c)
     return True
 

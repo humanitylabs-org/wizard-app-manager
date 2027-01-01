@@ -648,6 +648,74 @@ def test_a_desktop_that_opens_the_drive_when_it_is_plugged_in_again_loses_nothin
     assert look()[1] == {"here": True, "replugged": True}
 
 
+def test_a_drive_that_cannot_be_opened_any_more_ends_and_is_not_unplugged(with_pin, monkeypatch):
+    """Damaged by the pull: said once as failed, not 'unplugged' and tried again every few seconds for good."""
+    box = with_pin
+    box.during = lambda verb: setattr(box, "here", False) if verb == "mount" else None
+    start(box)
+    assert box.finish()["phase"] == "waiting"
+    box.here, box.seq = True, 8
+
+    def broken(verb):
+        if verb == "mount":
+            raise ed.Refused(409, "failed")
+    box.during = broken
+    ed.check(box.c)
+    assert box.finish()["phase"] == "failed" and len(box.told) == 1
+
+
+def test_a_drive_that_comes_back_without_its_volume_does_not_wait_for_good(with_pin):
+    box = with_pin
+    box.during = lambda verb: setattr(box, "here", False) if verb == "mount" else None
+    start(box)
+    assert box.finish()["phase"] == "waiting"
+    box.here, box.parts = True, []
+    for _ in range(5):
+        ed.check(box.c)
+    assert ed.job(box.c)["phase"] == "waiting"
+    ed.check(box.c)
+    assert ed.job(box.c)["phase"] == "failed"
+
+
+def test_a_copy_that_goes_on_is_never_closed_by_the_round_that_started_it(with_pin, monkeypatch):
+    box, real = with_pin, ed._put
+    hold = [True]
+
+    def root(verb, *args, timeout=0):
+        if verb == "unmount" and hold[0]:
+            raise ed.Refused(409, "busy")
+        return box.root(verb, *args)
+
+    def put(src, to, tick, whole):
+        if box.seq == 7:
+            box.seq = 8                                  # pulled, and back at once in a desktop's hands
+            raise OSError(5, "Input/output error")
+        return real(src, to, tick, whole)
+    monkeypatch.setattr(ed, "root", root)
+    monkeypatch.setattr(ed, "_put", put)
+    start(box)
+    assert (box.finish()["phase"], ed.job(box.c)["held"]) == ("waiting", False)
+    hold[0] = False
+    started = []
+    monkeypatch.setattr(ed, "_start", lambda c, record: started.append(record))
+    box.calls.clear()
+    ed.check(box.c)
+    assert len(started) == 1 and box.calls == [] and ed.job(box.c)["message"] == ""
+
+
+def test_a_drive_still_in_use_is_closed_after_the_switch_went_off_too(box, monkeypatch):
+    drive = box.drives()[0]
+    ed._note(box.c, {"id": "j", "phase": "done", "held": True, "message": "Ready. " + ed.HELD,
+                     "drive": {"id": drive["id"], "name": "x", "size": 1}})
+    monkeypatch.setattr(feature_switches, "state", lambda *a, **k: False)
+    ed.check(box.c)
+    assert box.calls == [("unmount", drive["id"])] and ed.job(box.c)["message"] == "Ready. " + ed.FREE
+
+
+def test_a_pin_that_is_no_text_is_just_wrong(with_pin):
+    assert with_pin.ask(op="approve", ticket=with_pin.review()["ticket"], pin="\ud800")[1]["error"] == "pin_wrong"
+
+
 def test_switched_off_in_the_middle_closes_the_drive(box, monkeypatch):
     drive = box.drives()[0]
     ed._note(box.c, {"id": "j", "phase": "copying", "uuid": "AAAA-0001", "drive": {"id": drive["id"], "name": "x", "size": 1}})
