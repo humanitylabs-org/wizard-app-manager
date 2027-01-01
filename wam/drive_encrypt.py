@@ -52,7 +52,7 @@ def say(text: str = "") -> None:
         pass
 
 
-# --- which drives -------------------------------------------------------------------------------------------------------
+# --- which drives ---------------------------------------------------------------------------------------------------
 
 def _flat(node: dict) -> list[dict]:
     return [node] + [n for c in node.get("children") or [] for n in _flat(c)]
@@ -144,7 +144,7 @@ def show() -> int:
     return 0
 
 
-# --- the owner's yes ----------------------------------------------------------------------------------------------------
+# --- the owner's yes ------------------------------------------------------------------------------------------------
 
 def ask(question: str, answer: str) -> None:
     say(question)
@@ -206,7 +206,7 @@ def system_note() -> str:
             "  taken by itself, not when it is taken together with the box.")
 
 
-# --- what /etc says -----------------------------------------------------------------------------------------------------
+# --- what /etc says -------------------------------------------------------------------------------------------------
 
 def add_crypttab(name: str, uuid: str) -> None:
     worker.save(CRYPTTAB, [*_lines(CRYPTTAB), f"{name} UUID={uuid} {DIR / (name + '.key')} luks,nofail"])
@@ -229,7 +229,7 @@ def set_fstab(volume: dict, spot: str) -> None:
     worker.save(FSTAB, out)
 
 
-# --- who uses the drive -------------------------------------------------------------------------------------------------
+# --- who uses the drive ---------------------------------------------------------------------------------------------
 
 def containers(spots: list[str]) -> list[str]:
     """The running containers that have a folder of this drive."""
@@ -278,7 +278,7 @@ def free(path: str) -> bool:
     return True
 
 
-# --- encrypt in place ---------------------------------------------------------------------------------------------------
+# --- encrypt in place -----------------------------------------------------------------------------------------------
 
 def _filesystem(path: str) -> tuple[int, int, int]:
     """(bytes it covers, bytes free, block size) from the file system itself."""
@@ -397,7 +397,7 @@ WantedBy=multi-user.target
     run("systemctl", "enable", worker.unit(name).name)
 
 
-# --- set up an empty one ------------------------------------------------------------------------------------------------
+# --- set up an empty one --------------------------------------------------------------------------------------------
 
 def setup(asked: str, spot: str) -> int:
     disk, _ = find(asked, whole=True)

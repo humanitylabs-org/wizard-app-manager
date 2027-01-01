@@ -389,7 +389,7 @@ def test_an_unencrypted_system_disk_is_reported_with_its_fix(box, health):
     box.chip_present()
     short, full = health(ROOT_PLAIN)
     assert short == [("System disk", "warn", "not encrypted")]
-    assert "reinstall this computer from the newest WizardOS install disk" in full[0]["detail"]
+    assert "reinstall this computer from the WizardOS install disk, version 0.3 or newer" in full[0]["detail"]
     assert "restore the backup" in full[0]["detail"]
 
 

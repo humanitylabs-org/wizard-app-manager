@@ -348,8 +348,8 @@ def status(wizard_home: Path | None = None, data_path: str | None = None, allow_
 
 NO_PLAIN_NEEDED = ("/boot", "/boot/efi", "/efi")      # what starts the box stays readable on an encrypted one
 REINSTALL = ("Your Wizard never changes an existing disk by itself. To encrypt it, make sure you have a good backup, "
-             "reinstall this computer from the newest WizardOS install disk (this erases everything on it, also what "
-             "isn't Wizard's) and restore the backup.")
+             "reinstall this computer from the WizardOS install disk, version 0.3 or newer (older ones don't encrypt; "
+             "this erases everything on it, also what isn't Wizard's) and restore the backup.")
 ENCRYPT_DRIVE = ("You can encrypt it and keep its files: run `wam disk drive` in a terminal on this Wizard. "
                  "It asks before it changes anything.")
 DRIVES = Path("/etc/wizard/drives")              # drive_worker.py: <name>.json while a drive is being encrypted

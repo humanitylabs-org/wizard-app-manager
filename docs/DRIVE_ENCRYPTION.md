@@ -45,5 +45,7 @@ of `EXTERNAL_DRIVE.md`, which are exFAT so that they open on a Mac.
 
 ## Tried
 
-Debian 13 VM with USB drives from QEMU, 1 Jan 2027. In place: a 3 GB ext4 drive with 21,358 files and a running container on
-it; every file had the same checksum afterwards.
+Debian 13 VM with USB drives from QEMU, 1 Jan 2027: a 3 GB ext4 drive with 21,358 files and a running container on it, in
+place. The service was stopped once and the power cut once halfway; every file had the same checksum afterwards, as did one
+written meanwhile. Unplugged halfway, plugged in again under another device name and restarted: it opened, went on, and Docker
+started after the drive was mounted. Also a new 1.5 GB drive, a wrong answer, no terminal, and a drive a program had open.
