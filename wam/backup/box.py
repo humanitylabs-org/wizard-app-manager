@@ -50,6 +50,8 @@ PER_MACHINE = {"api-token", "mcp-token", "runtipi-operator.json", "agent-runtime
                "runtipi-cli-key",
                # how full this box's own disk is, written every few minutes (disk_space.py)
                "disk-space.json", "disk-space-state.json", "disk-space.lock",
+               # the drive in this box's own USB port and what was copied to it (external_drive.py)
+               "external-drive.json", "external-drive-job.json", "external-drive-copies", "external-drive.lock",
                # the phones on this box's own tailnet, written by `wam serve` (tailnet_phones.py)
                "tailnet-phones.json",
                # the owner's time zone for apps and scripts, written again by `wam serve` (owner_clock.py)

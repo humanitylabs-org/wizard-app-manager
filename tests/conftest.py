@@ -75,6 +75,8 @@ def _no_real_host_dashboard(request, tmp_path, monkeypatch):
         monkeypatch.setattr(app_routes, "start_watch", lambda *a, **k: None)
     from wam import disk_space   # WAM#1887: `wam serve` must not read or clear the real box's disk
     monkeypatch.setattr(disk_space, "start_watch", lambda *a, **k: None)
+    from wam import external_drive   # wizard-os#1949: nor its USB drives
+    monkeypatch.setattr(external_drive, "start_watch", lambda *a, **k: None)
     from wam import tailnet_phones   # wizard-agent-service#1055: `wam serve` must not read the real box's tailnet
     monkeypatch.setattr(tailnet_phones, "start_watch", lambda *a, **k: None)
     from wam import owner_clock   # wizard-os#1948: nor write the time zone into the real box's apps
