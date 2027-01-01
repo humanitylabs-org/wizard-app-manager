@@ -505,7 +505,8 @@ def _refreshed_service(have: str, want: str) -> str:
 def refresh_units(box: Box, cfg: dict) -> bool:
     """Bring this box's unit files up to this release (an older one had no time limit, #1567, or one shorter than
     its own phases, #1828): on every WizardOS update and at the start of a scheduled run. Only when the service file
-    exists. Drop-ins (`wizard-backup.service.d/`) and an existing timer are never touched. systemd applies the new
+    exists. Drop-ins (`wizard-backup.service.d/`) and an existing timer are not touched here (wam/host_files.py
+    takes drop-ins out on a box that switched from alongside to standard, #1920). systemd applies the new
     limit to a run already going as well. True when rewritten."""
     d = unit_dir(box)
     wam = box.env.get("WAM_BIN") or "%h/.local/bin/wam"

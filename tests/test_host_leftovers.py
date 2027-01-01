@@ -120,7 +120,7 @@ def test_an_unhealthy_agent_starts_the_days_again(box):
     assert aside(box)
 
 
-@pytest.mark.parametrize("use", ["program", "service", "container", "stopped app", "script", "link"])
+@pytest.mark.parametrize("use", ["program", "service", "container", "stopped app", "script", "command link", "link"])
 def test_stays_while_something_uses_it(box, use):
     if use == "program":
         box.used = ["a running program (node, pid 7)"]
@@ -133,6 +133,8 @@ def test_stays_while_something_uses_it(box, use):
         (box.runtipi_root / "user-config/wizardapps/files/app.env").write_text(f"DIR={box.old}/data\n")
     elif use == "script":
         (box.user / ".local/bin/mytool").write_text("#!/bin/sh\nexec ~/.hermes/venv/bin/python x\n")
+    elif use == "command link":
+        (box.user / ".local/bin/mytool").symlink_to(box.old / "scripts/mytool")
     else:
         (box.user / "notes").symlink_to(box.old / "memories")
     run(box, 1)
@@ -207,6 +209,36 @@ def test_what_a_stopping_gateway_writes_does_not_count(box):
     p.write_text("x")
     os.utime(p, (T0 - 100, T0 - 100))
     assert hl.added_since(box.old, T0 - 600) == "profiles/work/skills/new/SKILL.md"
+
+
+def test_the_settings_unlink_writes_do_not_keep_it(box):
+    for name in ("config.yaml", ".env"):                          # step 4 of the switch, after the copy
+        (box.old / name).write_text("x: 1\n")
+        os.utime(box.old / name, (T0 - 100, T0 - 100))
+    run(box, 1)
+    run(box, 5)
+    assert "deleted on" in box.sent[0]
+    run(box, 20)
+    assert aside(box) is None
+
+
+def test_one_the_owner_deleted_himself_is_done(box):
+    import shutil
+    run(box, 1)
+    run(box, 5)
+    shutil.rmtree(aside(box))
+    assert run(box, 6)["left"] == [] and run(box, 30)["left"] == []
+
+
+def test_alongside_gets_it_back_or_says_why_not(box):
+    run(box, 1)
+    run(box, 5)
+    box.old.mkdir()
+    with pytest.raises(SystemExit, match="exists again"):
+        hl.back_for_alongside(box)
+    box.old.rmdir()
+    hl.back_for_alongside(box)
+    assert (box.old / "config.yaml").is_file() and aside(box) is None
 
 
 def test_a_choice_made_before_the_move_counts(box):
@@ -347,6 +379,15 @@ def test_drop_ins_go_and_other_services_are_listed(box):
     line = next(x for x in res["left"] if "not WizardOS's" in x)
     assert "my-bot.service" in line and "sync.service" in line and "vendor" not in line
     assert "wizard-backup" not in line
+
+
+def test_a_drop_in_that_is_a_dead_link_goes_too(box):
+    for unit in ("wizard-backup.service", "wizard-phone-sync.service"):
+        (box.units / unit).write_text("[Service]\n")
+        (box.units / f"{unit}.d").mkdir()
+        (box.units / f"{unit}.d/a.conf").symlink_to("/nowhere")
+    run(box, 1)
+    assert not list(box.units.glob("*.d"))
 
 
 def test_every_service_wam_writes_is_known():

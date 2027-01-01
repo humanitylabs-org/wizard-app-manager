@@ -74,7 +74,7 @@ def _swap(c, st: dict, key: str, sign: str, unit: str, old: list[Path], put) -> 
     aside = Path(c.home) / KEPT / time.strftime("%Y%m%d-%H%M%S") / old[0].parent.name
     aside.mkdir(parents=True, exist_ok=True)
     for p in old:
-        shutil.copy2(p, aside / p.name)
+        shutil.copy2(p, aside / p.name, follow_symlinks=False)
     try:
         put()
         hl.systemctl("daemon-reload")
@@ -84,7 +84,8 @@ def _swap(c, st: dict, key: str, sign: str, unit: str, old: list[Path], put) -> 
     if why:
         old[0].parent.mkdir(exist_ok=True)
         for p in old:
-            shutil.copy2(aside / p.name, p)
+            p.unlink(missing_ok=True)
+            shutil.copy2(aside / p.name, p, follow_symlinks=False)
         hl.systemctl("daemon-reload")
         if was == "active":
             hl.systemctl("restart", unit)
@@ -163,7 +164,11 @@ def _drop_ins(c, st: dict) -> None:
                 p.unlink()
             if not any(d.iterdir()):
                 d.rmdir()
-        _swap(c, st, f"{d.name}/{', '.join(p.name for p in confs)}", _hash(confs), unit.name, confs, put)
+        key = f"{d.name}/{', '.join(p.name for p in confs)}"
+        try:
+            _swap(c, st, key, _hash(confs), unit.name, confs, put)
+        except OSError as e:      # one that can't be handled never holds up the others
+            st["kept"][key] = {"sign": None, "why": str(e)[:160]}
 
 
 def _others() -> list[str]:

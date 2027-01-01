@@ -219,15 +219,18 @@ def _mounts(path: Path) -> list[str]:
 
 
 def launchers(path: Path) -> tuple[list[Path], list[str]]:
-    """(what only starts the old Hermes: its `hermes*` scripts, and links into it; other scripts that name it)."""
+    """(the commands the Hermes installer made: they only start the old one; other commands that use it)."""
     names, mine, other = _names(path), [], []
     with contextlib.suppress(OSError):
         for p in sorted((Path.home() / ".local/bin").iterdir()):
             if p.is_symlink():
-                if names.search(os.path.normpath(p.parent / os.readlink(p))):
-                    mine.append(p)
-            elif p.is_file() and p.stat().st_size < 1 << 16 and names.search(_text(p)):
-                mine.append(p) if p.name.startswith("hermes") else other.append(f"the command {p.name}")
+                uses = names.search(os.path.normpath(p.parent / os.readlink(p)))
+            else:
+                uses = p.is_file() and p.stat().st_size < 1 << 16 and names.search(_text(p))
+            if uses and (p.name.startswith("hermes") or (p.is_symlink() and p.name in ("node", "npm", "npx"))):
+                mine.append(p)
+            elif uses:
+                other.append(f"the command {p.name}")
     return mine, other
 
 
@@ -259,6 +262,8 @@ NOT_OWN = {"installs", "tools", "state", "gateway", "telemetry", "portal-recover
            "cron/ticker_last_success"}
 REBUILT = {"__pycache__", ".git", "node_modules", "site-packages", "checkpoints", "browser-profile", "browser-profiles",
            ".venv", "venv", ".cache", ".tox", ".nox", ".pytest_cache", ".mypy_cache", ".ruff_cache"}   # anywhere
+# Step 4 of the switch (`wizard unlink`) writes the old home's settings back, after the copy.
+UNLINK_WRITES = {"config.yaml", ".env", "plugins/.install-metadata.json"}
 # Opening a database writes to its file, so these count by their newest entry.
 NEWEST = {"state.db": ("chats", "select max(timestamp) from messages"),
           "kanban.db": ("tasks", "select max(created_at) from task_events")}
@@ -281,14 +286,14 @@ def _not_own(rel: Path) -> bool:
         or keep_in_place(str(rel))
 
 
-def added_since(path: Path, since: float) -> str | None:
-    """The first thing of the owner's in this Hermes home that is newer than `since`."""
+def added_since(path: Path, since: float, skip: set[str] | frozenset = frozenset()) -> str | None:
+    """The first thing of the owner's in this Hermes home that is newer than `since`. `skip`: files not to look at."""
     def unreadable(e: OSError):
         raise Stays(f"{e.filename} can't be read")
     for d, dirs, files in os.walk(path, onerror=unreadable):
         rel = Path(d).relative_to(path)
         dirs[:] = [n for n in dirs if not _not_own(rel / n)]
-        for r in (rel / n for n in files if not _not_own(rel / n)):
+        for r in (rel / n for n in files if not _not_own(rel / n) and str(rel / n) not in skip):
             try:
                 if r.name in NEWEST:
                     if _newest(path / r) > since:
@@ -462,6 +467,10 @@ def _advance(c, rt, st: dict, now: float) -> None:
             st.pop("hermes")
             save(c.home, st)
             return
+    if h["stage"] == "aside" and not os.path.lexists(h["aside"]):      # the owner deleted it
+        st["hermes"] = {"move": h["move"], "path": h["path"], "stage": "deleted", "deleted_at": int(now)}
+        save(c.home, st)
+        return
     if h.get("keep"):
         return
     if h["stage"] == "deleting":
@@ -482,7 +491,7 @@ def _advance(c, rt, st: dict, now: float) -> None:
         new = added_since(Path(h["path"]), move["activated_at"] + GRACE)
         if new:
             raise Stays(f"something was added to it after the switch: {new}")
-        h["only_here"] = added_since(Path(h["path"]), move["copied_at"])
+        h["only_here"] = added_since(Path(h["path"]), move["copied_at"], UNLINK_WRITES)
         _set_aside(c, st, now)
     if not h.get("delete_after"):
         _tell(c, st, now)
@@ -492,7 +501,7 @@ def _advance(c, rt, st: dict, now: float) -> None:
         raise Stays(f"a Hermes is in {h['path']} again")
     _unused(c, Path(h["aside"]))
     if not h.get("delete_ok"):
-        h["only_here"] = added_since(Path(h["aside"]), move["copied_at"])
+        h["only_here"] = added_since(Path(h["aside"]), move["copied_at"], UNLINK_WRITES)
         if h["only_here"]:
             raise Stays(f"your Wizard's agent does not have everything in it: {h['only_here']}; "
                         "`wam host-leftovers --delete` deletes it anyway")
@@ -530,11 +539,17 @@ def step(c, rt, now: float | None = None) -> dict | None:
 
 def back_for_alongside(c) -> None:
     """`wam alongside` needs the host Hermes where it was."""
-    st = load(c.home)
-    if (st.get("hermes") or {}).get("stage") in ("moving", "aside"):
-        with _only_one(c.home) as mine, contextlib.suppress(Stays):
-            if mine:
-                _put_back(c, st)
+    with _only_one(c.home) as mine:
+        st = load(c.home)
+        if (st.get("hermes") or {}).get("stage") not in ("moving", "aside"):
+            return
+        try:
+            if not mine:
+                raise Stays("an update is looking at it right now")
+            _put_back(c, st)
+        except (OSError, Stays) as e:
+            raise SystemExit(f"the host Hermes was set aside at {st['hermes'].get('aside')} and could not be put back: "
+                             f"{e}") from None
 
 
 def delete_now(c, rt, now: float | None = None) -> dict | None:
