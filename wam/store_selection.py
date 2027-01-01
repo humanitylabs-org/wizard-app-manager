@@ -105,10 +105,15 @@ def _undo(c, folder, before, selection):
     replay it, even after the publisher ships a fix. On stock Runtipi the recipe goes back to `before` too: nothing
     else refreshes that folder there (the App Manager fetches its own again). Never hides the error that led here."""
     from . import host_access_gate, stock_runtipi
-    try:
-        ours = (folder / '.wizard-commit').read_text().strip() == selection['commit']
-    except OSError:
-        ours = False   # Runtipi refreshed its store meanwhile: that recipe stays
+
+    def holds(d):
+        try:
+            return (d / '.wizard-commit').read_text().strip() == selection['commit']
+        except OSError:
+            return False
+    ours = holds(folder)   # else Runtipi refreshed its store meanwhile: that recipe stays
+    if selection['operation'] != 'install' and holds(c.runtipi_root / 'apps' / folder.parts[-3] / folder.name):
+        ours = False   # the error came after the new version landed and it still runs: never offer the older recipe
     # With owner grants on, the owner allows host access for exactly the recipe lying here: it waits for the next try.
     restore = stock_runtipi.on(c.home) and ours and not host_access_gate.enabled(c.home)
     try:

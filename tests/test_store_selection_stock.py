@@ -169,6 +169,13 @@ def test_an_update_that_did_not_happen_leaves_the_store_folder_as_it_was(box, mo
     assert _files(box.store) == before
 
 
+def test_an_update_that_landed_but_reports_an_error_keeps_its_recipe(box, monkeypatch):
+    """e.g. Runtipi's record lags (`stale_record`, no rollback): the older recipe would downgrade the app later."""
+    monkeypatch.setattr(cli, "app_update", lambda *a, **k: {**box.lands(), "error": "record lags", "rolled_back": False})
+    assert _run(box, "update")["error"] == "record lags"
+    assert (box.store / ".wizard-commit").read_text() == NEW and not (box.store / PIN).exists()
+
+
 def test_with_owner_grants_on_the_recipe_waits_for_the_owner(box, monkeypatch):
     (box.c.home / "app-manager.json").write_text('{"owner_host_access_grants": true}')
     monkeypatch.setattr(cli, "install", lambda *a, **k: (_ for _ in ()).throw(SystemExit("REFUSED")))
