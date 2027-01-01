@@ -12,6 +12,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+THROTTLE_WAIT = 70   # seconds: Runtipi counts requests per minute
+
 
 def read_env(path: Path) -> dict[str, str]:
     env: dict[str, str] = {}
@@ -49,6 +51,27 @@ class RuntipiBusy(RuntipiError):
 
 APP_URN = re.compile(r"[a-z0-9][a-z0-9_-]*:[a-z0-9][a-z0-9_-]*")
 BUSY_MARKS = (b"already has an active job", b"Wait for the current app operation to finish")
+
+
+def _open(r: urllib.request.Request, timeout: float):
+    """Send it; "429 Too Many Requests" is waited out (#1987). Runtipi answers that before it does anything (300
+    requests a minute for the whole box), so asking again is safe, and within a minute it answers. Taken as an answer
+    it failed a Store install halfway and left its pin behind. Never waits longer than the caller's own `timeout`: a
+    page that asks with 3 s gets the 429 at once, as before."""
+    waited = 0
+    while True:
+        try:
+            return urllib.request.urlopen(r, timeout=timeout)
+        except urllib.error.HTTPError as e:
+            if e.code != 429:
+                raise
+            after = str((e.headers or {}).get("Retry-After") or "")
+            pause = max(1, int(after)) if after.isdigit() else 5
+            if waited + pause > min(timeout, THROTTLE_WAIT):
+                raise
+            e.close()
+            time.sleep(pause)
+            waited += pause
 
 
 class Runtipi:
@@ -189,7 +212,7 @@ class Runtipi:
             if data is not None:
                 r.add_header("Content-Type", "application/json")
             try:
-                with urllib.request.urlopen(r, timeout=timeout) as resp:
+                with _open(r, timeout) as resp:
                     raw = resp.read()
                 break
             except urllib.error.HTTPError as e:

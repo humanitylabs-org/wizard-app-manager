@@ -139,6 +139,32 @@ def _undo(c, folder, before, selection):
         print(f"WARNING: the Store folder {folder} could not be put back: {str(e)[:160]}", file=sys.stderr)
 
 
+def _drop_standard_pin(folder, selection):
+    """A Standard pin to a release that is not what got installed holds back every later one. Best effort; kept for
+    the apps that keep theirs after an install too (the system apps, the release's defaults)."""
+    from . import app_updates
+    if selection['source'] != 'standard' or not app_updates.follows_index(folder.name):
+        return
+    try:
+        recipe_dir.drop_file(folder, '.wizard-selection')
+    except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+        print(f"WARNING: {folder.name}'s Store pin could not be dropped: {str(e)[:160]}", file=sys.stderr)
+
+
+def _undo_install(c, app_id, folder, before, selection):
+    """`_undo` when nothing got installed. Runtipi may not say (down, or too busy): its error must not replace the one
+    the install failed with. The recipe then stays, as the app may be there, but a Standard pin goes: an installed app
+    does not keep one either (unpin_standard)."""
+    from . import cli
+    try:
+        if app_id not in cli.installed_ids(c.runtipi()):
+            _undo(c, folder, before, selection)
+        return
+    except Exception as e:  # noqa: BLE001 - any failure to answer
+        print(f"WARNING: Runtipi did not say whether {app_id} is installed: {str(e)[:160]}", file=sys.stderr)
+    _drop_standard_pin(folder, selection)
+
+
 def execute(c, app_id, selection):
     from . import cli, stock_runtipi
     if selection['source'] == 'build':   # #997: resolved only with the switch on (resolve above)
@@ -226,8 +252,7 @@ def _prepare_and_apply(c, app_id, selection, folder, before):
         try:
             result = cli.install(c, app_id, _record=record)
         except BaseException:
-            if app_id not in cli.installed_ids(c.runtipi()):   # nothing got installed
-                _undo(c, folder, before, selection)
+            _undo_install(c, app_id, folder, before, selection)
             raise
     else:
         # #857: checked like the nightly update (no restarting container, endpoint answers); a failed check is
@@ -240,14 +265,17 @@ def _prepare_and_apply(c, app_id, selection, folder, before):
         except SystemExit:
             _undo(c, folder, before, selection)
             raise
-        cli.write_registry(c)
         if result.get('error'):
             _undo(c, folder, before, selection)   # a pin to the failed commit would hold back every later release
+        cli.write_registry(c)
+        if result.get('error'):
             return result
     installed_dir = c.runtipi_root / 'apps' / cli.STORE / app_id
     actual = json.loads((installed_dir / '.wizard-source').read_text())
     actual_commit = (installed_dir / '.wizard-commit').read_text().strip()
     if (actual.get('repo'), actual_commit) != (selection['repo'], selection['commit']):
+        # e.g. stock Runtipi refreshed its store meanwhile, which put the store's own recipe back (#1987)
+        _drop_standard_pin(folder, selection)
         raise ValueError('installed release identity did not match the selection')
     if actual.get('source') != source:
         raise ValueError('installed source did not match the selection')
