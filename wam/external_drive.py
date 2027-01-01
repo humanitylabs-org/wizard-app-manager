@@ -626,7 +626,7 @@ def _copy(c, record: dict) -> None:
                 except FileNotFoundError:
                     ok = False
                 if ok:
-                    row["checked"] = int(time.time())
+                    row.update(checked=int(time.time()), job=record["id"])
                 else:
                     wrong[rel], _ = rows[rel], done.pop(rel)
                     (base / row["to"]).unlink(missing_ok=True)      # never leave a bad copy that looks like a good one
@@ -644,7 +644,8 @@ def _copy(c, record: dict) -> None:
             _save(rows_file, {"files": done})
     good = sum(1 for r in rows if done.get(r, {}).get("checked"))
     trouble = {r: w for r, w in trouble.items() if r in rows and not done.get(r, {}).get("checked")}
-    _note(c, record, files=len(rows), files_done=good, checked=good, copied=good - record["skipped"],
+    new = sum(1 for r in rows if done.get(r, {}).get("job") == record["id"])     # also before an unplug
+    _note(c, record, files=len(rows), files_done=good, checked=good, copied=new, skipped=good - new,
           not_copied=len(rows) - good, library_opens=library_opens(c))
     if good < len(rows):
         why = ", ".join(sorted(set(trouble.values()))) or "not finished"
@@ -652,7 +653,7 @@ def _copy(c, record: dict) -> None:
                              "Keep every original, and ask to copy again.")
     opens = "Your library in Photos still opens." if record["library_opens"] else \
         "Photos didn't answer just now, so open it once to see that your library is there."
-    new, before = record["copied"], record["skipped"]
+    before = good - new
     read = "Every one was read back and matches." if not before else \
         f"New this time: {new}, read back and matching. The other {before} were checked when they were copied." if new else \
         "They were read back and matched when they were copied, and nothing was new."

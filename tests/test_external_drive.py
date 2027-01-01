@@ -350,7 +350,8 @@ def test_a_pulled_drive_waits_and_goes_on_by_itself(with_pin, monkeypatch):
     box.here, box.seq = True, 8
     ed.check(box.c)
     done = box.finish()
-    assert (done["phase"], done["checked"]) == ("done", 5)
+    assert (done["phase"], done["checked"], done["copied"]) == ("done", 5, 5)
+    assert "Every one was read back" in done["message"]
     assert len(count) == 6                       # the two that were there are not copied again
     assert len([c for c in box.calls if c[0] == "erase"]) == 1
 
