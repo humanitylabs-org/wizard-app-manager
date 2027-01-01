@@ -6656,3 +6656,8 @@ Fast-tracked as **fix** after 0h 30m on For testers (2027-01-01T12:20:46Z → 20
 Canonical: wizard-os releases/0.3.1036.json (release train). SHA256: `e08a0c20e22afb80fca901be81648b2369f0ad0880f290e82e1e7033740a2021`.
 Latest 0.3.1035 with Wizard UX 9174fd02 -> f945357d, App Manager 7fc45f61 -> bb212994. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3438 Recommended fix: links to other Wizard apps open from an app's own window; humanitylabs-org/wizard-app-manager#1984 Recommended fix: Store installs and apps work when Wizard is opened at its root address (p. Stable stays 0.3.1035 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.1036
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2020 (release train). `releases/stable` → 0.3.1036; `promotions/0.3.1036.json` sha256 `750e1dc8e4a1cda02e5e7afbcc726f1389afe2a71be5af85aabf4275cfa55828`.
+Fast-tracked as **fix** after 0h 30m on For testers (2027-01-01T13:00:59Z → 2027-01-01T13:31:51Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1036.json`. Installed upgrade 0.3.1035 → 0.3.1036 passed: wizard-os docs/acceptance/promote-0.3.1036.md.
