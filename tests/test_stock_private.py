@@ -149,17 +149,27 @@ def test_an_update_run_puts_it_back_before_it_asks_runtipi(box, monkeypatch):  #
     assert seen == [False, True]                                          # the App Manager box: nothing written
 
 
-def test_a_private_repos_new_version_is_written_for_stock_runtipi(tmp_path, monkeypatch):
-    """After the move refresh_private writes this recipe: the raw one would start on empty Docker volumes."""
+@pytest.mark.parametrize("stock", [True, False])
+def test_a_private_repos_new_version_is_written_for_the_runtipi_this_box_runs(box, monkeypatch, stock):  # noqa: F811
+    """After the move, the raw recipe would start the app on empty Docker volumes."""
+    from types import SimpleNamespace
+    root, home, _, fb = box
+    _own(root, fb, REPO)
+    sp.recipe_dir.replace(_own(root, fb, REPO, app_id="copy"), root / "repos/wizardapps/apps/synth")
+
     def fetch(repo, commit, dest, tok):
         dest.mkdir(parents=True, exist_ok=True)
-        (dest / "wizard.md").write_text("---\nid: synth\nname: S\ntype: view\nruntime: {config: c.json, compose: d.yml}\n---\n# S\n")
+        (dest / "wizard.md").write_text(
+            "---\nid: synth\nname: S\ntype: view\nruntime: {config: c.json, compose: d.yml}\n---\n# S\n")
         (dest / "c.json").write_text('{"id": "synth", "tipi_version": 3}')
         (dest / "d.yml").write_text(yaml.safe_dump({"services": {"synth": MAIN}, "volumes": {"db": {}}}))
-    monkeypatch.setattr(private, "fetch", fetch)
-    monkeypatch.setattr(private, "head_commit", lambda *a: "b" * 40)
-    monkeypatch.setattr(private, "pull", lambda *a: None)
-    monkeypatch.setenv("WIZARD_STOCK_RUNTIPI", "1")
-    private.prepare(tmp_path, "wizardapps", "example/synth", "t", expected_id="synth")
-    doc = yaml.safe_load((tmp_path / "repos/wizardapps/apps/synth/docker-compose.yml").read_text())
-    assert "volumes" not in doc and "${APP_DATA_DIR}/volumes/db:/db" in doc["services"]["synth"]["volumes"]
+    for name, fn in {"fetch": fetch, "token": lambda: "t", "head_commit": lambda *a: "b" * 40, "pull": lambda *a: None}.items():
+        monkeypatch.setattr(private, name, fn)
+    if stock:
+        (home / "stock-runtipi.json").write_text('{"on": true}')
+    row = {"app": {"appName": "synth", "appStoreSlug": "wizardapps", "status": "running"}}
+    got = app_updates.refresh_private(SimpleNamespace(runtipi_root=root, home=home), [row], managed=set())
+    assert got[0].get("to") == "b" * 12, got
+    doc = yaml.safe_load((root / "repos/wizardapps/apps/synth/docker-compose.yml").read_text())
+    assert ("volumes" in doc) is not stock
+    assert ("${APP_DATA_DIR}/volumes/db:/db" in doc["services"]["synth"]["volumes"]) is stock

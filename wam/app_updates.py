@@ -343,7 +343,7 @@ def refresh_private(c, installed: list[dict], *, managed: set[str] | None = None
     so a new release shows as due and the normal update (backup, check, rollback, holds) takes it. Only apps at rest;
     one app's failure (no login, GitHub unreachable, an image this box can't read) never stops the others or the run.
     Returns [{id, repo, from, to}] per moved recipe, or {id, repo, error}."""
-    from . import cli, private
+    from . import cli, private, stock_runtipi
     managed = _release_managed() if managed is None else managed
     out: list[dict] = []
     tok = None
@@ -369,7 +369,8 @@ def refresh_private(c, installed: list[dict], *, managed: set[str] | None = None
             head = private.head_commit(repo, tok)
             if head == have:
                 continue
-            private.prepare(c.runtipi_root, cli.STORE, repo, tok, expected_id=app_id)
+            private.prepare(c.runtipi_root, cli.STORE, repo, tok, expected_id=app_id,
+                            **({"stock": True} if stock_runtipi.on(getattr(c, "home", None)) else {}))
             out.append({"id": app_id, "repo": repo, "from": have[:12], "to": head[:12]})
             print(f"{app_id}: {repo} has a newer commit ({head[:12]}); its recipe is ready to update", file=sys.stderr)
         except Exception as e:  # noqa: BLE001 - one private app never stops the check or the other updates

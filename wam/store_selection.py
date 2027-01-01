@@ -89,7 +89,7 @@ def _private_to_standard(existing, selection):
 
 
 def execute(c, app_id, selection):
-    from . import cli, private
+    from . import cli, private, stock_runtipi
     if selection['source'] == 'build':   # #997: resolved only with the switch on (resolve above)
         from . import agent_builds
         return agent_builds.execute(c, app_id, selection)
@@ -148,7 +148,8 @@ def execute(c, app_id, selection):
     # An exact local recipe remains under normal Runtipi install/update/backup handling.
     record = private.prepare(c.runtipi_root, cli.STORE, selection['repo'], source=source,
                              release=entry if source == 'owner-private' else None,
-                             source_pin={'id': app_id, 'repo': selection['repo'], 'commit': selection['commit']} if source in ('standard', 'link') else None)
+                             source_pin={'id': app_id, 'repo': selection['repo'], 'commit': selection['commit']} if source in ('standard', 'link') else None,
+                             **({'stock': True} if stock_runtipi.on(c.home) else {}))
     folder = c.runtipi_root / 'repos' / cli.STORE / 'apps' / app_id
     from . import app_updates
     if selection['operation'] != 'install':
