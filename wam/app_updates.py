@@ -278,7 +278,12 @@ def unpin_standard(runtipi_root: Path, store: str, app_id: str, managed: set[str
         return False
     if not have or sel.get("commit") != have or sel.get("repo") != src.get("repo"):
         return False
-    pin.unlink(missing_ok=True)
+    from . import recipe_dir
+    try:
+        recipe_dir.drop_file(pin.parent, pin.name)
+    except (OSError, RuntimeError, subprocess.SubprocessError) as e:   # the app itself is fine; the next check retries
+        print(f"WARNING: {app_id}: the Store pin could not be dropped: {str(e)[:160]}", file=sys.stderr)
+        return False
     print(f"{app_id}: the Store pin to {have[:12]} is no longer needed; it follows the App Index again",
           file=sys.stderr)
     return True

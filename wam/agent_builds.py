@@ -658,11 +658,11 @@ def execute(c, build: str, selection: dict) -> dict:
         if current(c, selection):
             return {"status": "running", "note": CURRENT}
     folder = Path(c.runtipi_root) / "repos" / cli.STORE / "apps" / app_id
-    before = _keep(folder)   # on stock Runtipi an app that is not installed still has the store's recipe here
+    before = recipe_dir.keep(folder)   # stock Runtipi holds the store's recipe here also when it is not installed
     try:
         record = prepare(c, selection, app_id)
     except BaseException:
-        _put_back(folder, before)
+        recipe_dir.put_back(folder, before)
         raise
     if operation == "install":
         try:
@@ -671,51 +671,24 @@ def execute(c, build: str, selection: dict) -> dict:
             if app_id not in cli.installed_ids(c.runtipi()):   # nothing installed: leave no recipe of ours behind
                 if before is None:
                     recipe_dir.remove(folder)
-                _put_back(folder, before)
+                recipe_dir.put_back(folder, before)
             raise
         drop_preview(c, app_id)   # an ordinary install: a removed preview's old marker never claims it
-        _forget(before)
+        recipe_dir.forget(before)
         return result
     # an app update: the installed data stays; a failed check rolls back from the update's own backup
     try:   # #1655: new required settings filled like the hourly run; owner-only ones refuse it, nothing changed
         result = app_updates.store_update(c, app_id, lambda: cli.app_update(
             c, app_id, settings=app_updates.settings_step(c, app_id)))
     except SystemExit:
-        _put_back(folder, before)
+        recipe_dir.put_back(folder, before)
         raise
     cli.write_registry(c)
     if result.get("error"):
-        _put_back(folder, before)   # the store recipe follows the version that runs again
+        recipe_dir.put_back(folder, before)   # the store recipe follows the version that runs again
     else:
-        _forget(before)
+        recipe_dir.forget(before)
     return result
-
-
-def _keep(folder: Path) -> Path | None:
-    if not folder.is_dir():
-        return None
-    keep = Path(tempfile.mkdtemp(prefix=".agent-build-before-"))
-    shutil.copytree(folder, keep / "recipe", symlinks=True)
-    return keep
-
-
-def _forget(keep: Path | None) -> None:
-    if keep is not None:
-        shutil.rmtree(keep, ignore_errors=True)
-
-
-def _put_back(folder: Path, keep: Path | None) -> None:
-    if keep is None:
-        return
-    try:
-        from . import recipe_dir
-        tmp = recipe_dir.staging(folder)
-        shutil.copytree(keep / "recipe", tmp, symlinks=True)
-        recipe_dir.replace(tmp, folder)
-    except (OSError, RuntimeError, subprocess.SubprocessError):
-        pass
-    finally:
-        _forget(keep)
 
 
 # --- what `wam build-link` reads inside the agent --------------------------------------------------------------
