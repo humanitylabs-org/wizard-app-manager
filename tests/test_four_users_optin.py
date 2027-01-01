@@ -10,6 +10,7 @@ import importlib
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -160,15 +161,14 @@ def test_agent_user_with_the_layout_writes_the_marked_block(monkeypatch, tmp_pat
     _reload(monkeypatch, tmp_path / "absent")
 
 
-def test_backup_set_does_not_depend_on_the_layout(monkeypatch, tmp_path):
-    """Every box now leaves runtipi-cli-key out of a backup (#1842), so four users needs no list of its own."""
-    from wam.backup import box
+def test_backup_set_does_not_depend_on_the_layout(tmp_path):
+    """Every box now leaves runtipi-cli-key out of a backup (#1842), so four users needs no list of its own.
+    In processes of their own: reloading wam.backup.box here would change its exception classes for later tests."""
     sets = []
     for layout in (tmp_path / "absent", _users_dir(tmp_path) / "layout"):
-        _reload(monkeypatch, layout)
-        sets.append(set(importlib.reload(box).PER_MACHINE))
-    _reload(monkeypatch, tmp_path / "absent")
-    importlib.reload(box)
+        r = subprocess.run([sys.executable, "-c", "from wam.backup import box; print(*sorted(box.PER_MACHINE))"], cwd=REPO,
+                           env={**os.environ, "WIZARD_USERS_LAYOUT": str(layout)}, capture_output=True, text=True, check=True)
+        sets.append(r.stdout.split())
     assert sets[0] == sets[1] and "runtipi-cli-key" in sets[0]
 
 
@@ -338,9 +338,9 @@ def test_not_from_inside_the_session_it_is_about_to_end(tmp_path, script, names,
     assert r.returncode == (0 if ok else 2) and ("systemd-run" in r.stderr) is not ok
 
 
-def _migrate_preflight(tmp_path, mode: str, root_key: bool, groups: str) -> subprocess.CompletedProcess:
+def _migrate_preflight(tmp_path, mode: str, root_key: bool, groups: str, password: str = "P") -> subprocess.CompletedProcess:
     bin_ = tmp_path / "bin"; bin_.mkdir()
-    fakes = {"id": f"echo {groups}", "getent": "echo sudo:x:27:alex", "passwd": "echo root L",
+    fakes = {"id": f"echo {groups}", "getent": "echo sudo:x:27:alex", "passwd": f'[ "$2" = root ] && echo root L || echo "$2" {password}',
              "sshd": "echo permitrootlogin without-password"}
     for n, body in fakes.items():
         (bin_ / n).write_text(f"#!/bin/sh\n{body}\n"); (bin_ / n).chmod(0o755)
@@ -355,9 +355,54 @@ def _migrate_preflight(tmp_path, mode: str, root_key: bool, groups: str) -> subp
     ("keep", False, "alex sudo", True),
     ("drop", True, "alex sudo", True),
     ("drop", False, "alex sudo", False),      # the only administrator: refused before any change
-    ("drop", False, "wizard docker", True),   # the installer's own account is in no sudo group
+    ("drop", True, "wizard docker", True),    # the installer's own account is in no sudo group
+    ("keep", False, "wizard docker", False),  # ... and loses its passwordless sudo: somebody else must be there
 ])
 def test_dropping_sudo_never_locks_the_owner_out(tmp_path, mode, root_key, groups, ok):
     r = _migrate_preflight(tmp_path, mode, root_key, groups)
     assert (r.returncode == 0) is ok and ("goes-on" in r.stdout) is ok, r.stderr
     assert ok or "nothing was changed" in r.stderr
+
+
+@pytest.mark.parametrize("password,root_key,ok", [("L", False, False), ("NP", False, False), ("P", False, True), ("L", True, True)])
+def test_a_sudo_group_without_a_password_is_no_way_in(tmp_path, password, root_key, ok):
+    r = _migrate_preflight(tmp_path, "keep", root_key, "alex sudo", password)
+    assert (r.returncode == 0) is ok and ("nobody could administer" in r.stderr) is not ok
+
+
+def _step9(tmp_path, reconcile_rc: int, start_rc: int, uid: int) -> subprocess.CompletedProcess:
+    body = _between("migrate.sh", "if ! docker ps --format '{{.Names}}' | grep -q '^hermes-agent_wizardapps-hermes-agent-engine-1$'; then\n  # Docker can", "echo \"downtime ends")
+    stub = f"""docker() {{ [ "$1" = exec ] && echo {uid}; return 0; }}; sleep() {{ :; }}
+as_apps() {{ case "$*" in *reconcile*) printf '{{\\n "errors": [\\n  "garden: no"\\n ]\\n}}\\n'; return {reconcile_rc};; *start*) echo START; return {start_rc};; esac; }}"""
+    return subprocess.run(["bash", "-c", f"set -euo pipefail\nSTORE=s PUID=1001 APPACC=a\n{stub}\n{body}\necho DONE"], capture_output=True, text=True)
+
+
+@pytest.mark.parametrize("reconcile_rc,start_rc,uid,ok", [
+    (0, 0, 1001, True),
+    (1, 0, 1001, True),     # another app's network problem is reported, not fatal
+    (0, 1, 1001, False),    # the agent's own start is
+    (0, 0, 1000, False),    # and so is an agent still running as the apps account
+])
+def test_migration_succeeds_only_with_the_agent_up(tmp_path, reconcile_rc, start_rc, uid, ok):
+    r = _step9(tmp_path, reconcile_rc, start_rc, uid)
+    assert ("DONE" in r.stdout) is ok and (r.returncode == 0) is ok, r.stdout + r.stderr
+    assert ("garden: no" in r.stdout) is bool(reconcile_rc)
+
+
+def test_restore_gives_root_owned_settings_to_the_account_that_owns_runtipi(tmp_path):
+    from wam.backup.appdata import RESTORE_SH
+    i = RESTORE_SH.index('if [ -d "$S/user-config" ]')
+    body = RESTORE_SH[i:RESTORE_SH.index("swap \"$S/user-config\"", i)]
+    (tmp_path / "s/user-config").mkdir(parents=True); (tmp_path / "rt/user-config").mkdir(parents=True)
+    (tmp_path / "s/user-config/docker-compose.yml").write_text("services: {}\n")
+    me = os.getuid()
+    bin_ = tmp_path / "bin"; bin_.mkdir()
+    (bin_ / "chown").write_text(f"#!/bin/sh\necho \"$@\" >> {tmp_path}/calls\n"); (bin_ / "chown").chmod(0o755)
+    env = {"PATH": f"{bin_}:{os.environ['PATH']}", "S": str(tmp_path / "s"), "RT": str(tmp_path / "rt")}
+    # files of root are simulated as files of whoever runs the test; nobody else's are touched
+    subprocess.run(["sh", "-euc", body.replace("-user 0", f"-user {me}")], env=env, check=True)
+    call = (tmp_path / "calls").read_text()
+    assert call.startswith(f"-h {me}:") and "docker-compose.yml" in call
+    (tmp_path / "calls").unlink()
+    subprocess.run(["sh", "-euc", body.replace("-user 0", f"-user {me + 12345}")], env=env, check=True)
+    assert not (tmp_path / "calls").exists()

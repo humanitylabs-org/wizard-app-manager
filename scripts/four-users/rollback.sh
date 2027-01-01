@@ -94,5 +94,7 @@ as_apps wam network reconcile >/dev/null || true
 as_apps wam app start "hermes-agent:$STORE" || true
 for _ in $(seq 1 60); do docker exec hermes-agent_wizardapps-hermes-agent-engine-1 id -u hermes 2>/dev/null | grep -qx "$AUID" && break; sleep 2; done
 echo "engine hermes uid: $(docker exec hermes-agent_wizardapps-hermes-agent-engine-1 id -u hermes 2>/dev/null || echo 'not running')"
+docker exec hermes-agent_wizardapps-hermes-agent-engine-1 id -u hermes 2>/dev/null | grep -qx "$AUID" ||
+  { echo "accounts and files are back, but the agent did not start; its backup is kept in $BK: run this again" >&2; exit 1; }
 rm -rf /var/lib/wizard-users
 printf '\nrollback.sh done in %ss\n' "$(( $(date +%s) - T0 ))"

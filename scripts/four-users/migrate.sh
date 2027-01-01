@@ -71,6 +71,11 @@ other_admin() {  # a way to administer the machine that is not $OWNER: prints it
 if [ "$APPS_SUDO" = drop ] && [ -n "$(admin_groups "$OWNER")" ] && ! other_admin >/dev/null; then
   echo "APPS_SUDO=drop: $OWNER is the only account that can administer this machine. Set up another way first; nothing was changed." >&2; exit 2
 fi
+# This removes the owner account's passwordless sudo. Where that is the only way to administer the machine, stop here.
+if [ "$OWNER" = "$OLD" ] && ! other_admin >/dev/null &&
+   ! { [ -n "$(admin_groups "$OWNER")" ] && [ "$(passwd -S "$OWNER" 2>/dev/null | awk '{print $2}')" = P ]; }; then
+  echo "after this nobody could administer the machine: $OWNER loses its passwordless sudo and has no password, and there is no other administrator. Set one up first; nothing was changed." >&2; exit 2
+fi
 install -d -m 700 "$STATE" "$BK"
 
 as_apps() {  # run a command as the apps owner with its user bus
@@ -149,6 +154,8 @@ rm -f "/etc/sudoers.d/90-wizard-$OLD" "/etc/sudoers.d/90-wizard-$APPS"
 if [ -f /etc/sudoers.d/wizard-os-maintenance ] && grep -q "^$OLD " /etc/sudoers.d/wizard-os-maintenance; then
   sed -i "s/^$OLD /$APPS /" /etc/sudoers.d/wizard-os-maintenance
 fi
+gone=$(grep -lE "^[[:space:]]*$OLD[[:space:]]" /etc/sudoers /etc/sudoers.d/* 2>/dev/null | tr '\n' ' ' || true)
+[ -z "$gone" ] || echo "note: sudo rules in ${gone}name $OLD, which no longer exists: they do nothing now (rollback.sh makes them work again)"
 AG=$(admin_groups "$APPS")
 if [ -n "$AG" ] && [ "$APPS_SUDO" = drop ]; then
   for g in $AG; do grep -qx "$g" "$BK/admin-groups" 2>/dev/null || echo "$g" >> "$BK/admin-groups"; gpasswd -d "$APPS" "$g" >/dev/null; done
@@ -335,12 +342,16 @@ step "9. start the Hermes app under the new uid"
 if ! docker ps --format '{{.Names}}' | grep -q '^hermes-agent_wizardapps-hermes-agent-engine-1$'; then
   # Docker can be back before wam has recreated the app's own network (stop removed it): reconcile first,
   # else start fails with "network wizard-app-hermes-agent declared as external, but could not be found".
-  as_apps wam network reconcile >/dev/null
+  # It also answers 1 for a problem of any other app: said here, and not a reason to undo everything. What this app
+  # needs is checked by its start, which does stop the migration.
+  rec=$(as_apps wam network reconcile 2>&1) || { echo "note: wam network reconcile reports a problem:"; echo "$rec" | sed -n '/"errors": \[/,/\]/p' | cut -c1-300; }
   as_apps wam app start "hermes-agent:$STORE"
 fi
 for _ in $(seq 1 60); do
   docker exec hermes-agent_wizardapps-hermes-agent-engine-1 id -u hermes 2>/dev/null | grep -qx "$PUID" && break; sleep 2
 done
+docker exec hermes-agent_wizardapps-hermes-agent-engine-1 id -u hermes 2>/dev/null | grep -qx "$PUID" ||
+  { echo "the agent did not come up as $APPACC ($PUID)" >&2; exit 1; }
 echo "engine hermes uid: $(docker exec hermes-agent_wizardapps-hermes-agent-engine-1 id -u hermes 2>/dev/null || echo '?')"
 echo "downtime ends (all containers started): $(date +%T)"
 

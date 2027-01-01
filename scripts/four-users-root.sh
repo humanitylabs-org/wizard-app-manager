@@ -267,7 +267,7 @@ case "$ACTION" in
     if docker ps --format '{{.Names}}' | grep -qx "$E" &&
        { [ "$moved" = 1 ] || [ "$(docker exec "$E" id -u hermes 2>/dev/null)" != "$(id -u "$APPACC")" ]; }; then
       say "restarting the Hermes app as $APPACC ($(id -u "$APPACC"))"
-      as_apps wam app stop "hermes-agent:$STORE" >/dev/null; as_apps wam network reconcile >/dev/null
+      as_apps wam app stop "hermes-agent:$STORE" >/dev/null; as_apps wam network reconcile >/dev/null || say "note: wam network reconcile reports a problem (see it with: wam network reconcile)"
       as_apps wam app start "hermes-agent:$STORE" >/dev/null
       for _ in $(seq 1 60); do [ "$(docker exec "$E" id -u hermes 2>/dev/null)" = "$(id -u "$APPACC")" ] && break; sleep 2; done
     fi
