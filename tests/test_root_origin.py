@@ -257,5 +257,8 @@ def test_a_failed_restart_is_retried_but_a_list_fixed_in_the_override_is_not(hea
     heal.live["importer"] = {"WIZARD_TRUSTED_ORIGINS": ALIAS}
     assert root_origin.heal(heal, rt) == ["importer"]
     assert root_origin.heal(heal, rt) == ["importer"]
-    user.with_name("docker-compose.yml").write_text(f"environment:\n  WIZARD_TRUSTED_ORIGINS: {ALIAS}\n")
+    override = user.with_name("docker-compose.yml")
+    override.write_text("environment:\n  WIZARD_TRUSTED_ORIGINS: ${WIZARD_TRUSTED_ORIGINS:-}\n")   # follows the saved one
+    assert root_origin.heal(heal, rt) == ["importer"]
+    override.write_text(f"environment:\n  WIZARD_TRUSTED_ORIGINS: {ALIAS}\n")
     assert root_origin.heal(heal, rt) == []

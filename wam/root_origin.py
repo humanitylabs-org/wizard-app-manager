@@ -137,6 +137,7 @@ def _heal_app(c, rt, app_id: str, root: str) -> bool:
         override = (own / "docker-compose.yml").read_text()
     except OSError:
         override = ""
-    # A list written out in the app's compose override never follows the saved one: no restart would change it.
-    return any(v and live.get(k) and k not in override and _wanted(live[k], root) != live[k]
+    # A list written out in the app's compose override (not as `${KEY...}`) never follows the saved one: no restart
+    # would change it.
+    return any(v and live.get(k) and (k not in override or "${" + k in override) and _wanted(live[k], root) != live[k]
                for k, v in saved.items())
