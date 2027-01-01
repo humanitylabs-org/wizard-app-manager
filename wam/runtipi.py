@@ -56,7 +56,7 @@ BUSY_MARKS = (b"already has an active job", b"Wait for the current app operation
 def _open(r: urllib.request.Request, timeout: int):
     """Send it; "429 Too Many Requests" is waited out (#1987). Runtipi answers that before it does anything (300
     requests a minute for the whole box), so asking again is safe, and the next minute it answers. Taken as an answer
-    it failed a Store install halfway and left its pin behind. Still 429 after a little over that minute: raised as before."""
+    it failed a Store install halfway and left its pin behind. Still 429 after that: raised as before."""
     deadline = time.monotonic() + THROTTLE_WAIT
     while True:
         try:
