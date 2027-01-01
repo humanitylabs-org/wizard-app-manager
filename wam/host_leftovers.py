@@ -112,12 +112,13 @@ def switched(home) -> bool:
 
 # ---------------------------------------------------------------- is it still used?
 
-def _names(path: Path) -> re.Pattern:
-    """Finds `path`, or anything in it, in a unit, a script or a settings file."""
-    forms = {str(path), str(path.resolve())}
-    with contextlib.suppress(ValueError):
-        rel = path.relative_to(Path.home())
-        forms |= {f"{h}/{rel}" for h in ("~", "$HOME", "${HOME}", "%h")}
+def _names(path: Path, *more: Path) -> re.Pattern:
+    """Finds `path` (or one of `more`), or anything in it, in a unit, a script or a settings file."""
+    forms = {str(path.resolve())}
+    for p in (path, *more):
+        forms.add(str(p))
+        with contextlib.suppress(ValueError):
+            forms |= {f"{h}/{p.relative_to(Path.home())}" for h in ("~", "$HOME", "${HOME}", "%h")}
     return re.compile("(?:" + "|".join(map(re.escape, sorted(forms))) + r")(?![\w.-])")
 
 
@@ -245,11 +246,12 @@ def _links(c, names: re.Pattern) -> list[str]:
 
 def users(c, path: Path) -> list[str]:
     """Everything on this box that still uses the folder."""
-    real, names = path.resolve(), _names(path)
+    mine, other = launchers(path)
+    real, names, calls = path.resolve(), _names(path), _names(path, *mine)     # a service may call the command
     inside = [p for p in (Path.home(), Path(c.home), c.runtipi_root, Path(__file__))
               if real == p.resolve() or real in p.resolve().parents]
-    return [f"{p} is in it" for p in inside] + _mounts(real) + _processes(names) + _services(names) + _cron(names) \
-        + _apps(c, names) + launchers(path)[1] + _links(c, names)
+    return [f"{p} is in it" for p in inside] + _mounts(real) + _processes(names) + _services(calls) + _cron(calls) \
+        + _apps(c, names) + other + _links(c, names)
 
 
 # ---------------------------------------------------------------- was anything added to it?
@@ -295,7 +297,7 @@ def added_since(path: Path, since: float, skip: set[str] | frozenset = frozenset
         dirs[:] = [n for n in dirs if not _not_own(rel / n)]
         for r in (rel / n for n in files if not _not_own(rel / n) and str(rel / n) not in skip):
             try:
-                if r.name in NEWEST:
+                if r.name in NEWEST and (len(r.parts) == 1 or (r.parts[0] == "profiles" and len(r.parts) == 3)):
                     if _newest(path / r) > since:
                         return f"{NEWEST[r.name][0]} ({r})"
                 elif (path / r).lstat().st_mtime > since:
@@ -368,7 +370,8 @@ def _put_back(c, st: dict) -> None:
             os.rename(kept, name)
     with contextlib.suppress(OSError):
         (path / ".wizardos-launchers").rmdir()
-    st["hermes"] = {"move": h["move"], "path": str(path), "stage": "wait", "healthy_since": None}
+    st["hermes"] = {"move": h["move"], "path": str(path), "stage": "wait", "healthy_since": None,
+                    "keep": bool(h.get("keep"))}
     save(c.home, st)
 
 

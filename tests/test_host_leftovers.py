@@ -241,6 +241,38 @@ def test_alongside_gets_it_back_or_says_why_not(box):
     assert (box.old / "config.yaml").is_file() and aside(box) is None
 
 
+def test_a_service_or_cron_job_that_calls_the_command_holds_it(box, monkeypatch):
+    unit = box.units / "nightly.service"
+    unit.write_text("[Service]\nExecStart=%h/.local/bin/hermes run\n")
+    box.systemd.enabled.add("nightly.service")
+    run(box, 1)
+    assert "nightly.service" in run(box, 5)["left"][0] and box.old.is_dir()
+    unit.unlink()
+    monkeypatch.setattr(hl, "_cron", lambda names: ["a cron job"] if names.search("0 3 * * * ~/.local/bin/hermes") else [])
+    assert "a cron job" in run(box, 6)["left"][0] and box.old.is_dir()
+
+
+def test_keep_outlives_a_return_and_a_new_switch(box):
+    run(box, 1)
+    run(box, 5)
+    hl.choose(box, put_back=False)
+    hl.back_for_alongside(box)
+    journal(box, stamp="20270201-000000-bbbbbb", activated_at=T0 + 10 * DAY)
+    run(box, 11)
+    run(box, 60)
+    assert box.old.is_dir()
+
+
+def test_someone_elses_state_db_counts_by_its_date(box):
+    p = box.old / "workspace/state.db"
+    p.parent.mkdir()
+    p.write_text("not a Hermes database")
+    os.utime(p, (T0 - 1000, T0 - 1000))
+    assert hl.added_since(box.old, T0) is None
+    os.utime(p, (T0 + 9, T0 + 9))
+    assert hl.added_since(box.old, T0) == "workspace/state.db"
+
+
 def test_a_choice_made_before_the_move_counts(box):
     journal(box, activated_at=None)
     run(box, 1)
