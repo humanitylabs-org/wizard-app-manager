@@ -248,7 +248,6 @@ def test_mac_guest_with_odd_volumes_still_says_filevault(box, monkeypatch, volum
 
 def test_no_health_row_until_a_mac_says_something(box, tmp_path):
     from wam import backup_health
-    assert backup_health.status(tmp_path)["checks"] == []
     box.info.unlink(); box.fake["virt"] = "apple"   # a Mac guest whose Mac app doesn't send it (its switch is off)
     assert backup_health.status(tmp_path)["checks"] == []
     assert disk.status()["line"] == "Couldn't check FileVault on this Mac"
