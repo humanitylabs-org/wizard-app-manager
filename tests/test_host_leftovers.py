@@ -194,6 +194,20 @@ def test_what_only_the_old_one_has_is_not_deleted_without_a_yes(box):
     assert aside(box) is None
 
 
+def test_what_a_stopping_gateway_writes_does_not_count(box):
+    for name in ("channel_directory.json", "state/gateway.heartbeat", "cron/ticker_heartbeat", "gateway_state.json",
+                 "installs/x/lib/a.py", "profiles/work/state/gateway.heartbeat", "skills/mine/__pycache__/a.pyc"):
+        p = box.old / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("x")
+        os.utime(p, (T0 - 100, T0 - 100))
+    assert hl.added_since(box.old, T0 - 600) is None
+    p = box.old / "profiles/work/skills/new/SKILL.md"
+    p.parent.mkdir(parents=True)
+    p.write_text("x")
+    assert hl.added_since(box.old, T0 - 600) == "profiles/work/skills/new/SKILL.md"
+
+
 def test_a_choice_made_before_the_move_counts(box):
     journal(box, activated_at=None)
     run(box, 1)

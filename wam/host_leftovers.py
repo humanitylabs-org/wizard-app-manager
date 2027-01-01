@@ -251,31 +251,48 @@ def users(c, path: Path) -> list[str]:
 
 # ---------------------------------------------------------------- was anything added to it?
 
-def _last_message(db: Path) -> float:
+# What a move leaves out besides `keep_in_place` (stock `hermes backup` skips it: installed code, rebuilt caches), and
+# what a gateway writes by only starting, ticking and stopping. At the top of the home or of a profile:
+NOT_OWN = {"installs", "tools", "state", "gateway", "telemetry", "portal-recovery", "lost+found", "browser_profiles",
+           "plugin-update-checks", ".clean_shutdown", ".disk_reserve", "channel_directory.json", "gateway-starts.log",
+           "response_store.db", "runs_idempotency.db", "spawn-ledger.json", "cron/ticker_heartbeat",
+           "cron/ticker_last_success"}
+REBUILT = {"__pycache__", ".git", "node_modules", "site-packages", "checkpoints", "browser-profile", "browser-profiles",
+           ".venv", "venv", ".cache", ".tox", ".nox", ".pytest_cache", ".mypy_cache", ".ruff_cache"}   # anywhere
+# Opening a database writes to its file, so these count by their newest entry.
+NEWEST = {"state.db": ("chats", "select max(timestamp) from messages"),
+          "kanban.db": ("tasks", "select max(created_at) from task_events")}
+
+
+def _newest(db: Path) -> float:
     with contextlib.closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, timeout=10)) as con:
-        return float(con.execute("select max(timestamp) from messages").fetchone()[0] or 0)
+        return float(con.execute(NEWEST[db.name][1]).fetchone()[0] or 0)
 
 
-def added_since(path: Path, since: float) -> str | None:
-    """The first thing of the owner's that is newer than the switch, so not in the container agent. Files a move never
-    carries (logs, caches, code) don't count. A chat database counts by its messages: opening it also writes to it."""
+def _not_own(rel: Path) -> bool:
     from .backup.agents import keep_in_place
     from .backup.move_agent import RUNTIME_NAMES
     from .phone_sync import OWNER_FEED
+    if rel == OWNER_FEED:
+        return True
+    if rel.parts[0] == "profiles" and len(rel.parts) > 2:
+        rel = Path(*rel.parts[2:])
+    return rel.parts[0] in NOT_OWN or str(rel) in NOT_OWN or rel.name in REBUILT | RUNTIME_NAMES \
+        or keep_in_place(str(rel))
 
+
+def added_since(path: Path, since: float) -> str | None:
+    """The first thing of the owner's in this Hermes home that is newer than `since`."""
     def unreadable(e: OSError):
         raise Stays(f"{e.filename} can't be read")
     for d, dirs, files in os.walk(path, onerror=unreadable):
         rel = Path(d).relative_to(path)
-        dirs[:] = [n for n in dirs if not keep_in_place(str(rel / n)) and rel / n != OWNER_FEED]
-        for n in files:
-            r = rel / n
-            if keep_in_place(str(r)) or n in RUNTIME_NAMES:
-                continue
+        dirs[:] = [n for n in dirs if not _not_own(rel / n)]
+        for r in (rel / n for n in files if not _not_own(rel / n)):
             try:
-                if n == "state.db":
-                    if _last_message(path / r) > since:
-                        return f"chats ({r})"
+                if r.name in NEWEST:
+                    if _newest(path / r) > since:
+                        return f"{NEWEST[r.name][0]} ({r})"
                 elif (path / r).lstat().st_mtime > since:
                     return str(r)
             except FileNotFoundError:
