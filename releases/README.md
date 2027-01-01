@@ -6545,3 +6545,9 @@ Fast-tracked as **feature** after 0h 40m on For testers (2027-01-01T03:38:30Z â†
 Canonical: wizard-os releases/0.3.1025.json (release train). SHA256: `8852fe6983699e1dce679f5b461ab3cf6ec4d9c5e92ace8a8344fd23a614e222`.
 Latest 0.3.1024 with Wizard UX 0b739182 -> 7d4f971a, Agent Service de2225dd -> 0aa4fe63. Cut by the release train for merged Recommended fixes: no fix (forced proof run). Stable stays 0.3.1024 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.1026 provenance
+
+Canonical: wizard-os releases/0.3.1026.json (release train). SHA256: `74378c35c727437fa796f277619a019ee57ec40570169e8b162fd921af9faa8a`.
+Latest 0.3.1025 with Wizard UX 7d4f971a -> a104e06c, App Manager 0ad1e11a -> b91cdaf8. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3421 Recommended fix: Sent's badge counts running chats, not ones marked Waiting; humanitylabs-org/wizard-app-manager#1964 Recommended fix: after alongside -> standard the AI apps use the Hermes Agent app, and wam. Stable stays 0.3.1025 until the installed upgrade test passes.
+Channel: on latest only.
