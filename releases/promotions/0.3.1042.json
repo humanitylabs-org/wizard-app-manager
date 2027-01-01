@@ -1,0 +1,16 @@
+{
+  "version": "0.3.1042",
+  "latest_since": "2027-01-01T17:25:03Z",
+  "promoted_at": "2027-01-01T17:54:09Z",
+  "upgrade_test": {
+    "from": "0.3.1040",
+    "to": "0.3.1042",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.1042.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-ux#3444 Recommended fix: a photo still uploading stays with the unsent message it was added to; humanitylabs-org/wizard-app-manager#1973 Recommended fix: the owner's own apps come along when a box moves to stock Runtipi). Installed upgrade 0.3.1040 -> 0.3.1042 passed on a disposable KVM guest (public os.sh): 198 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#3444 [fix] Recommended fix: a photo still uploading stays with the unsent message it was ad; wizard-ux#3445 [feature] Projects home shows only projects, no Other chats list (switch wizard/projects); wizard-app-manager#1973 [fix] Recommended fix: the owner's own apps come along when a box moves to stock Runti; wizard-app-manager#2004 [maintenance] Maintenance: mirror WizardOS 0.3.1040 onto latest (release train); wizard-app-manager#2005 [maintenance] Maintenance: mirror WizardOS stable 0.3.1040 (release train, feature). Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}

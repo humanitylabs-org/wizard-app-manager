@@ -6712,3 +6712,8 @@ Channel: on latest only.
 Canonical: wizard-os releases/0.3.1042.json (release train). SHA256: `f265eb769e7bed3ea12304d509dabd4c12cbb086716f573902152c2c6eb54634`.
 Latest 0.3.1041 with Wizard UX 64ffafe9 -> fb32ce7f. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3444 Recommended fix: a photo still uploading stays with the unsent message it was added to; humanitylabs-org/wizard-app-manager#1973 Recommended fix: the owner's own apps come along when a box moves to stock Runtipi. Stable stays 0.3.1040 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.1042
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2036 (release train). `releases/stable` → 0.3.1042; `promotions/0.3.1042.json` sha256 `c276d5e0fe2ef45e5d6be5936c42af79d8e7fc8f97592b5953abd17e7790cf6a`.
+Fast-tracked as **feature** after 0h 29m on For testers (2027-01-01T17:25:03Z → 2027-01-01T17:54:09Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1042.json`. Installed upgrade 0.3.1040 → 0.3.1042 passed: wizard-os docs/acceptance/promote-0.3.1042.md.
