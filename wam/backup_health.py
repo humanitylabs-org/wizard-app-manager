@@ -176,7 +176,7 @@ def main_agent_row(home: Path) -> dict | None:
 
 def status(home: Path, now: float | None = None) -> dict:
     from . import disk
-    rows = [r for r in (backup_row(home, now), main_agent_row(home), disk.mac_health_row()) if r]
+    rows = [r for r in (backup_row(home, now), main_agent_row(home)) if r] + disk.health_rows(Path(home))
     return {"available": True, "checks": rows,
             "checkedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() if now is None else now))}
 

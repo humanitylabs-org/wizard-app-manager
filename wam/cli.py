@@ -4573,6 +4573,9 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:2] == ["disk", "reseal"]:   # wizard-os spec/DISK_ENCRYPTION.md: at the box, as root
         from . import disk_reseal
         return disk_reseal.main(argv[2:])
+    if argv[:2] == ["disk", "drive"]:    # docs/DRIVE_ENCRYPTION.md: the owner himself, in a terminal, as root
+        from . import drive_encrypt
+        return drive_encrypt.main(argv[2:])
     if argv and argv[0] == "backup":   # docs/BACKUP.md: encrypted backup, restore, move, scheduled backups
         from .backup.cli import main as backup_main
         return backup_main(argv[1:])
@@ -4710,7 +4713,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="remount Hermes's session files in the Agent Service if Hermes replaced them (the timer)")
     dk = sub.add_parser("disk", help="disk encryption: status (read-only: encrypted, sealed to the security chip, "
                                      "recovery key); reseal (sudo, at the box, after a deliberate firmware or Secure "
-                                     "Boot change). wizard-os spec/DISK_ENCRYPTION.md. space: how full the "
+                                     "Boot change). drive (in a terminal: encrypt a data drive, or set up a new "
+                                     "one). wizard-os spec/DISK_ENCRYPTION.md. space: how full the "
                                      "disk is and what uses it")
     dk.add_argument("action", choices=("status", "space")); dk.add_argument("--json", action="store_true")
     dk.add_argument("--check", action="store_true",
@@ -4780,6 +4784,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "disk":
         from . import disk
         res = disk.status(registry.home())
+        res["disks"] = disk.health_rows(registry.home())
         print(json.dumps(res, indent=2) if args.json else disk.describe(res))
         return 0
     if args.cmd == "app-rename":
