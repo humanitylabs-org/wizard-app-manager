@@ -1,5 +1,6 @@
 """The owner's own apps come along when a box moves to stock Runtipi (#1922, wam/stock_private.py)."""
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -67,6 +68,8 @@ def _refused(box_, match):
     (None, "no record of where it came from"),
     ({"repo": "humanitylabs-org/synth"}, "a store app, from humanitylabs-org/synth"),
     ({"repo": "humanitylabs-org/synth", "private": True, "source": "standard"}, "a store app"),
+    ({"repo": "humanitylabs-org/synth", "private": True}, "an old install from humanitylabs-org/synth"),
+    ({"repo": "HumanityLabs-org/wizard-ux", "private": True, "source": "owner-private"}, "a store app"),
 ])
 def test_a_store_app_or_an_unknown_one_still_refuses(box, source, why):  # noqa: F811
     _own(box[0], box[3], source)
@@ -84,6 +87,11 @@ def test_a_store_app_or_an_unknown_one_still_refuses(box, source, why):  # noqa:
 def test_an_own_app_stock_runtipi_cannot_run_refuses_before_any_change(box, compose, status, why):  # noqa: F811
     _own(box[0], box[3], LOCAL, compose=compose, status=status)
     _refused(box, r"can't come along: synth \(.*" + why)
+
+
+def test_an_app_wizardos_installs_itself_is_a_missing_store_app_whatever_its_record(box):  # noqa: F811
+    _own(box[0], box[3], {**REPO, "repo": "someone/troubleshooter"}, app_id="wizard-troubleshooter")
+    _refused(box, r"not in the stock Wizard store: wizard-troubleshooter \(a store app")
 
 
 def test_an_own_app_with_the_id_of_a_store_app_is_never_replaced(box):  # noqa: F811
@@ -122,6 +130,20 @@ def test_a_move_that_fails_puts_the_own_app_back_exactly(box, monkeypatch):  # n
     with pytest.raises(OSError):
         sm.to_stock(root, home, fb, URL, stamp="P4")
     assert {n: _tree(root / n) for n in keep} == keep and fb.store_url == "https://apps.aiwizards.com"
+
+
+@pytest.mark.parametrize("left", ["synth.wam-old", None])
+def test_a_finish_killed_between_its_renames_is_finished_by_the_next_run(box, left):  # noqa: F811
+    root, home, _, fb = box
+    d = _own(root, fb, LOCAL)
+    sm.to_stock(root, home, fb, URL, stamp="P5")
+    shutil.copytree(d, d.with_name("synth.wam-new"))
+    (d.with_name("synth.wam-new") / "wizard.md").unlink()                 # a copy that was not finished
+    if left:
+        d.rename(d.with_name(left))
+    assert not sm.finish(root, home, fb)["failed"]
+    assert (d / "wizard.md").is_file() and "volumes/db" in (d / "docker-compose.yml").read_text()
+    assert [p.name for p in d.parent.glob("synth*")] == ["synth"]
 
 
 def test_a_recipe_the_store_folder_lost_comes_back(box):  # noqa: F811

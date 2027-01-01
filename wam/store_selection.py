@@ -149,7 +149,7 @@ def execute(c, app_id, selection):
     record = private.prepare(c.runtipi_root, cli.STORE, selection['repo'], source=source,
                              release=entry if source == 'owner-private' else None,
                              source_pin={'id': app_id, 'repo': selection['repo'], 'commit': selection['commit']} if source in ('standard', 'link') else None,
-                             **({'stock': True} if stock_runtipi.on(c.home) else {}))
+                             **stock_runtipi.recipe_args(c.home))
     folder = c.runtipi_root / 'repos' / cli.STORE / 'apps' / app_id
     from . import app_updates
     if selection['operation'] != 'install':

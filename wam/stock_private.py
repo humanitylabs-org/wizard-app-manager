@@ -19,10 +19,10 @@ from pathlib import Path
 
 import yaml
 
-from . import packaging, recipe_dir, stock_recipe, wizardmd
+from . import packaging, recipe_dir, slots, stock_recipe, wizardmd
 
 STORE = "wizardapps"
-OWN_SOURCES = (None, "owner-private", "link")      # what private.prepare records for an owner's repo or link
+OWN_SOURCES = ("owner-private", "link")            # what private.prepare records for an owner's repo or link
 RECIPE = ("docker-compose.yml", "config.json")     # the two files that differ between the App Manager and stock
 
 
@@ -44,13 +44,28 @@ def is_local(src: dict) -> bool:
 
 
 def is_private(src: dict) -> bool:
-    """The owner's own app: built on this box, or installed from their own repo or a link, never from the store."""
-    return is_local(src) or (src.get("private") is True and bool(_repo(src)) and src.get("source") in OWN_SOURCES)
+    """The owner's own app: built on this box, or installed from their own repo or a link. Never an app WizardOS
+    installs itself: one that is in no index is fetched as `owner-private` too, and releases before 25 Oct 2026 wrote
+    `private` with no source for every default (repo_moves._release_record), so `private` alone proves nothing."""
+    if is_local(src):
+        return True
+    repo = _repo(src).lower()
+    return bool(repo) and src.get("private") is True and src.get("source") in OWN_SOURCES and repo not in official()
+
+
+def official() -> set[str]:
+    """The repos of the apps WizardOS installs by itself (the spots' defaults, as this box's release names them)."""
+    repos = [(d or {}).get("repo") for d in slots.load_defaults().values()]
+    return {r.lower() for r in [*repos, *slots.RETIRED_REPOS.values()] if isinstance(r, str)}
 
 
 def missing_reason(src: dict) -> str:
     """Why an app that is not in the stock store can't come along either (only for one that is not private)."""
-    return f"a store app, from {_repo(src)}" if _repo(src) else "this box has no record of where it came from"
+    if not _repo(src):
+        return "this box has no record of where it came from"
+    if src.get("private") is True and src.get("source") is None:
+        return f"an old install from {_repo(src)}, which doesn't say if it is a store app or the owner's own"
+    return f"a store app, from {_repo(src)}"
 
 
 def collision(mine: dict, theirs: dict) -> str | None:
@@ -139,11 +154,12 @@ def keep_recipes(root: Path) -> list[str]:
         dst = store / d.name
         if (dst / "config.json").is_file() and not collision(mine, source(dst)):
             continue
+        tmp = recipe_dir.staging(dst)
         try:
-            tmp = recipe_dir.staging(dst)
             shutil.copytree(d, tmp, symlinks=True)
             recipe_dir.replace(tmp, dst)
             out.append(d.name)
         except (OSError, RuntimeError, shutil.Error) as e:   # tried again on the next round
+            recipe_dir.discard(tmp, dst)
             print(f"note: {d.name}'s own recipe not put back in the store folder ({str(e)[:160]})", file=sys.stderr)
     return out

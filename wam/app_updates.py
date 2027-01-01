@@ -370,7 +370,7 @@ def refresh_private(c, installed: list[dict], *, managed: set[str] | None = None
             if head == have:
                 continue
             private.prepare(c.runtipi_root, cli.STORE, repo, tok, expected_id=app_id,
-                            **({"stock": True} if stock_runtipi.on(getattr(c, "home", None)) else {}))
+                            **stock_runtipi.recipe_args(getattr(c, "home", None)))
             out.append({"id": app_id, "repo": repo, "from": have[:12], "to": head[:12]})
             print(f"{app_id}: {repo} has a newer commit ({head[:12]}); its recipe is ready to update", file=sys.stderr)
         except Exception as e:  # noqa: BLE001 - one private app never stops the check or the other updates

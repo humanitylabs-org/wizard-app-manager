@@ -43,7 +43,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import runtipi_base, stock_private
+from . import runtipi_base, slots, stock_private
 
 STORE = "wizardapps"
 STATE = "stock-move.json"                 # in the Wizard home: the last move and what it saved
@@ -164,7 +164,7 @@ def plan(root: Path, store_dir: Path, apps: list[dict], read=None) -> dict:
     other_stores: {store: [ids]}, hermes: reason|None}. `private`: the owner's own app, carried along (#1922);
     `missing`: a store app the stock store lacks; `blocked`: the owner's own app that can't be carried."""
     root, store_dir = Path(root), Path(store_dir)
-    move, hermes = [], None
+    move, hermes, system = [], None, slots.system_apps()
     missing: dict[str, str] = {}
     blocked: dict[str, str] = {}
     others: dict[str, list[str]] = {}
@@ -175,7 +175,7 @@ def plan(root: Path, store_dir: Path, apps: list[dict], read=None) -> dict:
         src, live = store_dir / "apps" / a["id"], root / "apps" / STORE / a["id"]
         mine = stock_private.source(live)
         if not (src / "config.json").is_file():
-            if a["id"] == HERMES or not stock_private.is_private(mine):
+            if a["id"] in system or not stock_private.is_private(mine):
                 missing[a["id"]] = stock_private.missing_reason(mine)
             elif why := stock_private.refusal(root, a):
                 blocked[a["id"]] = why
@@ -456,11 +456,14 @@ def finish(root: Path, home: Path, box, restart=None) -> dict:
     for app_id, m in sorted(state["apps"].items()):
         try:
             src, dst = box.data(f"repos/{STORE}/apps/{app_id}"), box.data(f"apps/{STORE}/{app_id}")
+            # Swapped by renames: a run killed at any point leaves a whole folder for the next one.
             # The owner's own app keeps its installed folder as it is, but for the files stock Runtipi reads otherwise.
             fill = ('cp -a "$2" "$2.wam-new" && cp "$1/docker-compose.yml" "$1/config.json" "$2.wam-new/"'
                     if m.get("private") else 'cp -a "$1" "$2.wam-new"')
-            box.sh(f'[ -f "$1/config.json" ] || exit 3; rm -rf "$2.wam-new"; {fill} && '
-                   'rm -rf "$2" && mv "$2.wam-new" "$2"', src, dst)
+            box.sh('[ -f "$1/config.json" ] || exit 3; '
+                   '[ -e "$2" ] || [ ! -e "$2.wam-old" ] || mv "$2.wam-old" "$2"; '
+                   f'rm -rf "$2.wam-new" "$2.wam-old"; {fill} && '
+                   '{ [ ! -e "$2" ] || mv "$2" "$2.wam-old"; } && mv "$2.wam-new" "$2" && rm -rf "$2.wam-old"', src, dst)
             box.psql(f"UPDATE app SET version={int(m['store_version'])} WHERE app_name={_q(app_id)} "
                      f"AND app_store_slug={_q(STORE)};")
             moved.append(app_id)
