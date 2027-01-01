@@ -24,8 +24,9 @@ BRIDGE = "wizard-backup-bridge"
 BRIDGE_FILES = ("backup_bridge.py", "standby_space.py")
 BRIDGE_KEY = "the Backup app's host helper"
 SETTLE = 15
-# Every service WizardOS itself puts on a host (without .service/.timer).
-OWN = {"wizard-agent-runtime", "wizard-app-manager-api", "wizard-app-updates", "wizard-backup", BRIDGE,
+# Every service WizardOS itself puts on a host (without .service/.timer). The first is Human Handoff's.
+OWN = {"hermes-human-handoff-cleanup",
+       "wizard-agent-runtime", "wizard-app-manager-api", "wizard-app-updates", "wizard-backup", BRIDGE,
        "wizard-guardian", "wizard-host-dashboard", "wizard-os-hermes-catch-up", "wizard-os-maintain", "wizard-owner-edge",
        "wizard-os-update", "wizard-os-update-night", "wizard-os-update-testers", "wizard-phone-sync",
        "wizard-restart-notice", "wizard-session-mounts", "wizard-store-data", "wizard-troubleshooter",

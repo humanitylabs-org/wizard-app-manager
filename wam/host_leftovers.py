@@ -33,6 +33,8 @@ import sys
 import time
 from pathlib import Path
 
+from .human_handoff import SKILL as HANDOFF_SKILL
+
 STATE = "host-leftovers.json"
 DAY = 86400
 HEALTHY_DAYS = 3
@@ -261,7 +263,7 @@ def users(c, path: Path) -> list[str]:
 NOT_OWN = {"installs", "tools", "state", "gateway", "telemetry", "portal-recovery", "lost+found", "browser_profiles",
            "plugin-update-checks", ".clean_shutdown", ".disk_reserve", "channel_directory.json", "gateway-starts.log",
            "response_store.db", "runs_idempotency.db", "spawn-ledger.json", "cron/ticker_heartbeat",
-           "cron/ticker_last_success"}
+           "cron/ticker_last_success", f"skills/{HANDOFF_SKILL}/SKILL.md"}      # the last: WizardOS put it there
 REBUILT = {"__pycache__", ".git", "node_modules", "site-packages", "checkpoints", "browser-profile", "browser-profiles",
            ".venv", "venv", ".cache", ".tox", ".nox", ".pytest_cache", ".mypy_cache", ".ruff_cache"}   # anywhere
 # Step 4 of the switch (`wizard unlink`) writes the old home's settings back, after the copy.
