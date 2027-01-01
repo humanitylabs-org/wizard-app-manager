@@ -40,10 +40,10 @@ def test_only_the_default_https_port_is_dropped():
 
 
 def test_the_store_accepts_the_origin_a_browser_sends_from_the_root_address(box, monkeypatch):
-    monkeypatch.setattr(si, "own_ips", lambda: {"100.64.0.1"})
+    monkeypatch.setattr(si, "own_ips", lambda: {"fd00::1"})
     got = si.served_origins(HOST)
     assert got == {ROOT, ALIAS}
-    headers = {"Tailscale-User-Login": "o@example.com", "X-Forwarded-For": "100.64.0.9", "X-Wizard-Store": "1",
+    headers = {"Tailscale-User-Login": "o@example.com", "X-Forwarded-For": "fd00::9", "X-Wizard-Store": "1",
                "Content-Type": "application/json"}
     assert si.check_request({**headers, "Origin": ROOT}, "o@example.com", got) is None
     assert si.check_request({**headers, "Origin": f"{ROOT}:443"}, "o@example.com", got) is None   # the same origin
