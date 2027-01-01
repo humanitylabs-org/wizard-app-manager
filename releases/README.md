@@ -6551,3 +6551,25 @@ Channel: on latest only.
 Canonical: wizard-os releases/0.3.1026.json (release train). SHA256: `74378c35c727437fa796f277619a019ee57ec40570169e8b162fd921af9faa8a`.
 Latest 0.3.1025 with Wizard UX 7d4f971a -> a104e06c, App Manager 0ad1e11a -> b91cdaf8. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3421 Recommended fix: Sent's badge counts running chats, not ones marked Waiting; humanitylabs-org/wizard-app-manager#1964 Recommended fix: after alongside -> standard the AI apps use the Hermes Agent app, and wam. Stable stays 0.3.1025 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.1026
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1992 (release train). `releases/stable` → 0.3.1026; `promotions/0.3.1026.json` sha256 `d8f28718fb2b4b4bf8f134101dcd3ab86250626f5d73626515f6505cd610c854`.
+Fast-tracked as **fix** after 0h 36m on For testers (2027-01-01T05:13:20Z → 2027-01-01T05:49:46Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1026.json`. Installed upgrade 0.3.1024 → 0.3.1026 passed: wizard-os docs/acceptance/promote-0.3.1026.md.
+
+## 0.3.1027 provenance
+
+Canonical: wizard-os releases/0.3.1027.json (release train). SHA256: `b4b248a5bb1955a4459bde7685d94907fec02a9f918c1633228e64dcb6a4abbe`.
+Latest 0.3.1026 with Wizard UX a104e06c -> 2da36be2, App Manager b91cdaf8 -> bfa4bd0a. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3422 Recommended fix: the voice note's play button is bigger, centred and follows the skin; humanitylabs-org/wizard-ux#3423 Recommended fix: the dot beside an app in the Apps column says "open" when you point at it; humanitylabs-org/wizard-app-manager#1967 Recommended fix: an app's own dashboard login is left alone at every update (#1921). Stable stays 0.3.1026 until the installed upgrade test passes.
+Channel: on latest only.
+
+## stable 0.3.1027
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1994 (release train). `releases/stable` → 0.3.1027; `promotions/0.3.1027.json` sha256 `63c838e6403a9bce72901c8695deda9747aa009fa4ec3e2e0e4439f454328a44`.
+Fast-tracked as **feature** after 0h 32m on For testers (2027-01-01T05:57:55Z → 2027-01-01T06:30:42Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1027.json`. Installed upgrade 0.3.1026 → 0.3.1027 passed: wizard-os docs/acceptance/promote-0.3.1027.md.
+
+## 0.3.1028 provenance
+
+Canonical: wizard-os releases/0.3.1028.json (release train). SHA256: `39d7c26bda012854d49f9b28a8c66c9fcee66d14871df184094f77b0e5decc21`.
+Latest 0.3.1027 with Wizard UX 2da36be2 -> 1e4eef4a, Agent Service 0aa4fe63 -> 698f3970. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3426 Recommended fix: the Sending pill keeps a clear gap above the Inbox / Sent bar on the desk. Stable stays 0.3.1027 until the installed upgrade test passes.
+Channel: on latest only.
