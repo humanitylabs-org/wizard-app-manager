@@ -31,6 +31,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -668,7 +669,12 @@ def execute(c, build: str, selection: dict) -> dict:
         try:
             result = cli.install(c, app_id, _record=record)
         except BaseException:
-            if app_id not in cli.installed_ids(c.runtipi()):   # nothing installed: leave no recipe of ours behind
+            try:
+                gone = app_id not in cli.installed_ids(c.runtipi())
+            except Exception as e:  # noqa: BLE001 - no answer must not replace the install's own error (#1987)
+                print(f"WARNING: Runtipi did not say whether {app_id} is installed: {str(e)[:160]}", file=sys.stderr)
+                gone = False
+            if gone:   # nothing installed: leave no recipe of ours behind
                 if before is None:
                     recipe_dir.remove(folder)
                 recipe_dir.put_back(folder, before)

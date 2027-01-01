@@ -140,8 +140,10 @@ def _undo(c, folder, before, selection):
 
 
 def _drop_standard_pin(folder, selection):
-    """A Standard pin to a release that is not what got installed holds back every later one. Best effort."""
-    if selection['source'] != 'standard':
+    """A Standard pin to a release that is not what got installed holds back every later one. Best effort; kept for
+    the apps that keep theirs after an install too (the system apps, the release's defaults)."""
+    from . import app_updates
+    if selection['source'] != 'standard' or not app_updates.follows_index(folder.name):
         return
     try:
         recipe_dir.drop_file(folder, '.wizard-selection')

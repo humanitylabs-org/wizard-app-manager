@@ -53,21 +53,25 @@ APP_URN = re.compile(r"[a-z0-9][a-z0-9_-]*:[a-z0-9][a-z0-9_-]*")
 BUSY_MARKS = (b"already has an active job", b"Wait for the current app operation to finish")
 
 
-def _open(r: urllib.request.Request, timeout: int):
+def _open(r: urllib.request.Request, timeout: float):
     """Send it; "429 Too Many Requests" is waited out (#1987). Runtipi answers that before it does anything (300
-    requests a minute for the whole box), so asking again is safe, and the next minute it answers. Taken as an answer
-    it failed a Store install halfway and left its pin behind. Still 429 after that: raised as before."""
-    deadline = time.monotonic() + THROTTLE_WAIT
+    requests a minute for the whole box), so asking again is safe, and within a minute it answers. Taken as an answer
+    it failed a Store install halfway and left its pin behind. Never waits longer than the caller's own `timeout`: a
+    page that asks with 3 s gets the 429 at once, as before."""
+    waited = 0
     while True:
         try:
             return urllib.request.urlopen(r, timeout=timeout)
         except urllib.error.HTTPError as e:
-            left = deadline - time.monotonic()
-            if e.code != 429 or left <= 0:
+            if e.code != 429:
                 raise
             after = str((e.headers or {}).get("Retry-After") or "")
+            pause = max(1, int(after)) if after.isdigit() else 5
+            if waited + pause > min(timeout, THROTTLE_WAIT):
+                raise
             e.close()
-            time.sleep(min(left, max(1, int(after) if after.isdigit() else 5)))
+            time.sleep(pause)
+            waited += pause
 
 
 class Runtipi:

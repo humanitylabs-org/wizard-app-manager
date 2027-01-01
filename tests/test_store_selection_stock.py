@@ -253,10 +253,21 @@ def test_a_failed_update_drops_its_pin_when_the_registry_cannot_be_written(box, 
     assert _files(box.store) == before
 
 
+def test_a_release_managed_app_keeps_its_pin_when_runtipi_does_not_answer(box, monkeypatch):
+    def install(*a, **k):
+        monkeypatch.setattr(cli, "installed_ids", lambda rt: (_ for _ in ()).throw(RuntipiError("down")))
+        raise RuntimeError("no such image")
+    monkeypatch.setattr(cli, "install", install)
+    monkeypatch.setattr(au, "_release_managed_strict", lambda: {"demo"})
+    with pytest.raises(RuntimeError, match="no such image"):
+        _run(box, "install")
+    assert (box.store / PIN).exists()
+
+
 @pytest.fixture
 def throttled(monkeypatch):
-    """A real server that answers 429 `left` times, then 200; the clock only moves when wam sleeps."""
-    t = SimpleNamespace(left=0, seen=[], slept=[], now=0.0)
+    """A real server that answers 429 `left` times, then 200; wam's sleeps are only written down."""
+    t = SimpleNamespace(left=0, seen=[], slept=[])
 
     class H(http.server.BaseHTTPRequestHandler):
         def do_POST(self):
@@ -272,11 +283,7 @@ def throttled(monkeypatch):
             pass
     srv = http.server.HTTPServer(("127.0.0.1", 0), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-
-    def sleep(s):
-        t.slept.append(s)
-        t.now += s
-    monkeypatch.setattr(runtipi, "time", SimpleNamespace(time=time.time, sleep=sleep, monotonic=lambda: t.now))
+    monkeypatch.setattr(runtipi, "time", SimpleNamespace(time=time.time, sleep=t.slept.append))
     t.rt = runtipi.Runtipi(f"http://127.0.0.1:{srv.server_port}", "secret")
     yield t
     srv.shutdown()
@@ -293,4 +300,12 @@ def test_too_many_requests_for_over_a_minute_is_an_error(throttled):
     throttled.left = 99
     with pytest.raises(RuntipiError, match="-> 429:"):
         throttled.rt.req("POST", "/x", {"a": 1})
-    assert sum(throttled.slept) == runtipi.THROTTLE_WAIT
+    assert throttled.slept == [20, 20, 20]
+
+
+def test_a_caller_with_a_short_timeout_hears_too_many_requests_at_once(throttled):
+    """e.g. the page the owner sees while an app restarts (owner_edge asks with 3 s)."""
+    throttled.left = 1
+    with pytest.raises(RuntipiError, match="-> 429:"):
+        throttled.rt.req("POST", "/x", {"a": 1}, timeout=3)
+    assert throttled.slept == []

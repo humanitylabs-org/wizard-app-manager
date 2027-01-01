@@ -251,6 +251,13 @@ def _built_here(runtipi_root: Path, store: str, app_id: str) -> bool:
     return isinstance(src, dict) and src.get("source") == "agent-build"
 
 
+def follows_index(app_id: str, managed: set[str] | None = None) -> bool:
+    """A Standard pin may go for this app: not the shell, Agent Service or Hermes, nor an app the release pins."""
+    if managed is None:
+        managed = _release_managed_strict()
+    return managed is not None and app_id not in SYSTEM_APPS and app_id not in managed
+
+
 def unpin_standard(runtipi_root: Path, store: str, app_id: str, managed: set[str] | None = None) -> bool:
     """Drop the pin a Standard Store Get/Update leaves behind (wizard-os#614).
 
@@ -262,9 +269,7 @@ def unpin_standard(runtipi_root: Path, store: str, app_id: str, managed: set[str
     Kept: the shell, Agent Service and Hermes, apps the WizardOS release pins (release defaults), owner-private,
     link and channel selections (their installed source is not `standard`), and a pin whose commit is not the
     installed one yet (an install or update still running)."""
-    if managed is None:
-        managed = _release_managed_strict()
-    if managed is None or app_id in SYSTEM_APPS or app_id in managed:
+    if not follows_index(app_id, managed):
         return False
     pin = Path(runtipi_root) / "repos" / store / "apps" / app_id / ".wizard-selection"
     live = Path(runtipi_root) / "apps" / store / app_id
