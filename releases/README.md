@@ -6672,3 +6672,9 @@ Channel: on latest only.
 
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2023 (release train). `releases/stable` → 0.3.1037; `promotions/0.3.1037.json` sha256 `5e98fcb97470788acfdb7524d1b23a27da2302838dd4e5b9bc655071c6b51934`.
 Fast-tracked as **feature** after 0h 40m on For testers (2027-01-01T13:56:42Z → 2027-01-01T14:36:58Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1037.json`. Installed upgrade 0.3.1036 → 0.3.1037 passed: wizard-os docs/acceptance/promote-0.3.1037.md.
+
+## 0.3.1038 provenance
+
+Canonical: wizard-os releases/0.3.1038.json (release train). SHA256: `77b6e1a8cb7cdb58a1bf07ab7fa3fe2e32b207d08242b22347ea1eb0c3a3adf9`.
+Latest 0.3.1037 with App Manager bb212994 -> f0a11be3. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-app-manager#1994 Recommended fix: Human Handoff leaves the switched-off host Hermes alone after alongside -. Stable stays 0.3.1037 until the installed upgrade test passes.
+Channel: on latest only.
