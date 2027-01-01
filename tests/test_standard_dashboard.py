@@ -8,7 +8,8 @@ import pytest
 
 from wam import alongside, cli, host_dashboard as hd
 
-STORE, HOST = cli.STORE, "http://100.64.0.7:9119"
+IP, OTHER = (".".join(("100", "64", "0", n)) for n in "78")      # made-up tailnet addresses
+STORE, HOST = cli.STORE, f"http://{IP}:9119"
 REAL_RUNS, REAL_ANSWERS = cli.agent_app_runs, hd.answers
 OURS, AGENTS = "host-login-0123456789abcdef", "agent-login-0123456789abcdef"
 RECIPE = """services:
@@ -71,7 +72,7 @@ def box(tmp_path, monkeypatch):
     b.did = lambda verb: [x[1] for x in b.log if x[0] == verb]
     monkeypatch.setattr(cli, "app_lifecycle", lifecycle)
     monkeypatch.setattr(cli, "installed_ids", lambda rt: set(apps))
-    monkeypatch.setattr(hd, "tailnet_ip", lambda: "100.64.0.7")
+    monkeypatch.setattr(hd, "tailnet_ip", lambda: IP)
     monkeypatch.setattr(hd, "running_env", lambda app, store: [b.containers[app]] if app in b.containers else [])
     return b
 
@@ -92,7 +93,7 @@ def test_apps_move_to_the_agent_apps_dashboard_with_its_login_once(box):
 
 def test_an_address_the_owner_set_stays(box):
     f = box.root / "user-config" / STORE / "importer" / "app.env"
-    f.write_text("WIZARD_IMPORTER_HERMES_URL=http://100.99.1.2:9119\n" + f"{hd.PASSWORD_VAR}=their-login\n")
+    f.write_text(f"WIZARD_IMPORTER_HERMES_URL=http://{OTHER}:9119\n{hd.PASSWORD_VAR}=their-login\n")
     before = f.read_text()
     assert cli.standard_dashboard(box.c, box.rt)["restarted"] == ["wizard-claude"]
     assert f.read_text() == before and "importer" not in box.did("save")
@@ -210,4 +211,4 @@ def test_any_page_of_the_dashboard_is_an_answer(code, ok):
 def test_a_dashboard_that_does_not_answer_is_not_ready(box, monkeypatch, apply):
     monkeypatch.setattr(hd, "answers", lambda url, wait=0: False)
     out = hd.ensure(box.home, box.root, STORE, set(box.apps), "/usr/bin/hermes", "/h", cli.write_user_env, apply=apply)
-    assert out["state"] == "error" and "does not answer at http://100.64.0.7:9119" in out["error"]
+    assert out["state"] == "error" and f"does not answer at {HOST}" in out["error"]
