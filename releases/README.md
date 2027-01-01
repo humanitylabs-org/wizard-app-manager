@@ -6528,3 +6528,9 @@ Channel: on latest only.
 
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1985 (release train). `releases/stable` → 0.3.1023; `promotions/0.3.1023.json` sha256 `9e630d9549ec099c3a79fce4a2507fadcb9c41fe97a52bcdf7508d9371238a6f`.
 Fast-tracked as **feature** after 0h 43m on For testers (2027-01-01T02:44:53Z → 2027-01-01T03:28:51Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1023.json`. Installed upgrade 0.3.1022 → 0.3.1023 passed: wizard-os docs/acceptance/promote-0.3.1023.md.
+
+## 0.3.1024 provenance
+
+Canonical: wizard-os releases/0.3.1024.json (release train). SHA256: `69a9a787a27121db107f64a72ef7b55b0fae6b3e2d2757baf424a17f0a0c12eb`.
+Latest 0.3.1023 with Wizard UX 1d137e48 -> 0b739182, App Manager 0d9e1971 -> 0ad1e11a. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-app-manager#1958 Recommended fix: the old Hermes stays while a service calls its command, and --keep outliv. Stable stays 0.3.1023 until the installed upgrade test passes.
+Channel: on latest only.
