@@ -13,20 +13,25 @@ Who can do what:
   - external_drive_root.py does the few steps that need root. It takes a drive id, never a path or a command, and
     refuses system, busy, swapped and ambiguous drives by itself.
 
+What a drive is for is never guessed. One that anything has mounted or open is refused, and photos go only onto a volume
+this Wizard made itself and wrote down (its `COPIES` file). Any other drive is set up by erasing it.
+
 The copy: phone -> Photos on this Wizard (Photos > Phone backup) -> `Wizard Photos/<year>/<month>/` on the drive. Every file
-is hashed while it is read, and after the last one the drive is let go, opened again and every new file read back. The
-drive is mounted only while this works, so it can be unplugged whenever the card says so. Nothing here ever deletes a
-photo from the library or a phone. Pulled out or switched off in the middle: a copy goes on by itself when the same
-drive is back; an erase never does, it needs a new yes.
+is hashed while it is read and written down before it gets its name, and after the last one the drive is let go, opened
+again and every new file read back. Every job ends in `_end`, which closes the drive and says whether it can be unplugged.
+Nothing here ever deletes a photo from the library or a phone. Pulled out or switched off in the middle: a copy goes on by
+itself when the same drive is back; an erase never does, it needs a new yes.
 """
 from __future__ import annotations
 
 import contextlib
+import errno
 import fcntl
 import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -42,10 +47,10 @@ SWITCH = "wizard/external-drive"
 STORE_PATH = "_external-drive"          # under /wizard-os-home/store-install/ (StoreHandler)
 PUBLIC = "external-drive.json"          # for agents, in the Agent Service's own home
 STATE = "external-drive-job.json"       # in the Wizard home: the one job, also across a restart
-COPIES = "external-drive-copies"        # in the Wizard home: per volume, what was copied there and its hash
+COPIES = "external-drive-copies"        # in the Wizard home: per volume this Wizard made, what was copied there
 PIN_FILE = "owner-proof/owner-pin.json"
 SCHEMA = "wizard.external-drive/1"
-FOLDER = "Wizard Photos"
+FOLDER, PART = root_half.FOLDER, root_half.PART
 LIBRARY = "media/Photos/Library"
 ORIGINALS = ("upload", "library")       # Immich's originals; thumbnails and the like can be made again
 ACTIONS = ("erase", "copy")
@@ -53,25 +58,31 @@ TICKET_S = 15 * 60
 PIN_TRIES, PIN_WAIT_S = 5, 15 * 60
 WATCH_S, WATCH_OFF_S, SHARE_S = 10.0, 60.0, 300.0
 CHUNK = 4 * 1024 ** 2
-FAT32_MAX = 4 * 1024 ** 3 - 1
-SPARE = 64 * 1024 ** 2                  # room the volume itself needs
+HALF = re.compile(r" [0-9a-f]{10}(\..*)?" + re.escape(PART) + "$")      # _name + PART
+FREE = "You can unplug the drive now."
+HELD = "Don't unplug the drive yet: something on your Wizard still uses it."
 WORKING = ("erasing", "copying", "checking")
+STOPPED = "Stopped. What was copied stays on the drive."
 
 WORDS = {
     "system": "WizardOS runs from this drive, so it can't be used.",
-    "busy": "Something on this Wizard is using this drive, so it can't be used.",
+    "busy": "Something on this Wizard has this drive open, so it can't be used. "
+            "If that is a desktop, close the drive there first.",
     "read_only": "This drive is write-protected.",
     "too_small": "This drive is too small.",
+    "no_serial": "This drive has no serial number, so it can't be told apart for certain from another one. Use another drive.",
     "ambiguous": "This drive can't be told apart for certain from another one. Unplug the other drives and try again.",
     "gone": "The drive is no longer plugged in.",
     "changed": "This is not the same drive as before, or what is on it changed. Look at it again.",
     "no_tool": "This Wizard couldn't get the program that formats drives. Check its internet connection and try again.",
     "failed": "The drive didn't take it. Try another cable or port, or another drive.",
+    "library": "Your photo library could not be read, so photos can't be copied now.",
 }
 CANT = {
     "system": "This Wizard doesn't run on Linux, so it can't set up drives.",
     "root": "This Wizard's account may not manage drives without a password, so drives can't be set up from here.",
     "tools": "This Wizard is missing the system programs that set up drives.",
+    "kernel": "This Wizard's system is too old to tell for certain which drive is plugged in, so it can't set up drives.",
     "exfat": "This Wizard's system can't use the format that Macs and Windows share (exFAT).",
 }
 
@@ -148,6 +159,8 @@ def cant() -> str:
                                   env={**os.environ, "PATH": path}).returncode == 0
         except (OSError, subprocess.TimeoutExpired):
             return False
+    if not any(Path("/sys/block").glob("*/diskseq")):
+        return "kernel"
     if "\texfat\n" not in Path("/proc/filesystems").read_text() and not works("modprobe", "-n", "-q", "exfat"):
         return "exfat"
     return "" if os.geteuid() == 0 or works("sudo", "-n", "true") else "root"
@@ -287,17 +300,20 @@ def _kind(volume: dict) -> str:
     return names.get(volume["fstype"], volume["fstype"])
 
 
-def _copy_volume(drive: dict) -> dict | None:
-    """The one volume photos can be added to without erasing, when there is exactly one and no doubt."""
-    fit = [v for v in drive["volumes"] if v["fstype"] in root_half.COPY_TO and v["uuid"] and v["size"] >= root_half.MIN_BYTES]
-    return fit[0] if len(fit) == 1 else None
+def _copies(c, ident: str, uuid: str) -> Path:
+    name = hashlib.sha256(f"{ident} {uuid}".encode()).hexdigest()[:24]
+    return Path(c.home) / COPIES / f"{name}.jsonl"
 
 
-def public_drive(d: dict) -> dict:
-    volume = _copy_volume(d)
+def _own_volume(c, drive: dict) -> dict | None:
+    """The volume this Wizard made on this drive: the only place photos are ever added to."""
+    return next((v for v in drive["volumes"] if v["uuid"] and _copies(c, drive["id"], v["uuid"]).exists()), None)
+
+
+def public_drive(c, d: dict) -> dict:
     return {"id": d["id"], "name": d["name"], "serial_end": d["serial"][-4:], "size": d["size"],
             "formats": [_kind(v) for v in d["volumes"]], "can_erase": not d["refused"],
-            "can_copy": bool(volume) and not d["refused"],
+            "can_copy": bool(_own_volume(c, d)) and not d["refused"],
             "opens_on_mac": bool(d["volumes"]) and all(v["fstype"] in root_half.MAC_READS for v in d["volumes"]
                                                         if v["label"] != "EFI"),
             **({"refused": d["refused"], "why": WORDS[d["refused"]]} if d["refused"] else {})}
@@ -306,7 +322,8 @@ def public_drive(d: dict) -> dict:
 def view(c) -> dict:
     why = _for(60, ("cant",), cant)
     return {"schema": SCHEMA, "able": not why, **({"why": CANT[why]} if why else {}),
-            "drives": [] if why else [public_drive(d) for d in drives()], "photos": _for(120, ("photos", str(c.home)), lambda: photos(c)),
+            "drives": [] if why else [public_drive(c, d) for d in drives()],
+            "photos": _for(120, ("photos", str(c.home)), lambda: photos(c)),
             "job": public_job(job(c))}
 
 
@@ -326,23 +343,36 @@ def review(c, ident, action, with_photos, now: float) -> dict:
     drive = same[0]
     if drive["refused"]:
         raise Refused(409, drive["refused"])
-    volume = _copy_volume(drive)
+    volume = _own_volume(c, drive)
     if action == "copy" and not volume:
-        raise Refused(409, "cant_copy", "Photos can't be added to this drive as it is. It would have to be erased first.")
+        raise Refused(409, "cant_copy", "Photos are only added to a drive your Wizard set up. "
+                                        "This one would have to be erased first.")
     inside = root("look", ident, drive["seal"], timeout=300)["volumes"]
-    lib, copying = photos(c), action == "copy" or bool(with_photos)
-    # What is already on a drive this Wizard filled before is not copied again, so the exact check is made by the job.
-    fits = drive["size"] - SPARE >= lib["bytes"] if action == "erase" else True
+    lib, copying, fits = photos(c), action == "copy" or bool(with_photos), True
+    if copying:
+        try:
+            rows = originals(c)
+        except OSError:
+            raise Refused(409, "library") from None
+        if action == "erase":
+            fits = _fits_empty(rows, drive["size"])
+        else:
+            at = drive["volumes"].index(volume)
+            if inside[at]["free"] is None:
+                raise Refused(409, "failed")
+            have = Ledger(_copies(c, ident, volume["uuid"])).rows
+            months = {v["to"].rpartition("/")[0] for v in have.values()}
+            need = _room(_missing(rows, have), root_half.cluster(drive["size"]), months)
+            fits = need <= inside[at]["free"] + inside[at]["left"]
     ticket = secrets.token_urlsafe(24)
     with _lock:
         for old in [t for t, v in _tickets.items() if v["until"] <= now or v["drive"]["id"] == ident]:
             del _tickets[old]
         _tickets[ticket] = {"drive": drive, "action": action, "photos": copying, "until": now + TICKET_S,
-                            "uuid": volume["uuid"] if action == "copy" and volume else "", "replugged": False,
-                            "fits": fits or not copying}
+                            "uuid": volume["uuid"] if action == "copy" else "", "replugged": False, "fits": fits}
     return {"ticket": ticket, "expires": int(now + TICKET_S), "action": action, "photos": lib if copying else None,
-            "fits": fits or not copying,
-            "drive": public_drive(drive), "serial": drive["serial"], "pin": pin_state(c.home, now),
+            "fits": fits,
+            "drive": public_drive(c, drive), "serial": drive["serial"], "pin": pin_state(c.home, now),
             "inside": [{"format": _kind(v), "label": v["label"], "size": v["size"], "used": v["used"], "names": v["names"],
                         "more": v["more"]} for v in inside]}
 
@@ -360,6 +390,8 @@ def replugged(ticket, now: float) -> dict:
         got = _ticket(ticket, now)
         here = [d for d in drives() if d["id"] == got["drive"]["id"]]
         if here and here[0]["plugged"] != got["drive"]["plugged"]:
+            if here[0]["refused"] == "busy":          # a desktop opened it: nothing is lost, he closes it there
+                raise Refused(409, "busy")
             if here[0]["content"] != got["drive"]["content"] or here[0]["refused"]:
                 # Right after plugging in, its volumes may not be known yet: only a settled difference counts.
                 got["odd"] = got.get("odd", 0) + 1
@@ -376,7 +408,7 @@ def approve(c, body: dict, now: float) -> dict:
     with _lock:
         got = _ticket(body.get("ticket"), now)
         if not got["fits"]:
-            raise Refused(409, "too_full", "Your photos don't fit on this drive, so nothing was erased.")
+            raise Refused(409, "too_full", "Your photos don't fit on this drive, so nothing was changed.")
         if job(c).get("phase") in (*WORKING, "waiting"):
             raise Refused(409, "working", "Your Wizard is still working on a drive.")
         if body.get("new_pin") is True:
@@ -405,9 +437,9 @@ def stop(c) -> dict:
         record = job(c)
         if record.get("phase") not in ("copying", "checking", "waiting"):
             raise Refused(409, "not_running", "There is no copy to stop.")
-        _stop.set()
-        if not (_worker and _worker.is_alive()):
-            _finish(c, record, "stopped", "Stopped. What was copied stays on the drive.")
+        _stop.set()                              # a waiting job has no work left that would see it
+        if record["phase"] == "waiting" or not (_worker and _worker.is_alive()):
+            _end(c, record, Stop("stopped", STOPPED))
     return {"job": public_job(job(c))}
 
 
@@ -441,26 +473,54 @@ def _start(c, record: dict) -> None:
     _worker.start()
 
 
-def _plugged_in(record: dict, ready: bool = False) -> bool:
-    """`ready`: its volume is known too, which takes the system a moment after plugging in."""
-    return any(d["id"] == record["drive"]["id"] and not d["refused"]
-               and (not ready or any(v["uuid"] == record["uuid"] for v in d["volumes"])) for d in drives())
+def _plugged_in(record: dict, ready: bool = False) -> dict | None:
+    """The job's drive, when it is there. `ready`: its volume is known too, which takes the system a moment."""
+    return next((d for d in drives() if d["id"] == record["drive"]["id"] and not d["refused"]
+                 and (not ready or any(v["uuid"] == record["uuid"] for v in d["volumes"]))), None)
 
 
-def _finish(c, record: dict, phase: str, message: str) -> None:
-    _note(c, record, phase=phase, message=message, finished=int(time.time()))
+def _end(c, record: dict, end: Stop) -> None:
+    """The one way out of a job, however it ended: close the drive, and only then say that it can be unplugged."""
+    try:
+        root("unmount", record["drive"]["id"])
+        held = False
+    except Refused:
+        held = True
+    with _lock:
+        if end.phase == "waiting" and _stop.is_set():
+            end = Stop("stopped", STOPPED)
+        last = {"finished": int(time.time())} if end.phase != "waiting" else {}
+        here = any(d["id"] == record["drive"]["id"] for d in drives())
+        after = "" if end.phase == "waiting" or not here else HELD if held else FREE
+        _note(c, record, phase=end.phase, message=f"{end.why} {after}".strip(), held=held and here, **last)
+
+
+def _let_go(c, record: dict) -> None:
+    """The drive was still in use when the job ended: close it once that is over, and say so."""
+    try:
+        root("unmount", record["drive"]["id"])
+    except Refused:
+        return
+    here = any(d["id"] == record["drive"]["id"] for d in drives())
+    with _lock:
+        if job(c).get("id") == record["id"]:
+            _note(c, record, held=False, message=record["message"].removesuffix(HELD) + (FREE if here else ""))
 
 
 def _work(c, record: dict) -> None:
     try:
         with contextlib.ExitStack() as held:
             fcntl.flock(held.enter_context(open(Path(c.home) / "external-drive.lock", "a")), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            _run(c, record)
+            try:
+                _run(c, record)
+            except Stop as e:
+                end = e
+            except Exception as e:  # noqa: BLE001 - the card must never stay on "working"
+                print(f"external drive: {type(e).__name__}: {str(e)[:200]}", flush=True)
+                end = Stop("failed", "Something went wrong on your Wizard. Nothing was deleted from your photos.")
+            _end(c, record, end)
     except BlockingIOError:          # another `wam serve` on this home has it
         return
-    except Exception as e:  # noqa: BLE001 - the card must never stay on "working"
-        print(f"external drive: {type(e).__name__}: {str(e)[:200]}", flush=True)
-        _finish(c, record, "failed", "Something went wrong on your Wizard. Nothing was deleted from your photos.")
     with contextlib.suppress(Exception):
         share(c, force=True)
     if record["phase"] in ("done", "failed", "interrupted"):
@@ -470,29 +530,73 @@ def _work(c, record: dict) -> None:
 
 
 def _run(c, record: dict) -> None:
-    try:
-        if record["phase"] == "erasing":
+    """Always ends with a Stop."""
+    if record["phase"] == "erasing":
+        if record["photos"]:                 # photos may have arrived since he looked; after the erase is too late
             try:
-                record["uuid"] = root("erase", record["drive"]["id"], record["seal"])["uuid"]
-            except Refused as e:
-                if e.code == "gone":
-                    raise Stop("interrupted", "The drive was unplugged while it was being erased, so it isn't ready. Plug it in "
-                                              "and ask to set it up again. Your photos were not touched.") from None
-                raise Stop("failed", str(e)) from None
-            if not record["photos"]:
-                raise Stop("done", "The drive is erased and ready. It opens on a Mac, Windows and your Wizard. "
-                                   "You can unplug it now.")
-            _note(c, record, phase="copying")
-        _copy(c, record)
-    except Stop as e:
-        with contextlib.suppress(Refused):
-            root("unmount")
-        if e.phase == "waiting" and _stop.is_set():
-            _finish(c, record, "stopped", "Stopped. What was copied stays on the drive.")
-        elif e.phase == "waiting":
-            _note(c, record, phase="waiting", message=e.why)
-        else:
-            _finish(c, record, e.phase, e.why)
+                if not _fits_empty(originals(c), record["drive"]["size"]):
+                    raise Stop("failed", "Your photos don't fit on this drive any more, so nothing was erased.")
+            except OSError:
+                raise Stop("failed", f"{WORDS['library']} Nothing was erased.") from None
+        try:
+            record["uuid"] = root("erase", record["drive"]["id"], record["seal"])["uuid"]
+        except Refused as e:
+            if e.code == "gone":
+                raise Stop("interrupted", "The drive was unplugged while it was being erased, so it isn't ready. Plug it in "
+                                          "and ask to set it up again. Your photos were not touched.") from None
+            raise Stop("failed", str(e)) from None
+        Ledger(_copies(c, record["drive"]["id"], record["uuid"]), new=True)
+        if not record["photos"]:
+            raise Stop("done", "The drive is erased and ready. It opens on a Mac, Windows and your Wizard.")
+        _note(c, record, phase="copying")
+    _copy(c, record)
+
+
+class Ledger:
+    """What is on a volume this Wizard made, one line per change, so a restart at any moment loses nothing."""
+
+    def __init__(self, path: Path, new: bool = False) -> None:
+        self.path, self.rows = path, {}
+        if not new and path.exists():
+            for line in path.read_text().splitlines():
+                with contextlib.suppress(ValueError):       # the last line, cut off by a power cut
+                    rel, row = json.loads(line)
+                    self.rows.update({rel: row}) if row else self.rows.pop(rel, None)
+        if new:
+            self.tidy()
+
+    def tidy(self) -> None:
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text("".join(json.dumps([rel, row]) + "\n" for rel, row in self.rows.items()))
+        tmp.replace(self.path)
+
+    def put(self, rel: str, row: dict | None, sure: bool = True) -> None:
+        self.rows.update({rel: row}) if row else self.rows.pop(rel, None)
+        with open(self.path, "a") as f:
+            f.write(json.dumps([rel, row]) + "\n")
+            f.flush()
+            if sure:
+                os.fsync(f.fileno())
+
+
+def _same(row: dict | None, st: os.stat_result) -> bool:
+    return bool(row) and (row["size"], row["changed"]) == (st.st_size, st.st_mtime_ns)
+
+
+def _missing(rows: dict[str, os.stat_result], have: dict[str, dict]) -> dict[str, os.stat_result]:
+    return {rel: st for rel, st in rows.items() if not _same(have.get(rel), st)}
+
+
+def _room(rows: dict[str, os.stat_result], cluster: int, folders=frozenset()) -> int:
+    """What these files take on the drive: whole clusters, their entries and the month folders it doesn't have yet."""
+    months = {_name(rel, st).rpartition("/")[0] for rel, st in rows.items()}.difference(folders)
+    return sum(-(-st.st_size // cluster) * cluster + 256 for st in rows.values()) + 3 * cluster * len(months)
+
+
+def _fits_empty(rows: dict[str, os.stat_result], size: int) -> bool:
+    """On a drive of this size once it is erased; the volume's own tables need a little too."""
+    return _room(rows, root_half.cluster(size)) <= size - size // 4096 - 32 * 1024 ** 2
 
 
 def _hash_file(path: Path, tick) -> str:
@@ -504,9 +608,9 @@ def _hash_file(path: Path, tick) -> str:
     return digest.hexdigest()
 
 
-def _put(src: Path, to: Path, tick) -> str:
-    """Copy one file, whole or not at all, and answer with the hash of what was read."""
-    digest, part = hashlib.sha256(), to.with_name(to.name + ".part")
+def _put(src: Path, to: Path, tick, whole) -> None:
+    """Copy one file, whole or not at all. `whole` gets the hash of what was read, just before the copy gets its name."""
+    digest, part = hashlib.sha256(), to.with_name(to.name + PART)
     try:
         with open(src, "rb") as f, open(part, "wb") as out:
             while chunk := f.read(CHUNK):
@@ -517,12 +621,12 @@ def _put(src: Path, to: Path, tick) -> str:
             os.fsync(out.fileno())
         st = src.stat()
         os.utime(part, ns=(st.st_atime_ns, st.st_mtime_ns))
+        whole(digest.hexdigest())
         os.replace(part, to)
     except BaseException:
         with contextlib.suppress(OSError):
             part.unlink(missing_ok=True)
         raise
-    return digest.hexdigest()
 
 
 def _name(rel: str, st: os.stat_result) -> str:
@@ -536,70 +640,80 @@ def _name(rel: str, st: os.stat_result) -> str:
 
 def _copy(c, record: dict) -> None:
     from . import feature_switches
-    rows_file = Path(c.home) / COPIES / (hashlib.sha256(f"{record['drive']['id']} {record['uuid']}".encode()).hexdigest()[:24] + ".json")
-    done: dict = _load(rows_file).get("files") or {}
-    last = {"note": 0.0, "look": 0.0}
+    drive = _plugged_in(record)
+    volume = _own_volume(c, drive) if drive else None
+    if drive and (not volume or volume["uuid"] != record["uuid"]):
+        raise Stop("failed", WORDS["changed"])
+    done = Ledger(_copies(c, record["drive"]["id"], record["uuid"]))
+    have, last = done.rows, {"note": 0.0, "look": time.monotonic()}
 
     def tick(n: int) -> None:
         record["bytes_done"] = record.get("bytes_done", 0) + n
         now = time.monotonic()
+        if _stop.is_set():
+            raise Stop("stopped", STOPPED)
         if now - last["note"] >= 2:
             last["note"] = now
-            if _stop.is_set():
-                raise Stop("stopped", "Stopped. What was copied stays on the drive.")
             _note(c, record)
         if now - last["look"] >= 30:
             last["look"] = now
-            _save(rows_file, {"files": done})
             if feature_switches.state(SWITCH, c.home) is False:
                 raise Stop("stopped", "Stopped: external drives were switched off. What was copied stays on the drive.")
 
     def opened() -> Path:
         try:
-            base = Path(root("mount", record["drive"]["id"], record["uuid"])["at"]) / FOLDER
+            got = root("mount", record["drive"]["id"], record["uuid"])
+            record["plugged"] = got["plugged"]
+            base = Path(got["at"]) / FOLDER
             base.mkdir(exist_ok=True)
             return base
-        except (Refused, OSError):
-            raise _lost(record) from None
-
-    def whole(row, base: Path, st: os.stat_result) -> bool:
-        try:
-            return bool(row) and (row["size"], row["changed"]) == (st.st_size, st.st_mtime_ns) \
-                and (base / row["to"]).stat().st_size == st.st_size
-        except FileNotFoundError:
-            return False
+        except Refused as e:
+            raise _lost(record, why=str(e)) from None
+        except OSError as e:
+            raise _lost(record, e) from None
 
     try:
         rows, trouble = originals(c), {}
     except OSError:
-        raise Stop("failed", "Your photo library could not be read, so nothing was copied.") from None
+        raise Stop("failed", f"{WORDS['library']} Every original is where it was.") from None
     if not rows:
         raise Stop("done", "The drive is ready. There are no photos in your library yet: open Photos and turn on Phone backup, "
-                           "then ask to copy them. You can unplug the drive now.")
+                           "then ask to copy them.")
     base = opened()
     try:
-        fat32 = any(v["uuid"] == record["uuid"] and v["fstype"] == "vfat" for d in drives() for v in d["volumes"])
-        todo = {rel: st for rel, st in rows.items() if not whole(done.get(rel), base, st)}
-        record.update(files=len(rows), bytes=sum(s.st_size for s in rows.values()), message="", skipped=len(rows) - len(todo))
-        record.update(files_done=record["skipped"], bytes_done=record["bytes"] - sum(s.st_size for s in todo.values()))
-        need, free = sum(s.st_size for s in todo.values()), shutil.disk_usage(base).free
+        done.tidy()
+        for left in base.rglob("*" + PART):          # half a file of ours, from a restart or an unplug
+            if HALF.search(left.name):
+                left.unlink()
+        there = {str(p.relative_to(base)): p.stat() for p in base.rglob("*") if p.is_file()}
+        todo = {rel: st for rel, st in rows.items() if not _same(have.get(rel), st)
+                or have[rel]["to"] not in there or there[have[rel]["to"]].st_size != st.st_size}
+        record.update(files=len(rows), bytes=sum(s.st_size for s in rows.values()), message="", checked=0)
+        record.update(files_done=len(rows) - len(todo), bytes_done=record["bytes"] - sum(s.st_size for s in todo.values()))
+        # A file that is already there under its own name makes way for its new copy, so its room counts as free.
+        again = sum(there[name].st_blocks * 512 for name in {_name(rel, st) for rel, st in todo.items()} if name in there)
+        disk = os.statvfs(base)
+        need = _room(todo, disk.f_frsize, {name.rpartition("/")[0] for name in there})
+        free = disk.f_bavail * disk.f_frsize + again
         if need > free:
-            raise Stop("failed", f"The drive is too full: the photos need {_gb(need)} and {_gb(free)} is free. Nothing new was copied.")
+            raise Stop("failed", f"The drive is too full: the photos need {_gb(need)} and {_gb(free)} is free. "
+                                 "Nothing new was copied.")
         for attempt in range(2):                # a file that reads back wrong is copied once more
             _note(c, record, phase="copying")
             for rel, st in sorted(todo.items()):
-                src = _library(c) / rel
-                if fat32 and st.st_size > FAT32_MAX:
-                    trouble[rel] = "too big for this drive's format"
-                    continue
-                done.pop(rel, None)          # an earlier check says nothing about the file as it is now
-                to, before = _name(rel, st), record["bytes_done"]
+                src, to, before = _library(c) / rel, _name(rel, st), record["bytes_done"]
+                row = {"to": to, "size": st.st_size, "changed": st.st_mtime_ns}
+                if rel in have:                  # an earlier check says nothing about the file as it is now
+                    done.put(rel, None)
                 (base / to).parent.mkdir(parents=True, exist_ok=True)
+                (base / to).unlink(missing_ok=True)
                 try:
                     now_st = src.stat()
-                    digest = _put(src, base / to, tick)
-                    if (now_st.st_size, now_st.st_mtime_ns) != (st.st_size, st.st_mtime_ns) or src.stat().st_ctime_ns != now_st.st_ctime_ns:
+                    _put(src, base / to, tick, lambda digest: done.put(rel, {**row, "sha256": digest}))
+                    if not _same(row, now_st) or src.stat().st_ctime_ns != now_st.st_ctime_ns:
                         trouble[rel] = "still arriving"
+                        done.put(rel, None)
+                        (base / to).unlink(missing_ok=True)
                         continue
                 except (FileNotFoundError, PermissionError) as e:
                     if not src.exists() and _plugged_in(record) and base.is_dir():      # he deleted it in Photos meanwhile
@@ -610,46 +724,43 @@ def _copy(c, record: dict) -> None:
                         trouble[rel] = "could not be read"
                         continue
                     raise
-                done[rel] = {"to": to, "size": st.st_size, "changed": st.st_mtime_ns, "sha256": digest}
                 trouble.pop(rel, None)
                 record["files_done"] += 1 if attempt == 0 else 0
-            _save(rows_file, {"files": done})
             # Let go and open again, so what is read back comes from the drive and not from memory.
-            _note(c, record, phase="checking", checked=0)
-            root("unmount")
-            base = opened()
-            wrong = {}
-            for rel in sorted(r for r in rows if r in done and not done[r].get("checked")):
-                row = done[rel]
+            _note(c, record, phase="checking", checked=sum(1 for r in rows if have.get(r, {}).get("checked")))
+            try:
+                root("unmount", record["drive"]["id"])
+            except Refused as e:
+                raise _lost(record, why=str(e)) from None
+            base, wrong = opened(), {}
+            for rel in sorted(r for r in rows if r in have and not have[r].get("checked")):
+                row = have[rel]
                 try:
                     ok = _hash_file(base / row["to"], tick) == row["sha256"]
                 except FileNotFoundError:
                     ok = False
                 if ok:
-                    row.update(checked=int(time.time()), job=record["id"])
+                    done.put(rel, {**row, "checked": int(time.time()), "job": record["id"]}, sure=False)
+                    record["checked"] += 1
                 else:
-                    wrong[rel], _ = rows[rel], done.pop(rel)
+                    wrong[rel] = rows[rel]
+                    done.put(rel, None)
                     (base / row["to"]).unlink(missing_ok=True)      # never leave a bad copy that looks like a good one
-                record["checked"] = sum(1 for r in rows if done.get(r, {}).get("checked"))
-            _save(rows_file, {"files": done})
             if not wrong:
                 break
             todo = wrong
             trouble.update({r: "did not read back right" for r in wrong})
     except OSError as e:
-        _save(rows_file, {"files": done})
         raise _lost(record, e) from None
-    finally:
-        with contextlib.suppress(OSError):
-            _save(rows_file, {"files": done})
-    good = sum(1 for r in rows if done.get(r, {}).get("checked"))
-    trouble = {r: w for r, w in trouble.items() if r in rows and not done.get(r, {}).get("checked")}
-    new = sum(1 for r in rows if done.get(r, {}).get("job") == record["id"])     # also before an unplug
+    good = sum(1 for r in rows if have.get(r, {}).get("checked"))
+    trouble = {r: w for r, w in trouble.items() if r in rows and not have.get(r, {}).get("checked")}
+    new = sum(1 for r in rows if have.get(r, {}).get("job") == record["id"])     # also before an unplug
     _note(c, record, files=len(rows), files_done=good, checked=good, copied=new, skipped=good - new,
           not_copied=len(rows) - good, library_opens=library_opens(c))
     if good < len(rows):
         why = ", ".join(sorted(set(trouble.values()))) or "not finished"
-        raise Stop("failed", f"{good} of {len(rows)} photos and videos are on the drive and checked. {len(rows) - good} are not ({why}). "
+        raise Stop("failed", f"{good} of {len(rows)} photos and videos are on the drive and checked. "
+                             f"{len(rows) - good} are not ({why}). "
                              "Keep every original, and ask to copy again.")
     opens = "Your library in Photos still opens." if record["library_opens"] else \
         "Photos didn't answer just now, so open it once to see that your library is there."
@@ -658,7 +769,7 @@ def _copy(c, record: dict) -> None:
         f"New this time: {new}, read back and matching. The other {before} were checked when they were copied." if new else \
         "They were read back and matched when they were copied, and nothing was new."
     raise Stop("done", f"All {good} photos and videos are on the drive. {read} {opens} Nothing was deleted from Photos or from "
-                       "your phone. You can unplug the drive now.")
+                       "your phone.")
 
 
 def _gb(n: int) -> str:
@@ -666,14 +777,15 @@ def _gb(n: int) -> str:
     return gb(n)
 
 
-def _lost(record: dict, error: OSError | None = None) -> Stop:
+def _lost(record: dict, error: OSError | None = None, why: str = "") -> Stop:
     for _ in range(3):                       # the kernel needs a moment to notice a pulled plug
-        if not _plugged_in(record):
+        now = next((d["plugged"] for d in drives() if d["id"] == record["drive"]["id"]), None)
+        if now is None or now != record.get("plugged", now):
             return Stop("waiting", "The drive was unplugged. Plug it back in and the copy goes on by itself.")
         time.sleep(1)
-    if error is not None and error.errno == 28:
+    if error is not None and error.errno == errno.ENOSPC:
         return Stop("failed", "The drive is full. What was copied stays there, and every original is still in Photos.")
-    return Stop("failed", WORDS["failed"] + " Every original is still in Photos.")
+    return Stop("failed", f"{why or WORDS['failed']} Every original is still in Photos.")
 
 
 # --- the watch ----------------------------------------------------------------------------------------------------------
@@ -704,6 +816,9 @@ def turned_off(c) -> None:
         _shared.pop(home, None)
     with _lock:
         _tickets.clear()
+        record = job(c)
+        if record.get("phase") in (*WORKING, "waiting") and not (_worker and _worker.is_alive()):
+            _end(c, record, Stop("stopped", "Stopped: external drives were switched off."))
 
 
 def check(c) -> bool:
@@ -719,13 +834,19 @@ def check(c) -> bool:
         record, working = job(c), bool(_worker and _worker.is_alive())
         if record and not working:
             if record["phase"] == "erasing":         # this Wizard restarted in the middle: never erase again without a new yes
-                _finish(c, record, "interrupted", "Your Wizard restarted while the drive was being erased, so it isn't ready. "
-                                                  "Ask to set it up again. Your photos were not touched.")
+                _end(c, record, Stop("interrupted", "Your Wizard restarted while the drive was being erased, so it isn't ready. "
+                                                    "Ask to set it up again. Your photos were not touched."))
             elif record["phase"] in ("copying", "checking", "waiting") and _plugged_in(record, ready=True):
                 _note(c, record, phase="copying", message="")
                 _start(c, record)
             elif record["phase"] in ("copying", "checking"):
                 _note(c, record, phase="waiting", message="Plug the drive back in and the copy goes on by itself.")
+            elif record["phase"] == "waiting":
+                there = next((d for d in drives() if d["id"] == record["drive"]["id"]), None)
+                if there and there["refused"] and record["message"] != WORDS[there["refused"]]:
+                    _note(c, record, message=WORDS[there["refused"]])
+    if record.get("held") and not working:
+        _let_go(c, record)
     share(c)
     return True
 

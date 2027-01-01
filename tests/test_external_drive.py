@@ -24,12 +24,12 @@ def part(name, mounts=(), fstype="exfat", uuid="AAAA-0001", kind="part", label="
 
 def disk(name, serial, children=(), tran="usb", **more):
     return {"name": name, "kname": name, "path": f"/dev/{name}", "type": "disk", "size": 500 * GB, "vendor": "SanDisk ",
-            "model": "Extreme", "serial": serial, "wwn": None, "tran": tran, "ro": False, "fstype": None, "label": None,
+            "model": "Extreme", "serial": serial, "tran": tran, "ro": False, "fstype": None, "label": None,
             "uuid": None, "ptuuid": "pt1", "mountpoints": [None], "children": list(children), **more}
 
 
-def read(*disks, seq=lambda k: "7", desktop=()):
-    return half.read_drives(lambda: json.dumps({"blockdevices": list(disks)}), seq, lambda: set(desktop))
+def read(*disks, seq=lambda k: "7"):
+    return half.read_drives(lambda: json.dumps({"blockdevices": list(disks)}), seq, {d["kname"]: d["serial"] for d in disks}.get)
 
 
 # --- which drives may be used -------------------------------------------------------------------------------------------
@@ -49,43 +49,67 @@ def test_internal_disks_are_never_offered():
     ([part("sdb1")], {"ro": True}, "read_only"),
     ([part("sdb1")], {"size": 1000}, "too_small"),
     ([part("sdb1", ["/media/storage"])], {}, "busy"),
-    ([part("sdb1", ["/media/owner/MY DISK"])], {}, ""),
+    ([part("sdb1", ["/media/owner/MY DISK"])], {}, "busy"),          # also what a desktop opened by itself
+    ([part("sdb1", [str(half.MOUNT)])], {}, ""),
     ([part("sdb1")], {}, ""),
 ])
 def test_what_refuses_a_drive(children, more, why):
-    [d] = read(disk("sdb", "S1", children, **more), desktop={"/media/owner/MY DISK"})
+    [d] = read(disk("sdb", "S1", children, **more))
     assert d["refused"] == why
 
 
-def test_only_a_desktops_own_mount_counts_as_one(tmp_path):
-    utab = tmp_path / "utab"
-    utab.write_text("SRC=/dev/sdb1 TARGET=/media/owner/MY\\040DISK ROOT=/ OPTS=uhelper=udisks2\n"
-                    "SRC=/dev/sdc1 TARGET=/media/storage ROOT=/ OPTS=_netdev\n")
-    assert half.desktop_mounts(utab) == {"/media/owner/MY DISK"}
-    assert half.desktop_mounts(tmp_path / "none") == set()
+def test_the_serial_number_is_the_drives_own_and_never_made_up(tmp_path):
+    usb = tmp_path / "devices/usb1/1-1"
+    disk_at = usb / "1-1:1.0/host0/target0/0:0:0:0/block/sdb"
+    disk_at.mkdir(parents=True)
+    (usb / "idVendor").write_text("0781\n")
+    (tmp_path / "sdb").symlink_to(disk_at)
+    assert half.usb_serial("sdb", tmp_path) == ""
+    (usb / "serial").write_text("4C53 01\n")
+    assert half.usb_serial("sdb", tmp_path) == "4C53 01" and half.usb_serial("sdz", tmp_path) == ""
 
 
-@pytest.mark.parametrize("marks,held", [("", True), ("master:5 ", False), ("shared:9 ", False)])
-def test_a_volume_a_container_holds_is_never_closed(tmp_path, monkeypatch, marks, held):
-    ran = []
-    monkeypatch.setattr(half, "_device", lambda path: "8:17")
-    monkeypatch.setattr(half, "run", lambda *a, **k: ran.append(a) or "")
-    (tmp_path / "42").mkdir()
-    (tmp_path / "42/mountinfo").write_text(f"31 24 8:17 / /data rw,relatime {marks}- exfat /dev/sdb1 rw\n")
-    drive = {"volumes": [{"path": "/dev/sdb1", "mounts": ["/media/owner/X"]}]}
-    assert half._kept_elsewhere(drive, tmp_path) is held
-    monkeypatch.setattr(half, "_kept_elsewhere", lambda d: held)
-    if held:
+@pytest.mark.parametrize("stuck,dead,held,answer", [(0, False, False, "free"), (3, False, False, "free"), (99, False, False, "busy"),
+                                                    (99, True, False, "free"), (0, False, True, "busy")])
+def test_a_drive_is_let_go_only_when_nothing_holds_it(monkeypatch, tmp_path, stuck, dead, held, answer):
+    """Never a lazy unmount while the drive is still there: the card would say it can be unplugged."""
+    ran, left, there = [], [stuck], read(disk("sdb", "S1"))
+
+    def run(*argv, **k):
+        ran.append(argv)
+        left[0] = 0 if "-l" in argv else left[0] - 1
+        return ""
+    monkeypatch.setattr(half, "run", run)
+    monkeypatch.setattr(half, "_mounted", lambda: ("0:0" if dead else "1:1") if left[0] > 0 else "")
+    monkeypatch.setattr(half, "Path", lambda p: tmp_path / ("none" if "0:0" in p else ""))
+    monkeypatch.setattr(half, "_free", lambda path: not held)
+    monkeypatch.setattr(half, "read_drives", lambda: [] if dead else there)
+    monkeypatch.setattr(half.time, "sleep", lambda s: None)
+    ident = there[0]["id"]
+    if answer == "busy":
         with pytest.raises(half.Refused, match="busy"):
-            half._let_go(drive)
+            half.unmount(ident)
     else:
-        half._let_go(drive)
-    assert ran == ([] if held else [("umount", "/media/owner/X")])
+        assert half.unmount(ident) == {}
+    assert any("-l" in argv for argv in ran) is dead and all(argv[-1] == str(half.MOUNT) for argv in ran)
 
 
-def test_drives_that_look_the_same_or_have_no_serial_are_ambiguous():
+@pytest.mark.parametrize("verb", [lambda d: half.look(d["id"], d["seal"]), lambda d: half.erase(d["id"], d["seal"])])
+def test_a_drive_something_holds_is_left_alone(monkeypatch, verb):
+    [d] = read(disk("sdb", "S1", [part("sdb1")]))
+    ran = []
+    monkeypatch.setattr(half, "run", lambda *a, **k: ran.append(a) or "")
+    monkeypatch.setattr(half, "_need_format_tool", lambda: None)
+    monkeypatch.setattr(half, "find", lambda i, s: d)
+    monkeypatch.setattr(half, "_free", lambda path: False)
+    with pytest.raises(half.Refused, match="busy"):
+        verb(d)
+    assert ran == []
+
+
+def test_drives_that_look_the_same_or_have_no_serial_are_refused():
     assert [d["refused"] for d in read(disk("sdb", "S1"), disk("sdc", "S1"))] == ["ambiguous", "ambiguous"]
-    assert [d["refused"] for d in read(disk("sdb", ""))] == ["ambiguous"]
+    assert [d["refused"] for d in read(disk("sdb", ""), disk("sdc", ""))] == ["no_serial"] * 2
     assert [d["refused"] for d in read(disk("sdb", "S1"), seq=lambda k: "")] == ["ambiguous"]
     assert [d["refused"] for d in read(disk("sdb", "S1"), disk("sdc", "S2"))] == ["", ""]
 
@@ -126,15 +150,13 @@ def test_erase_stops_before_the_next_write_when_the_drive_is_swapped(monkeypatch
     monkeypatch.setattr(half, "_need_format_tool", lambda: None)
     monkeypatch.setattr(half, "find", lambda i, s: d)
     monkeypatch.setattr(half, "_seq", lambda k: next(seqs, "9"))
-    monkeypatch.setattr(half, "_kept_elsewhere", lambda d: False)
-    monkeypatch.setattr(half.os, "open", lambda *a: 99)
-    monkeypatch.setattr(half.os, "close", lambda fd: None)
+    monkeypatch.setattr(half, "_free", lambda path: True)
     with pytest.raises(half.Refused, match="gone"):
         half.erase(d["id"], d["seal"])
-    assert ran == ["udevadm", "wipefs", "wipefs"]           # the volume and the table of the right drive, then nothing
+    assert ran == ["wipefs", "wipefs"]           # the volume and the table of the right drive, then nothing
 
 
-@pytest.mark.parametrize("argv", [[], ["rm", "-rf"], ["look"], ["erase", "a"], ["mount", "a", "b", "c"], ["unmount", "x"]])
+@pytest.mark.parametrize("argv", [[], ["rm", "-rf"], ["look"], ["erase", "a"], ["mount", "a", "b", "c"], ["unmount"]])
 def test_the_root_half_knows_only_its_verbs(argv, capsys, monkeypatch):
     monkeypatch.setattr(half.os, "geteuid", lambda: 0)
     assert half.main(argv) == 2
@@ -156,6 +178,7 @@ class Box:
         self.lib.mkdir(parents=True)
         for i in range(5):
             self.photo(f"{i}.jpg", bytes([i]) * (1000 + i))
+        self.free, self.left = 400 * GB, 0
         self.during = lambda verb: None
 
     def photo(self, name, data):
@@ -171,11 +194,16 @@ class Box:
         if not self.here and verb != "unmount":
             raise ed.Refused(409, "gone")
         if verb == "look":
-            return {"volumes": [{"fstype": "exfat", "label": "OLD", "size": 500 * GB, "used": 9, "names": ["Taxes"], "more": 0}]}
+            return {"volumes": [{"fstype": "exfat", "label": "OLD", "size": 500 * GB, "used": 9, "names": ["Taxes"], "more": 0,
+                                 "free": self.free, "left": self.left}]}
         if verb == "erase":
             self.parts = [part("sdb1", uuid="NEW-1", label="WIZARD")]
             return {"uuid": "NEW-1"}
-        return {"at": str(self.at)} if verb == "mount" else {}
+        return {"at": str(self.at), "plugged": str(self.seq)} if verb == "mount" else {}
+
+    def own(self, uuid="AAAA-0001"):
+        """As if this Wizard had made that volume earlier."""
+        return ed.Ledger(ed._copies(self.c, self.drives()[0]["id"], uuid), new=True)
 
     def ask(self, **body):
         return ed.handle(self.c, "POST", {}, body)
@@ -303,7 +331,7 @@ def test_every_photo_is_copied_read_back_and_kept(with_pin):
     assert (done["phase"], done["files"], done["checked"], done["not_copied"]) == ("done", 5, 5, 0)
     assert box.copied() == sorted(before.values())
     assert {p: p.read_bytes() for p in box.lib.iterdir()} == before
-    assert "unplug" in done["message"] and box.calls[-1] == ("unmount",)
+    assert done["message"].endswith(ed.FREE) and box.calls[-1] == ("unmount", box.drives()[0]["id"])
     assert [c[0] for c in box.calls] == ["look", "erase", "mount", "unmount", "mount", "unmount"]
     assert box.told[0][0] == "Your external drive is ready"
     box.photo("new.jpg", b"new")
@@ -335,12 +363,12 @@ def test_a_pulled_drive_waits_and_goes_on_by_itself(with_pin, monkeypatch):
     box, real = with_pin, ed._put
     count = []
 
-    def put(src, to, tick):
+    def put(src, to, tick, whole):
         count.append(src)
         if len(count) == 3:
             box.here = False
             raise OSError(5, "Input/output error")
-        return real(src, to, tick)
+        return real(src, to, tick, whole)
     monkeypatch.setattr(ed, "_put", put)
     start(box)
     assert box.finish()["phase"] == "waiting"
@@ -360,6 +388,7 @@ def test_a_pulled_drive_waits_and_goes_on_by_itself(with_pin, monkeypatch):
 def test_after_a_restart_only_a_copy_goes_on(with_pin, phase, after):
     box = with_pin
     drive = box.drives()[0]
+    box.own()
     ed._note(box.c, {"id": "j", "action": "erase", "photos": True, "phase": phase, "uuid": "AAAA-0001", "seal": drive["seal"],
                      "drive": {"id": drive["id"], "name": drive["name"], "size": drive["size"]}})
     ed.check(box.c)
@@ -385,10 +414,9 @@ def test_a_photo_that_keeps_changing_never_counts_as_checked(with_pin, monkeypat
     assert box.finish()["checked"] == 5
     (box.lib / "2.jpg").write_bytes(b"edited once")
 
-    def put(src, to, tick):
-        got = real(src, to, tick)
+    def put(src, to, tick, whole):
+        real(src, to, tick, whole)
         src.write_bytes(b"edited again")
-        return got
     monkeypatch.setattr(ed, "_put", put)
     start(box, "copy")
     done = box.finish()
@@ -404,7 +432,7 @@ def test_the_private_gateway_reaches_it_and_nothing_below_it():
 
 def test_photos_that_do_not_fit_never_cost_the_drive_its_content(with_pin, monkeypatch):
     box = with_pin
-    monkeypatch.setattr(ed, "photos", lambda c: {"installed": True, "readable": True, "files": 9, "bytes": 501 * GB})
+    monkeypatch.setattr(ed, "originals", lambda c: {"upload/big.mp4": os.stat_result((0o100644, 1, 1, 1, 0, 0, 501 * GB, 0, 0, 0))})
     seen = box.review()
     assert seen["fits"] is False
     assert box.ask(op="approve", ticket=seen["ticket"], pin=PIN)[1]["error"] == "too_full"
@@ -421,7 +449,7 @@ def test_a_library_that_is_not_where_it_should_be_is_not_an_empty_one(box):
 def test_stopped_just_before_the_plug_was_pulled_stays_stopped(with_pin, monkeypatch):
     box = with_pin
 
-    def put(src, to, tick):
+    def put(src, to, tick, whole):
         box.ask(op="stop")
         box.here = False
         raise OSError(5, "Input/output error")
@@ -433,6 +461,7 @@ def test_stopped_just_before_the_plug_was_pulled_stays_stopped(with_pin, monkeyp
 def test_a_copy_goes_on_only_once_the_volume_is_known_again(with_pin):
     box = with_pin
     drive, known = box.drives()[0], box.parts
+    box.own()
     ed._note(box.c, {"id": "j", "action": "copy", "photos": True, "phase": "waiting", "uuid": "AAAA-0001",
                      "drive": {"id": drive["id"], "name": "x", "size": 1}})
     box.parts = []
@@ -454,14 +483,178 @@ def test_a_program_on_the_box_cannot_even_read(box, monkeypatch, hop, code):
     assert said[0][0] == code and ("drives" in said[0][1]) is (code == 200)
 
 
-def test_an_unreadable_library_is_never_an_empty_one(with_pin, monkeypatch):
+@pytest.mark.parametrize("when", ["before", "after"])
+def test_an_unreadable_library_never_costs_the_drive_its_content(with_pin, monkeypatch, when):
     def no(c):
         raise PermissionError(13, "no")
-    start_ = with_pin.review()
+    box = with_pin
+    seen = box.review() if when == "after" else None
     monkeypatch.setattr(ed, "originals", no)
-    with_pin.ask(op="approve", ticket=start_["ticket"], pin=PIN)
-    done = with_pin.finish()
-    assert done["phase"] == "failed" and "could not be read" in done["message"]
+    if when == "before":
+        assert box.ask(op="review", drive=box.drives()[0]["id"], action="erase", photos=True)[1]["error"] == "library"
+        assert box.review(photos=False)["ticket"]
+    else:
+        assert box.ask(op="approve", ticket=seen["ticket"], pin=PIN)[0] == 202
+        done = box.finish()
+        assert done["phase"] == "failed" and "Nothing was erased" in done["message"]
+    assert not [c for c in box.calls if c[0] == "erase"]
+
+
+# --- never guess what a drive is for, and one way out ----------------------------------------------------------------------
+
+def test_photos_only_go_onto_a_volume_this_wizard_made(with_pin):
+    """A Mac's drive has a small FAT volume in front (EFI), a shop's has one big exFAT one: neither is a place for photos."""
+    box = with_pin
+    for parts in ([part("sdb1", fstype="vfat", label="EFI", uuid="67E3-17ED"), part("sdb2", fstype="apfs", uuid="a-1")],
+                  [part("sdb1", fstype="exfat", label="T7")], [part("sdb1", fstype="vfat", label="USB")]):
+        box.parts = parts
+        assert ed.public_drive(box.c, box.drives()[0])["can_copy"] is False
+        assert box.ask(op="review", drive=box.drives()[0]["id"], action="copy")[1]["error"] == "cant_copy"
+    start(box)
+    assert box.finish()["phase"] == "done" and ed.public_drive(box.c, box.drives()[0])["can_copy"] is True
+
+
+class Killed(BaseException):
+    """`kill -9`: nothing after it runs."""
+
+
+@pytest.mark.parametrize("at", ["in a file", "between two files", "before the name"])
+def test_a_restart_on_a_drive_the_photos_only_just_fit(with_pin, monkeypatch, at):
+    """What was copied before the restart was counted as used and as still to copy: 'too full', for good."""
+    box, real, cluster = with_pin, ed._put, 4096
+    for i in range(5):
+        box.photo(f"{i}.jpg", bytes([i]) * 40_000)
+
+    def used():
+        return sum(-(-p.stat().st_size // cluster) * cluster if p.is_file() else cluster for p in box.at.rglob("*/*"))
+    size = ed._room(ed.originals(box.c), cluster) + cluster
+    monkeypatch.setattr(ed.os, "statvfs", lambda p: SimpleNamespace(f_frsize=cluster, f_bavail=(size - used()) // cluster))
+    drive, count = box.drives()[0], []
+    box.own()
+    record = {"id": "j", "action": "copy", "photos": True, "phase": "copying", "uuid": "AAAA-0001",
+              "drive": {"id": drive["id"], "name": "x", "size": 1}}
+
+    def put(src, to, tick, whole):
+        count.append(src)
+        if len(count) != 4:
+            return real(src, to, tick, whole)
+        if at != "between two files":
+            to.with_name(to.name + ed.PART).write_bytes(src.read_bytes()[:30_000 if at == "in a file" else None])
+        if at == "before the name":
+            whole(hashlib.sha256(src.read_bytes()).hexdigest())
+        raise Killed
+    monkeypatch.setattr(ed, "_put", put)
+    with pytest.raises(Killed):
+        ed._copy(box.c, dict(record))
+    ed._note(box.c, {**record, "phase": "copying"})
+    ed.check(box.c)
+    done = box.finish()
+    assert (done["phase"], done["checked"]) == ("done", 5), done["message"]
+    assert len(count) == 6 and len(box.copied()) == 5            # only the one it was working on is copied again
+
+
+def test_copies_nobody_wrote_down_make_way_for_themselves(with_pin, monkeypatch):
+    box = with_pin
+    start(box)
+    assert box.finish()["phase"] == "done"
+    box.own("NEW-1")                                             # the list is lost, the files are there
+    monkeypatch.setattr(ed.os, "statvfs", lambda p: SimpleNamespace(f_frsize=512, f_bavail=40))
+    start(box, "copy")
+    assert (box.finish()["phase"], len(box.copied())) == ("done", 5)
+
+
+def test_someone_elses_files_on_the_drive_stay(with_pin):
+    box = with_pin
+    box.own()
+    (box.at / ed.FOLDER).mkdir()
+    (box.at / ed.FOLDER / "my film.part").write_bytes(b"his")
+    start(box, "copy")
+    assert box.finish()["phase"] == "done" and (box.at / ed.FOLDER / "my film.part").read_bytes() == b"his"
+
+
+@pytest.mark.parametrize("ending", ["done", "stopped", "failed", "broken"])
+def test_however_a_job_ends_it_never_says_unplug_while_the_drive_is_in_use(with_pin, monkeypatch, ending):
+    box, real, held = with_pin, ed._put, [False]
+
+    def root(verb, *args, timeout=0):
+        if verb == "unmount" and held[0]:
+            raise ed.Refused(409, "busy")
+        return box.root(verb, *args)
+
+    def put(src, to, tick, whole):
+        if ending == "stopped":
+            box.ask(op="stop")
+            tick(1)
+        if ending == "failed":
+            raise OSError(5, "Input/output error")
+        if ending == "broken":
+            raise KeyError("x")
+        return real(src, to, tick, whole)
+
+    def opens(c):
+        held[0] = True
+        return True
+    monkeypatch.setattr(ed, "root", root)
+    monkeypatch.setattr(ed, "_put", put)
+    monkeypatch.setattr(ed, "library_opens", opens)
+    held[0] = ending != "done"
+    start(box)
+    ended = box.finish()
+    assert ended["phase"] == ("failed" if ending == "broken" else ending)
+    assert ended["message"].endswith(ed.HELD) and ed.FREE not in ended["message"]
+    ed.check(box.c)
+    assert ed.job(box.c)["message"].endswith(ed.HELD)
+    held[0] = False
+    ed.check(box.c)
+    assert ed.job(box.c)["message"].endswith(ed.FREE) and ed.HELD not in ed.job(box.c)["message"]
+
+
+def test_stop_counts_while_the_last_round_of_an_unplugged_copy_still_runs(with_pin, monkeypatch):
+    box = with_pin
+    drive = box.drives()[0]
+    box.own()
+    box.here = False
+    ed._note(box.c, {"id": "j", "action": "copy", "photos": True, "phase": "waiting", "uuid": "AAAA-0001",
+                     "drive": {"id": drive["id"], "name": "x", "size": 1}})
+    monkeypatch.setattr(ed, "_worker", SimpleNamespace(is_alive=lambda: True))
+    assert box.ask(op="stop")[1]["job"]["phase"] == "stopped"
+    monkeypatch.setattr(ed, "_worker", None)
+    box.here = True
+    ed.check(box.c)
+    assert ed._worker is None and ed.job(box.c)["phase"] == "stopped"
+
+
+def test_unplugged_and_back_before_the_copy_noticed_still_goes_on(with_pin, monkeypatch):
+    box, real = with_pin, ed._put
+
+    def put(src, to, tick, whole):
+        if box.seq == 7:
+            box.seq = 8
+            raise OSError(5, "Input/output error")
+        return real(src, to, tick, whole)
+    monkeypatch.setattr(ed, "_put", put)
+    start(box)
+    assert box.finish()["phase"] == "waiting"
+    ed.check(box.c)
+    assert box.finish()["phase"] == "done"
+
+
+def test_a_desktop_that_opens_the_drive_when_it_is_plugged_in_again_loses_nothing(box):
+    seen = box.review()
+    box.seq, box.parts = 8, [part("sdb1", ["/media/owner/OLD"])]
+    look = lambda: ed.handle(box.c, "GET", {"ticket": [seen["ticket"]]}, None)
+    assert [look()[1]["error"] for _ in range(9)] == ["busy"] * 9
+    box.parts = [part("sdb1")]
+    assert look()[1] == {"here": True, "replugged": True}
+
+
+def test_switched_off_in_the_middle_closes_the_drive(box, monkeypatch):
+    drive = box.drives()[0]
+    ed._note(box.c, {"id": "j", "phase": "copying", "uuid": "AAAA-0001", "drive": {"id": drive["id"], "name": "x", "size": 1}})
+    monkeypatch.setattr(feature_switches, "state", lambda *a, **k: False)
+    ed.check(box.c)
+    ed.check(box.c)
+    assert ed.job(box.c)["phase"] == "stopped" and box.calls == [("unmount", drive["id"])]
 
 
 # --- what an agent sees, and the switch -------------------------------------------------------------------------------------
