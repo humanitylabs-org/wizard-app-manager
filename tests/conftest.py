@@ -88,6 +88,9 @@ def _no_real_host_dashboard(request, tmp_path, monkeypatch):
     # Never read the real box's containers: a test that needs running-container state injects it.
     monkeypatch.setattr(hd, "running_env", lambda app_id, store: [])
     monkeypatch.setattr(hd, "_systemctl", lambda *a: type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})())
+    from wam import cli
+    monkeypatch.setattr(cli, "agent_app_runs", lambda c: False)      # nor the real box's Hermes Agent app
+    monkeypatch.setattr(hd, "answers", lambda url, wait=0: True)     # no real dashboard (#1921 tests the real one)
     monkeypatch.setattr(hd, "disable", lambda unit_dir=None: real_disable(unit_dir or units))
     monkeypatch.setattr(hd, "ensure", lambda *a, unit_dir=None, **k: real_ensure(*a, unit_dir=unit_dir or units, **k))
     # Same for the --share-sessions remount timer (#577): temp unit folder, no real systemctl.
