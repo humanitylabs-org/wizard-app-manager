@@ -6689,3 +6689,9 @@ Fast-tracked as **fix** after 0h 28m on For testers (2027-01-01T14:43:56Z → 20
 Canonical: wizard-os releases/0.3.1039.json (release train). SHA256: `6800a55301b2a98e4bc516ebe947a5ddba4564bbedfece67f6670a76f4de2c8f`.
 Latest 0.3.1038 with Wizard UX 8e8fb6aa -> 387c106a, secrets 0.1.1 -> 0.1.2, notifications 2.29.0-wizard29 -> 2.29.0-wizard44, voice 0.2.2-rc1.app1 -> 0.2.2-rc1.app17. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3442 Recommended fix: one share picker with every Messenger chat, the people you share to first. Stable stays 0.3.1038 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.1040 provenance
+
+Canonical: wizard-os releases/0.3.1040.json (release train). SHA256: `0e28b8703da6d94ccd50827bf462c89b7ac01117f7255645ec3837215d08d81b`.
+Latest 0.3.1039 with App Manager f0a11be3 -> c5b8d5cc. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3442 Recommended fix: one share picker with every Messenger chat, the people you share to first. Stable stays 0.3.1038 until the installed upgrade test passes.
+Channel: on latest only.
