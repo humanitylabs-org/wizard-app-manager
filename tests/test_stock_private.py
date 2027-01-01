@@ -1,13 +1,16 @@
 """The owner's own apps come along when a box moves to stock Runtipi (#1922, wam/stock_private.py)."""
 import json
+import os
 import shutil
+import time
 from pathlib import Path
 
 import pytest
 import yaml
 
 from tests.test_stock_move import URL, _app, box  # noqa: F401
-from wam import app_updates, private, stock_private as sp, stock_move as sm
+from wam import app_updates, private, stock_grants as sg, stock_private as sp, stock_move as sm
+from wam.runtipi import Runtipi, RuntipiError
 
 LOCAL = {"source": "agent-build", "repo": "local/synth", "local": True}
 REPO = {"source": "owner-private", "repo": "example/synth", "private": True}
@@ -331,3 +334,150 @@ def test_a_private_repos_new_version_is_written_for_the_runtipi_this_box_runs(bo
     doc = yaml.safe_load((root / "repos/wizardapps/apps/synth/docker-compose.yml").read_text())
     assert ("volumes" in doc) is not stock
     assert ("${APP_DATA_DIR}/volumes/db:/db" in doc["services"]["synth"]["volumes"]) is stock
+
+
+# ------------------------------------------------------------------ the owner's approved connections
+
+class StockRt(Runtipi):
+    """Stock Runtipi's answers: its installed list leaves out an app whose config.json has a category it doesn't know,
+    while asking for that app by name still answers (from the store's copy)."""
+
+    def __init__(self, root: Path, fb):
+        super().__init__("http://127.0.0.1:1/api", "s", root=root)
+        self.fb, self.gone, self.asked, self.down = fb, set(), [], False
+
+    def _row(self, a: dict) -> dict:
+        return {"app": {"status": a["status"]}, "info": {"urn": f"{a['id']}:{a['store']}"}}
+
+    def _listed(self, a: dict) -> bool:
+        cfg = self.root / "apps" / a["store"] / a["id"] / "config.json"
+        return a["id"] not in self.gone and "app" not in json.loads(cfg.read_text()).get("categories", [])
+
+    def req(self, method, path, body=None, timeout=60):
+        if path == "/apps/installed":
+            return {"installed": [self._row(a) for a in self.fb.apps.values() if self._listed(a)]}
+        self.asked.append(path)
+        app_id = path.removeprefix("/apps/").partition(":")[0]
+        if self.down:
+            raise RuntipiError(f"{method} {path} -> 500: b''")
+        if app_id in self.gone:
+            return {"app": None, "info": {"urn": app_id}}
+        if app_id not in self.fb.apps:
+            raise RuntipiError(f"{method} {path} -> 404: b''")
+        return self._row(self.fb.apps[app_id])
+
+
+@pytest.fixture
+def approved(box):  # noqa: F811
+    """An own app with a connection to Files the owner approved, on the App Manager."""
+    root, home, store, fb = box
+    fb.apps.pop("nextcloud")
+    d = _own(root, fb, LOCAL)
+    (d / "config.json").write_text(json.dumps({"id": "synth", "tipi_version": 3, "categories": ["app"]}))
+    for top in (root / "apps" / "wizardapps", store / "apps"):
+        for i, port in (("files", 8794), ("notes", 8799)):
+            (top / i / "wizard.md").write_text(f"---\nid: {i}\n---\n")
+            (top / i / "docker-compose.yml").write_text(yaml.safe_dump({"services": {i: {
+                "image": "x", "x-runtipi": {"is_main": True, "internal_port": port}}}}))
+    grant = {"kind": "app", "from": "synth", "to": "files", "reason": "owner", "approved": "owner", "created_at": 1}
+    (root / "state").mkdir(exist_ok=True)
+    (root / "state" / "wizard-grants.json").write_text(json.dumps(
+        {"schema": 1, "updated_at": 1, "seeded": ["files", "notes", "synth"], "grants": [grant], "denied": []}))
+    sg._stamps.clear()
+    sg._last_full["at"] = 0.0
+    return root, home, fb, StockRt(root, fb), grant
+
+
+def _grants(root: Path) -> list[dict]:
+    return json.loads((root / "state" / "wizard-grants.json").read_text())["grants"]
+
+
+def _key(root: Path) -> bool:
+    return "files" in json.loads((root / "app-data/wizardapps/synth/wizard/grants.json").read_text())["outgoing"]
+
+
+def test_a_connection_the_owner_approved_survives_the_move(approved):
+    """Found on two real moves: the connection check ran between stock Runtipi's start and the move's last step, where
+    Runtipi doesn't list the app, and took the app for uninstalled."""
+    root, home, fb, rt, grant = approved
+    sm.to_stock(root, home, fb, URL, stamp="G1")
+    (home / "stock-runtipi.json").write_text('{"on": true}')              # stock Runtipi runs now
+    assert "synth:wizardapps" not in str(rt.req("GET", "/apps/installed"))
+    assert sg.tick(root, rt, home) is None and _grants(root) == [grant]   # paused
+    at_restart = []
+    sm.finish(root, home, fb, restart=lambda ids: at_restart.append(sg.tick(root, rt, home)) or {})
+    assert at_restart == [None]                                           # until the restarts are done too
+    assert sg.tick(root, rt, home)["removed"] == []
+    assert _grants(root) == [grant] and _key(root)
+
+
+def test_it_survives_a_move_killed_before_its_last_step(approved):
+    """The pause ends by itself after an hour; the check must still not take the app for uninstalled."""
+    root, home, fb, rt, grant = approved
+    sm.to_stock(root, home, fb, URL, stamp="G2")
+    (home / "stock-runtipi.json").write_text('{"on": true}')
+    old = time.time() - sm.BUSY_MAX - 1
+    os.utime(home / sm.BUSY, (old, old))
+    assert sg.tick(root, rt, home)["removed"] == [] and _grants(root) == [grant] and _key(root)
+    sm.finish(root, home, fb)
+    sg.tick(root, rt, home)
+    assert _grants(root) == [grant] and _key(root)
+
+
+def test_an_own_app_the_owner_uninstalls_still_loses_its_connections(approved):
+    root, home, _, rt, _ = approved
+    (home / "stock-runtipi.json").write_text('{"on": true}')
+    rt.gone = {"synth"}                                                   # its folder is still there
+    assert sg.tick(root, rt, home)["removed"] == ["synth"] and _grants(root) == []
+
+
+def test_runtipis_list_is_completed_on_stock_only_and_never_guessed(approved):
+    root, home, _, rt, _ = approved
+    ids = lambda: {r["info"]["urn"] for r in rt.installed()}  # noqa: E731
+    assert "synth:wizardapps" not in ids() and not rt.asked               # the App Manager lists every app itself
+    (home / "stock-runtipi.json").write_text('{"on": true}')
+    assert "synth:wizardapps" in ids() and "/apps/synth:wizardapps" in rt.asked
+    (root / "apps" / "wizardapps" / "leftover").mkdir()
+    assert "leftover:wizardapps" not in ids()
+    rt.down = True
+    with pytest.raises(RuntipiError, match="500"):                        # no answer is not "uninstalled"
+        rt.installed()
+
+
+def test_the_pause_ends_with_the_move_however_it_ends(approved, monkeypatch):
+    root, home, fb, _, _ = approved
+    sm.to_stock(root, home, fb, URL, stamp="G3")
+    assert sm.busy(home) and not sm.moving_back(home)                     # the key file watch goes on
+    sm.undo(root, home, fb)
+    assert not sm.busy(home)
+    with monkeypatch.context() as m:
+        m.setattr(sm, "strip_manager", lambda *a: 1 / 0)
+        with pytest.raises(ZeroDivisionError):
+            sm.to_stock(root, home, fb, URL, stamp="G4")
+    assert not sm.busy(home)
+    sm.to_stock(root, home, fb, URL, stamp="G5")
+    with pytest.raises(ZeroDivisionError):
+        sm.finish(root, home, fb, restart=lambda ids: 1 / 0)
+    assert not sm.busy(home)
+
+
+def test_shares_and_jobs_are_in_place_before_the_moved_apps_restart(approved):
+    root, home, fb, rt, _ = approved
+    sm.to_stock(root, home, fb, URL, stamp="G6")
+    (home / "stock-runtipi.json").write_text('{"on": true}')
+    doc = {"services": {"files": {"image": "x", "x-runtipi": {"is_main": True, "internal_port": 8794}},
+                        "files-init": {"image": "x", "restart": "no"}}}
+    doc["services"]["files"]["depends_on"] = {"files-init": {"condition": "service_completed_successfully"}}
+    (root / "repos/wizardapps/apps/files/docker-compose.yml").write_text(yaml.safe_dump(doc))
+    ovr, seen = root / "user-config/wizardapps/files/docker-compose.yml", []
+    sm.finish(root, home, fb, restart=lambda ids: seen.append(ovr.is_file() and "files-init" in ovr.read_text()) or {},
+              prepare=sg.Grants(root, rt, home).prepare)
+    assert seen == [True]
+
+
+def test_a_recipe_check_that_fails_never_stops_the_connection_check(approved, monkeypatch, capsys):
+    root, home, _, rt, grant = approved
+    (home / "stock-runtipi.json").write_text('{"on": true}')
+    monkeypatch.setattr(sp, "keep_recipes", lambda *a: 1 / 0)
+    assert sg.tick(root, rt, home)["removed"] == [] and _grants(root) == [grant]
+    assert "recipes not checked" in capsys.readouterr().err

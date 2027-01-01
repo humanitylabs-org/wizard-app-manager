@@ -1144,6 +1144,14 @@ class Grants:
         reconcile_app_grants(apps, f, self.root, self.write, self.files, exclude)
         self.shares(apps, f)
 
+    def prepare(self) -> None:
+        """Every app's shares and one-shot jobs into its override, restarting nothing: the move to stock restarts the
+        apps itself right after (wam/stock_move.py)."""
+        with self.serial():
+            apps = self.apps()
+            apply_shares(apps, self.read(), self.root, self.files)
+            apply_jobs(apps, self.root, self.files)
+
     def shares(self, apps: list[dict], f: dict) -> list[str]:
         """Write every consumer's share mounts; recreate the running ones whose mounts changed (Runtipi's restart
         runs compose up again with the override, which recreates the containers), and those with a finished job
@@ -1468,14 +1476,14 @@ def tick(root: Path, rt, home: Path | None = None, force: bool = False, now: flo
     minutes anyway). None when nothing changed. A failed reconcile, or one that met an app it must recreate while
     Runtipi was still busy with it, is tried again on the next tick."""
     from . import stock_move, stock_private, stock_runtipi
-    if stock_move.busy(home):           # the way back to the App Manager is swapping app folders: hands off
+    if stock_move.busy(home):           # a move between the App Manager and stock Runtipi swaps app folders: hands off
         return None
     now = time.monotonic() if now is None else now
     key = str(Path(root))
     stamp = _stamp(root)
     if not force and _stamps.get(key) == stamp and now - _last_full["at"] < FULL_EVERY and _last_full["at"]:
         return None
-    stock_private.keep_recipes(root, stock_runtipi._home(home))
+    stock_private.try_keep_recipes(root, stock_runtipi._home(home))
     res = Grants(root, rt, home).reconcile()
     if res.get("busy"):
         _stamps.pop(key, None)

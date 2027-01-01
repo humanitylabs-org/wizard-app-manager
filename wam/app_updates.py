@@ -306,7 +306,7 @@ def _installed_unpinned(c, rt) -> list[dict]:
     from . import cli, stock_private, stock_runtipi
     home = getattr(c, "home", None)
     if stock_runtipi.on(home):   # before asking: never offer the store's app of the same name (#1922)
-        stock_private.keep_recipes(c.runtipi_root, stock_runtipi._home(home))
+        stock_private.try_keep_recipes(c.runtipi_root, stock_runtipi._home(home))
     installed = rt.installed()
     try:
         if unpin_standard_all(c.runtipi_root, cli.STORE, installed):

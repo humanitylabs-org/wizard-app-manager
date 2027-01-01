@@ -275,7 +275,7 @@ def keep_recipes(root: Path, home: Path) -> list[str]:
     from . import stock_move
     root, home = Path(root), Path(home)
     installed, store = root / "apps" / STORE, root / "repos" / STORE / "apps"
-    if stock_move.busy(home) or not installed.is_dir() or not store.is_dir():
+    if stock_move.moving_back(home) or not installed.is_dir() or not store.is_dir():
         return []
     own = [d for d in sorted(installed.iterdir()) if recipe_dir.NAME.fullmatch(d.name) and is_private(source(d))]
     if not own:
@@ -296,3 +296,11 @@ def keep_recipes(root: Path, home: Path) -> list[str]:
                 print(f"note: {d.name}'s own recipe not kept in step with the store folder ({str(e)[:160]})",
                       file=sys.stderr)
     return out
+
+
+def try_keep_recipes(root: Path, home: Path) -> None:
+    """`keep_recipes` beside something that must go on without it (the connection check, the update check)."""
+    try:
+        keep_recipes(root, home)
+    except Exception as e:  # noqa: BLE001 - tried again on the next round
+        print(f"note: the owner's own apps' recipes not checked ({str(e)[:160]})", file=sys.stderr)

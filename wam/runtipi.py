@@ -47,6 +47,7 @@ class RuntipiBusy(RuntipiError):
     nothing changed: busy, not a failure."""
 
 
+APP_URN = re.compile(r"[a-z0-9][a-z0-9_-]*:[a-z0-9][a-z0-9_-]*")
 BUSY_MARKS = (b"already has an active job", b"Wait for the current app operation to finish")
 
 
@@ -218,7 +219,31 @@ class Runtipi:
 
     # apps
     def installed(self) -> list[dict]:
-        return self.req("GET", "/apps/installed").get("installed", [])
+        rows = self.req("GET", "/apps/installed").get("installed", [])
+        return rows + self._unlisted(rows)
+
+    def _unlisted(self, rows: list[dict]) -> list[dict]:
+        """Stock Runtipi leaves an installed app out of that list while its config.json isn't one it can read, such as
+        the App Manager's own one until a move to stock has finished (#1922). wam took such an app for uninstalled and
+        dropped the connections its owner approved. Each app folder the list doesn't name is asked for by itself."""
+        from . import stock_runtipi
+        if self.root is None or not stock_runtipi.on():
+            return []
+        listed = {str((r.get("info") or {}).get("urn") or "") for r in rows}
+        out = []
+        for d in sorted((Path(self.root) / "apps").glob("*/*")):
+            urn = f"{d.name}:{d.parent.name}"
+            if urn in listed or not APP_URN.fullmatch(urn) or not d.is_dir():
+                continue
+            try:
+                row = self.app(urn)
+            except RuntipiError as e:
+                if " -> 404:" not in str(e):      # no answer is not "uninstalled"
+                    raise
+                continue
+            if (row or {}).get("app"):            # null: a folder an uninstalled app left
+                out.append({**row, "info": {**(row.get("info") or {}), "urn": urn}})
+        return out
 
     def app(self, urn: str) -> dict:
         return self.req("GET", f"/apps/{urn}")

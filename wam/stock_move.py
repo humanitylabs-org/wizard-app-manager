@@ -22,7 +22,10 @@ To stock (`check`, then `to-stock` while the App Manager still runs, then `finis
     runs: that pin is James's);
   - keeps a copy of every app folder, the fork's store folder and the image override, and records each app's version, so
     the way back restores exactly what ran;
-  - after the swap, puts the store's copy in each app folder and restarts the running ones.
+  - after the swap, puts the store's copy in each app folder and restarts the running ones;
+  - from the first change until those restarts are done, the stock-side connection check keeps its hands off (`busy`):
+    stock Runtipi doesn't list an app that still has the App Manager's config.json, and an app that isn't listed
+    lost the connections its owner approved (#1922).
 Back to the fork (`to-fork` before the App Manager starts, then `settle` once it runs):
   - restores the saved folder of every app that was not updated on stock (an updated one keeps its newer folder,
     which the App Manager runs as it is), removes wam's share blocks (the fork mounts shares itself), puts the fork's
@@ -43,7 +46,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import runtipi_base, slots, stock_private
+from . import runtipi_base, stock_private
 
 STORE = "wizardapps"
 STATE = "stock-move.json"                 # in the Wizard home: the last move and what it saved
@@ -51,7 +54,7 @@ SAVE_DIR = "state/wizard-stock-move"      # under the Runtipi root (mounted in t
 HERMES = "hermes-agent"
 ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 MANAGER_MARK = "wizard-app-manager"
-BUSY = "stock-move.busy"                  # in the Wizard home while the way back swaps app folders
+BUSY = "stock-move.busy"                  # in the Wizard home while a move, either way, has app folders to swap
 BUSY_MAX = 3600                           # a marker left by a killed run stops counting after this many seconds
 
 
@@ -403,6 +406,7 @@ def to_stock(root: Path, home: Path, box, url: str, stamp: str | None = None) ->
         shutil.rmtree(clone, ignore_errors=True)
         raise
     write_state(home, state)
+    _hands_off(home, TO_STOCK)                       # until `finish` (or `undo`) is done
     try:
         box.sh('mkdir -p "$1" && if [ ! -d "$1/apps" ] && [ -d "$2" ]; then cp -a "$2" "$1/apps.wam-new" && '
                'mv "$1/apps.wam-new" "$1/apps"; fi', box.data(save), box.data(f"apps/{STORE}"))
@@ -451,16 +455,26 @@ def undo(root: Path, home: Path, box) -> dict:
     stock_private.forget_all(home)
     state["phase"] = "undone"
     write_state(home, state)
+    (home / BUSY).unlink(missing_ok=True)
     return {"undone": True}
 
 
-def finish(root: Path, home: Path, box, restart=None) -> dict:
+def finish(root: Path, home: Path, box, restart=None, prepare=None) -> dict:
     """Stock Runtipi runs: each Wizard app's folder becomes the store's compiled copy (its data stays in app-data),
-    its recorded version the store's, and the apps that were running are restarted on it. Idempotent."""
+    its recorded version the store's, and the apps that were running are restarted on it. `prepare` writes what
+    their overrides need on stock (file shares, one-shot jobs) before those restarts. Idempotent."""
     root, home = Path(root), Path(home)
     state = read_state(home)
     if state.get("direction") != "to-stock" or state.get("phase") not in ("swapped", "finishing"):
         return {"moved": [], "note": "nothing to finish"}
+    _hands_off(home, TO_STOCK)
+    try:
+        return _finish(home, box, state, restart, prepare)
+    finally:
+        (home / BUSY).unlink(missing_ok=True)
+
+
+def _finish(home: Path, box, state: dict, restart, prepare) -> dict:
     state["phase"] = "finishing"
     write_state(home, state)
     moved, failed, running = [], {}, []
@@ -491,6 +505,8 @@ def finish(root: Path, home: Path, box, restart=None) -> dict:
                 running.append(app_id)
         except Exception as e:  # noqa: BLE001 - reported per app; the rest still moves
             failed[app_id] = str(e)[:200] or type(e).__name__
+    if prepare:
+        prepare()
     restarted = restart(running) if restart and running else {}
     # A restart that failed leaves the app on its old containers: report it and keep the step retryable.
     failed.update({i: r for i, r in restarted.items() if str(r).startswith("error")})
@@ -501,16 +517,32 @@ def finish(root: Path, home: Path, box, restart=None) -> dict:
 
 # ------------------------------------------------------------------ back to the fork
 
+TO_STOCK = "to-stock"
+
+
+def _hands_off(home: Path, what: str) -> None:
+    home.mkdir(parents=True, exist_ok=True)
+    (home / BUSY).write_text(f"{what} {os.getpid()}\n")
+
+
 def busy(home: Path | None) -> bool:
-    """True while `to_fork` swaps the app folders. Stock Runtipi still runs then, and the stock-side watchers (grants,
-    one-shot job labels, networks) would restart an app whose folder just became the fork's raw recipe, which stock
-    Runtipi can't start: the app ended up stopped (seen with Messenger, wizard-os#822)."""
+    """True while a move has app folders to swap. Stock Runtipi runs then on the fork's raw recipes, and the stock-side
+    watchers (grants, one-shot job labels, networks) would restart an app on one, which stock Runtipi can't start: the
+    app ended up stopped (seen with Messenger, wizard-os#822), or its approved connections went (#1922)."""
     if home is None:
         from . import stock_runtipi
         home = stock_runtipi._home(None)
     try:
         return time.time() - (Path(home) / BUSY).stat().st_mtime < BUSY_MAX
     except OSError:
+        return False
+
+
+def moving_back(home: Path) -> bool:
+    """`busy`, and back to the App Manager."""
+    try:
+        return busy(home) and not (Path(home) / BUSY).read_text().startswith(TO_STOCK)
+    except OSError:                                  # over since
         return False
 
 
@@ -523,7 +555,7 @@ def _moving_back(home: Path):
     with open(home / "networks.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         try:
-            marker.write_text(f"{os.getpid()}\n")
+            _hands_off(home, "to-fork")
             yield
         finally:
             marker.unlink(missing_ok=True)

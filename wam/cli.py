@@ -1787,7 +1787,7 @@ def stock_move_cmd(c: Config, step: str, base: str | None = None) -> int:
         elif step == "to-stock":
             res = sm.to_stock(c.runtipi_root, c.home, box, stock_runtipi.store_url())
         elif step == "finish":
-            res = sm.finish(c.runtipi_root, c.home, box, restart=restart)
+            res = sm.finish(c.runtipi_root, c.home, box, restart=restart, prepare=lambda: _prepare_shares(c))
         elif step == "undo":
             res = sm.undo(c.runtipi_root, c.home, box)
         elif step == "to-fork":
@@ -1799,6 +1799,14 @@ def stock_move_cmd(c: Config, step: str, base: str | None = None) -> int:
         return 3 if isinstance(e, sm.MoveLater) else 2
     print(json.dumps(res, indent=2))
     return 1 if res.get("failed") else 0
+
+
+def _prepare_shares(c: Config) -> None:
+    from .stock_grants import Grants
+    try:
+        Grants(c.runtipi_root, c.runtipi(), c.home).prepare()
+    except Exception as e:  # noqa: BLE001 - `wam serve` writes them on its next look and restarts those apps
+        print(f"note: file shares not prepared before the restarts ({str(e)[:160]})", file=sys.stderr)
 
 
 def recreate_apps(c: Config, rt: Runtipi, ids: list[str]) -> dict[str, str]:

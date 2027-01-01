@@ -44,6 +44,11 @@ To stock (`wam stock-move check`, `to-stock`, `finish`; the installer runs them)
 - Then each app folder becomes the store's compiled copy (data stays in app-data, same layout as the fork's file
   storage), its version the store's, and the apps that were running restart on it. Grants, networks and shares
   continue from the same files (wam's stock paths, above).
+- The connection check (`stock_grants.tick`) pauses from the move's first change until those restarts are done
+  (`~/.wizard-os/stock-move.busy`, at most an hour, also on the way back). Until an app's folder is swapped, stock Runtipi
+  leaves it out of its installed list when it can't read the App Manager's `config.json`; the check took such an app for
+  uninstalled and dropped the connections its owner approved. `Runtipi.installed()` therefore asks for each app folder
+  that list doesn't name.
 
 The owner's own apps (`wam/stock_private.py`, #1922):
 - An app the owner's agent built here (`.wizard-source`: `local/<id>`) or that was installed from the owner's own repo
