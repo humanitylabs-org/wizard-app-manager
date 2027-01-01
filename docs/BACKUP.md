@@ -351,7 +351,8 @@ snapshot was already saved. Never SIGKILL only `wam`: restic would go on and kee
 **Existing units.** Every WizardOS update (`install.sh`) and the start of each scheduled run bring an older service file
 up to date, and systemd applies the new limit to a run already going. In a file the owner changed, only the old
 `TimeoutStartSec=6h` line is corrected; drop-ins (`wizard-backup.service.d/*.conf`) and an existing timer are never
-touched. The nightly maintenance catch-up starts this same service and waits for it at most 2 hours.
+touched (except on a box that switched from alongside to standard: [drop-ins are taken out
+there](alongside-to-standard.md#what-is-left-on-the-host)). The nightly maintenance catch-up starts this same service and waits for it at most 2 hours.
 
 **Restore from the repository.** `wam backup import --from-repo [SNAPSHOT|latest]` (target from `backup.json`, or
 `--s3/--path/--sftp` plus `--s3-credentials-file` / `WIZARD_S3_*` / a prompt on a new box; key by the usual rules)
