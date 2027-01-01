@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
-# rollback.sh: undo migrate.sh on the box (root). Idempotent. Puts back: the `wizard` name, NOPASSWD:ALL sudoers
+# rollback.sh: undo migrate.sh on the box (root). Idempotent. Puts back: the owner's old name, NOPASSWD:ALL sudoers
 # and the maintenance rule as they were, the Hermes home inside app-data owned by the apps uid, the Hermes override,
 # no firewall table, no repair wrapper. The three new accounts are removed (KEEP_USERS=1 keeps them and their homes).
 # The faster, exact alternative on the test VM is the qcow2 snapshot `installed-stock`.
 set -euo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 2; }
-OLD=wizard APPS=wizard-apps APPACC=wizard-app-access NOAPP=wizard-no-app-access MACHINE=wizard-machine-access STORE=wizardapps
-BK=/var/lib/wizard-users/backup
+APPS=wizard-apps APPACC=wizard-app-access NOAPP=wizard-no-app-access MACHINE=wizard-machine-access STORE=wizardapps
+BK=${WIZARD_USERS_BACKUP:-/var/lib/wizard-users/backup}
 [ -f "$BK/done" ] || { echo "no backup at $BK: migrate.sh never ran here" >&2; exit 2; }
+# The account migrate.sh renamed (OLD_USER there, not always `wizard`): its own record says which one.
+read -r OLD _ < "$BK/owner.txt" || true
+[[ "${OLD:-}" =~ ^[a-z_][a-z0-9_-]*$ ]] && [ "$OLD" != "$APPS" ] || { echo "$BK/owner.txt does not name the account to go back to; nothing changed" >&2; exit 2; }
 T0=$(date +%s); step() { printf '\n[%3ss] == %s\n' "$(( $(date +%s) - T0 ))" "$*"; }
 if id "$APPS" >/dev/null 2>&1; then CUR=$APPS; else CUR=$OLD; fi
 AUID=$(id -u "$CUR"); AHOME=$(getent passwd "$CUR" | cut -d: -f6)

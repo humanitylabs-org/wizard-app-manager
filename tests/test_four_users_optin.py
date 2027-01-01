@@ -219,3 +219,26 @@ def test_no_four_user_default_on_anywhere():
     """Guard: the switch must never default to on."""
     for f in ("get.sh", "install.sh"):
         assert not re.search(r"WIZARD_FOUR_USERS:-1", (REPO / f).read_text()), f
+
+
+def _rollback_head(tmp_path, owner_txt):
+    """Run rollback.sh up to its first step with a made-up migrate.sh record and print the name it goes back to."""
+    bk = tmp_path / "backup"; bk.mkdir(); (bk / "done").touch()
+    if owner_txt is not None:
+        (bk / "owner.txt").write_text(owner_txt)
+    text = (REPO / "scripts/four-users/rollback.sh").read_text()
+    head = text[:text.index("T0=$(date +%s)")].replace('[ "$(id -u)" -eq 0 ]', "true")
+    return subprocess.run(["bash", "-c", head + '\necho "back to $OLD"'], capture_output=True, text=True,
+                          env={"PATH": os.environ["PATH"], "WIZARD_USERS_BACKUP": str(bk)})
+
+
+@pytest.mark.parametrize("name", ["wizard", "alex"])
+def test_rollback_goes_back_to_the_account_migrate_renamed(tmp_path, name):
+    r = _rollback_head(tmp_path, f"{name} 1000 /home/{name}\n")
+    assert r.returncode == 0 and r.stdout.strip() == f"back to {name}", r.stderr
+
+
+@pytest.mark.parametrize("record", [None, "", "wizard-apps 1000 /home/wizard\n", "a;id 1000 /x\n"])
+def test_rollback_without_a_usable_record_changes_nothing(tmp_path, record):
+    r = _rollback_head(tmp_path, record)
+    assert r.returncode == 2 and "nothing changed" in r.stderr
