@@ -250,7 +250,7 @@ def public_job(record: dict) -> dict | None:
     if not record:
         return None
     return {k: record.get(k) for k in ("id", "action", "photos", "drive", "phase", "files", "files_done", "bytes",
-                                       "bytes_done", "copied", "checked", "skipped", "not_copied", "library_opens", "message",
+                                       "bytes_done", "copied", "checked", "skipped", "not_copied", "library_opens", "message", "held",
                                        "started", "updated", "finished")}
 
 
