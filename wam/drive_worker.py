@@ -82,11 +82,17 @@ def note(name: str, job: dict) -> None:
     write(DIR / f"{name}.json", json.dumps(job).encode(), 0o644)
 
 
-def start_apps(job: dict) -> None:
-    """A container stopped by hand stays down after a restart of the box. Starting a running one changes nothing."""
+def start_apps(job: dict) -> bool:
+    """Start what was stopped for the drive (stopped by hand, it stays down after a restart of the box), once the drive is at
+    its folder. Without it an app would begin afresh in the empty folder on the system disk."""
+    if not os.path.ismount(job["mount"]):
+        run("mount", job["mount"], ok=False)
+    if not os.path.ismount(job["mount"]):
+        return False
     if job.get("apps"):
         run("docker", "start", *job["apps"], ok=False)
         job["apps"] = []
+    return True
 
 
 def unit(name: str) -> Path:
@@ -126,16 +132,16 @@ def work(name: str) -> int:
     device, key = str(BY_UUID / job["uuid"]), DIR / f"{name}.key"
     if not Path(device).exists():
         if plain(name, job["fs"]):           # the box went off before the encryption began
+            if not start_apps(job):
+                return 75
             forget(name, job["uuid"])
-            start_apps(job)
             print("the encryption had not started; the drive is as it was", flush=True)
             return 0
         print("waiting for the drive", flush=True)
         return 75
     if not (MAPPER / name).exists():         # plugged in again after the start
         run("systemctl", "start", f"systemd-cryptsetup@{name}.service")
-        run("mount", job["mount"], ok=False)
-    start_apps(job)
+    started = start_apps(job)
     if encrypting(device):
         p = subprocess.Popen(["cryptsetup", "reencrypt", "--resume-only", "--active-name", name, "--key-file", str(key),
                               "--batch-mode"], env=ENV, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
@@ -148,6 +154,9 @@ def work(name: str) -> int:
                 continue
         if p.returncode or encrypting(device):
             return p.returncode or 1
+    if not (started or start_apps(job)):
+        print(f"encrypted, but not at {job['mount']} yet", flush=True)
+        return 75
     own_key(name, device)
     done(name)
     print("the drive is encrypted", flush=True)

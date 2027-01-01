@@ -95,6 +95,31 @@ def _spots(volume: dict) -> list[str]:
     return _mounts(volume) or [_unescape(f[1]) for f in map(_fields, _lines(FSTAB)) if len(f) > 2 and _names(f[0], volume)]
 
 
+def _place(volume: dict) -> list[str]:
+    """The folders of this volume, the one /etc/fstab gives it first. Each has to come back with a plain `mount <folder>`."""
+    lines = [f for f in map(_fields, _lines(FSTAB)) if len(f) > 2]
+    known, own = [_unescape(f[1]) for f in lines], [_unescape(f[1]) for f in lines if _names(f[0], volume)]
+    now = _mounts(volume)
+    if now and own and own[0] not in now:
+        raise Refused(f"this drive is at {now[0]}, but /etc/fstab puts it at {own[0]}. Unmount it, or correct /etc/fstab, first")
+    spots = [s for s in own if s in now or not now][:1] or now[:1]
+    for s in now:
+        if s not in spots and s not in known:
+            raise Refused(f"this drive is also mounted at {s}, which /etc/fstab doesn't know. Unmount that first")
+    return spots + [s for s in now if s not in spots]
+
+
+def _folder(spot: str) -> str:
+    """A folder for a drive that has none yet: under /mnt, unused."""
+    spot = os.path.normpath(spot)
+    if not re.fullmatch(r"/(mnt|media|srv)/[A-Za-z0-9._/-]+", spot) or ".." in spot:
+        raise Refused("choose a folder under /mnt for the drive, for example /mnt/photos")
+    if os.path.ismount(spot) or (Path(spot).exists() and any(Path(spot).iterdir())) or \
+            any(_unescape(f[1]) == spot for f in map(_fields, _lines(FSTAB)) if len(f) > 2):
+        raise Refused(f"{spot} is in use. Choose another folder")
+    return spot
+
+
 def _names(spec: str, volume: dict) -> bool:
     kind, _, value = spec.partition("=")
     if kind in ("UUID", "LABEL"):
@@ -302,12 +327,9 @@ def encrypt(asked: str, spot: str = "") -> int:
     if volume["fstype"] not in EXT:
         raise Refused(f"only ext4 drives can be encrypted with their files on them, and this one is {volume['fstype'] or 'empty'}. "
                       f"Copy its files somewhere else and use `wam disk drive setup {disk['path']} /mnt/<name>`")
-    spots = _spots(volume) or ([os.path.realpath(spot)] if spot else [])
+    spots = _place(volume) or ([_folder(spot)] if spot else [])
     if not spots:
         raise Refused(f"say where this drive belongs: wam disk drive encrypt {volume['path']} /mnt/<name>")
-    known = [_unescape(f[1]) for f in map(_fields, _lines(FSTAB)) if len(f) > 2]
-    if other := [s for s in spots[1:] if s not in known]:
-        raise Refused(f"this drive is also mounted at {other[0]}, which /etc/fstab doesn't know. Unmount that first")
     need_tools()
     if _filesystem(volume["path"])[1] < 4 * SPARE:
         raise Refused("this drive is too full: make at least 200 MB free on it first")
@@ -324,7 +346,7 @@ def encrypt(asked: str, spot: str = "") -> int:
     show_recovery_key(recovery)
     for s in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):       # from here it finishes, also without this window
         signal.signal(s, signal.SIG_IGN)
-    key, started = DIR / f"{name}.key", False
+    key, started, fstab = DIR / f"{name}.key", False, _lines(FSTAB)
     try:
         DIR.mkdir(mode=0o755, parents=True, exist_ok=True)
         write(key, recovery.encode(), 0o600)       # drive_worker.own_key replaces it once the drive takes a second key
@@ -352,22 +374,29 @@ def encrypt(asked: str, spot: str = "") -> int:
         if now in EXT:                             # still the plain drive it was
             worker.forget(name, uuid)
         elif not started:                          # it doesn't answer: keep the key, the service finds out which it is
-            worker.start_apps({"apps": apps})
-            raise Refused(f"{why}. The drive doesn't answer. Plug it in again and restart this box; keep the recovery key") from None
+            raise Refused(f"{why}. The drive doesn't answer. Plug it in again and restart this box; keep the recovery key."
+                          + _down(apps)) from None
     else:
         why = ""
     run("systemctl", "daemon-reload", ok=False)
     back = _mount_all(volume, spots, name if started else "")
-    worker.start_apps({"apps": apps})
+    if back and apps:                              # never on the empty folder
+        run("docker", "start", *apps, ok=False)
     if not started:
+        worker.save(FSTAB, fstab)
+        run("systemctl", "daemon-reload", ok=False)
         raise Refused(f"{why}. The drive is not encrypted and your files are as they were"
-                      + ("" if back else ", but it could not be mounted again: restart this box"))
+                      + ("" if back else ", but it could not be mounted again: restart this box." + _down(apps)))
     run("systemctl", "start", worker.unit(name).name)
     if not back:
-        raise Refused(f"the drive is being encrypted but is not back at {spots[0]} yet: restart this box. {why}")
+        raise Refused(f"the drive is being encrypted but is not back at {spots[0]} yet: restart this box. {why}" + _down(apps))
     say(f"\nThe drive is back at {spots[0]} and is being encrypted now. Home > Resources > Health shows how far it is.\n"
         "Leave it plugged in. You can close this window.")
     return 0
+
+
+def _down(apps: list[str]) -> str:
+    return f" Stopped until the drive is back: {', '.join(apps)}" if apps else ""
 
 
 def _mount_all(volume: dict, spots: list[str], name: str) -> bool:
@@ -405,12 +434,7 @@ WantedBy=multi-user.target
 
 def setup(asked: str, spot: str) -> int:
     disk, _ = find(asked, whole=True)
-    spot = os.path.normpath(spot)
-    if not re.fullmatch(r"/(mnt|media|srv)/[A-Za-z0-9._/-]+", spot) or ".." in spot:
-        raise Refused("choose a folder under /mnt for the drive, for example /mnt/photos")
-    if os.path.ismount(spot) or (Path(spot).exists() and any(Path(spot).iterdir())) or \
-            any(_unescape(f[1]) == spot for f in map(_fields, _lines(FSTAB)) if len(f) > 2):
-        raise Refused(f"{spot} is in use. Choose another folder")
+    spot = _folder(spot)
     if any(_mounts(n) for n in _flat(disk)) or not free(disk["path"]):
         raise Refused("this drive is in use. Unmount it first")
     need_tools()

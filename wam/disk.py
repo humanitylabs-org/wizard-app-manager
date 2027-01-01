@@ -350,6 +350,8 @@ NO_PLAIN_NEEDED = ("/boot", "/boot/efi", "/efi")      # what starts the box stay
 REINSTALL = ("Your Wizard never changes an existing disk by itself. To encrypt it, make sure you have a good backup, "
              "reinstall this computer from the WizardOS install disk, version 0.3 or newer (older ones don't encrypt; "
              "this erases everything on it, also what isn't Wizard's) and restore the backup.")
+COPY_DRIVE = ("Its format can't be encrypted with the files on it. `wam disk drive` in a terminal on this Wizard sets a drive "
+              "up encrypted, which erases it: copy the files somewhere else first.")
 ENCRYPT_DRIVE = ("You can encrypt it and keep its files: run `wam disk drive` in a terminal on this Wizard. "
                  "It asks before it changes anything.")
 DRIVES = Path("/etc/wizard/drives")              # drive_worker.py: <name>.json while a drive is being encrypted
@@ -390,6 +392,7 @@ def disks() -> list[dict]:
             continue
         plain: list[str] = []
         locked: dict[str, str] = {}           # mount -> how its volume unlocks
+        kinds: set[str] = set()               # the plain file systems
         busy: list[dict] = []                 # still being encrypted (`wam disk drive encrypt`)
 
         def walk(n: dict, luks: dict, how: str | None) -> None:      # how: None while nothing above is encrypted
@@ -400,6 +403,7 @@ def disks() -> list[dict]:
                 if m and m not in NO_PLAIN_NEEDED and (m in kept or not m.startswith(("/run/", "/media/"))):
                     if how is None:
                         plain.append(m)
+                        kinds.add(n.get("fstype") or "")
                     else:
                         locked[m] = how
             for child in n.get("children") or []:
@@ -410,9 +414,18 @@ def disks() -> list[dict]:
                           "name": _disk_name(disk),
                           "system": "/" in plain or "/" in locked, "mounts": sorted({*plain, *locked}),
                           "encrypted": not plain if not (plain and locked) else "partly",
+                          "kinds": sorted(kinds),
                           "encrypting": min((int(j.get("percent") or 0) for j in busy), default=None),
                           "unlock": locked.get("/") or next(filter(None, locked.values()), "")})
     return found
+
+
+def _advice(d: dict) -> str:
+    """What `wam disk drive` can do for it: nothing for a second disk that is a part of the system (/home, /var)."""
+    from .drive_encrypt import EXT, OWN
+    if any(m in OWN for m in d["mounts"]):
+        return ""
+    return ENCRYPT_DRIVE if all(k in EXT for k in d["kinds"]) else COPY_DRIVE
 
 
 # `value` stays two or three words: on a phone it shares one line with the label. The drive's full name (a phone may cut
@@ -430,7 +443,7 @@ def _data_row(d: dict, vps: bool) -> dict:
     if vps:
         return {**row, "status": "ok", "value": "not encrypted by Wizard", "detail": f"{d['name']}. {LINES['vps'][0]}."}
     return {**row, "status": "warn", "value": "partly encrypted" if d["encrypted"] else "not encrypted",
-            "detail": f"{d['name']}. {TAKEN} {ENCRYPT_DRIVE}"}
+            "detail": f"{d['name']}. {TAKEN} {_advice(d)}".strip()}
 
 
 def _system_row(res: dict, system: list[dict]) -> dict:

@@ -34,7 +34,7 @@ def box(tmp_path, monkeypatch):
     """Every command goes through `run`; the drive turns into an encrypted one when cryptsetup is asked to start."""
     b = SimpleNamespace(log=[], fail={}, tops=[], luks=False, mounted=set(), typed=["encrypt", "", "start"], out=[],
                         etc=tmp_path, drives=tmp_path / "drives", units=tmp_path / "units", key_at_init=None,
-                        gone=False, apps=["photos-1"], room=100 * GB)
+                        gone=False, stays_away=False, apps=["photos-1"], room=100 * GB)
     b.units.mkdir()
     (tmp_path / "by-uuid").mkdir()
     for f in ("crypttab", "fstab"):
@@ -58,7 +58,7 @@ def box(tmp_path, monkeypatch):
             return f"Block count:   {900 * GB // 4096}\nFree blocks:  {b.room // 4096}\nBlock size:   4096\n"
         if argv[0] == "umount":
             b.mounted.discard(argv[1])
-        if argv[0] == "mount":
+        if argv[0] == "mount" and not b.stays_away:
             b.mounted.add(argv[1])
         if argv[:2] == ("cryptsetup", "reencrypt"):
             b.luks, b.key_at_init = True, next(b.drives.glob("*.key")).read_text()
@@ -154,10 +154,11 @@ def test_the_owner_needs_no_sudo_of_his_own(photos, monkeypatch):
 @pytest.mark.parametrize("step,why", [("e2fsck", "bad blocks"), ("resize2fs", "no room"), ("docker stop", "no docker")])
 def test_a_step_that_fails_leaves_the_plain_drive_as_it_was(photos, step, why):
     photos.fail[step] = why
+    before = (photos.etc / "fstab").read_text()
     with pytest.raises(SystemExit, match=f"{why}.*not encrypted and your files are as they were"):
         de.main(["encrypt", photos.spot])
     assert photos.mounted == {photos.spot} and photos.ran("docker start") == ["docker start photos-1"]
-    assert (photos.etc / "crypttab").read_text() == "# kept\n"
+    assert (photos.etc / "crypttab").read_text() == "# kept\n" and (photos.etc / "fstab").read_text() == before
     assert not list(photos.drives.iterdir()) and not list(photos.units.iterdir())
 
 
@@ -187,7 +188,16 @@ def test_a_drive_that_stops_answering_keeps_its_key(photos):
     with pytest.raises(SystemExit, match="doesn't answer.*keep the recovery key"):
         de.main(["encrypt", photos.spot])
     assert list(photos.drives.glob("*.key")) and "wizard_" in (photos.etc / "crypttab").read_text()
-    assert photos.ran("docker start")
+    assert not photos.ran("docker start"), "an app would begin afresh in the empty folder"
+
+
+def test_apps_stay_stopped_while_the_drive_is_not_back(photos):
+    photos.stays_away = True
+    with pytest.raises(SystemExit, match="is being encrypted but is not back.*Stopped until the drive is back: photos-1"):
+        de.main(["encrypt", photos.spot])
+    assert not photos.ran("docker start")
+    job = json.loads(next(photos.drives.glob("*.json")).read_text())
+    assert job["apps"] == ["photos-1"], "the service starts them once it is"
 
 
 @pytest.mark.parametrize("volume,why", [
@@ -200,6 +210,24 @@ def test_drives_it_cannot_encrypt_are_refused_first(box, volume, why):
     box.tops = [SYSTEM, whole("sda", volume)]
     with pytest.raises(SystemExit, match=why):
         de.main(["encrypt", "/dev/sda1"])
+
+
+def test_a_drive_somewhere_else_than_fstab_says_is_refused(photos):
+    (photos.etc / "fstab").write_text(f"UUID={FS} /mnt/elsewhere ext4 defaults 0 2\n")
+    with pytest.raises(SystemExit, match="fstab puts it at /mnt/elsewhere"):
+        de.main(["encrypt", photos.spot])
+
+
+def test_fstabs_folder_comes_first_and_the_bound_one_after_it(photos):
+    (photos.etc / "fstab").write_text(f"UUID={FS} {photos.spot} ext4 defaults 0 2\n{photos.spot} /opt/photos none bind 0 0\n")
+    assert de._place(part("sda1", "ext4", ["/opt/photos", photos.spot], uuid=FS)) == [photos.spot, "/opt/photos"]
+
+
+@pytest.mark.parametrize("spot", ["/etc", "/mnt"])
+def test_encrypt_takes_no_folder_of_the_system(box, spot):
+    box.tops = [SYSTEM, whole("sda", part("sda1", "ext4", uuid=FS))]
+    with pytest.raises(SystemExit, match="choose a folder"):
+        de.main(["encrypt", "/dev/sda1", spot])
 
 
 def test_a_full_drive_is_refused_before_the_question(photos):
@@ -313,6 +341,13 @@ def test_an_unplugged_drive_never_loses_its_key(started, monkeypatch):
     assert dw.work("w") == 75 and (started.drives / "w.key").exists()
 
 
+def test_the_service_starts_no_app_without_the_drive(started):
+    (dw.BY_UUID / FS).touch()
+    started.stays_away = True
+    assert dw.work("w") == 75 and not started.ran("docker start")
+    assert json.loads((started.drives / "w.json").read_text())["apps"] == ["photos-1"]
+
+
 def test_it_goes_on_says_how_far_and_then_replaces_the_key(started, monkeypatch):
     (dw.BY_UUID / "L").touch()
     left, notes, real = [True, False], [], dw.note
@@ -361,3 +396,16 @@ def test_health_says_how_far_it_is(monkeypatch, tmp_path):
     monkeypatch.setattr(disk, "_run", lambda cmd, timeout=10: (0, json.dumps({"blockdevices": [drive]})))
     row = disk._data_row(disk.disks()[0], False)
     assert row["value"] == "encrypting, 34%" and row["status"] == "warn" and "goes on by itself" in row["detail"]
+
+
+@pytest.mark.parametrize("fstype,at,says", [
+    ("ext4", "/mnt/p", "You can encrypt it and keep its files"),
+    ("exfat", "/mnt/p", "copy the files somewhere else first"),
+    ("ext4", "/home", "read everything on it."),
+])
+def test_health_advises_only_what_the_command_can_do(monkeypatch, tmp_path, fstype, at, says):
+    monkeypatch.setattr(disk, "FSTAB", tmp_path / "none")
+    drive = whole("sda", part("sda1", fstype, [at]), model="T7")
+    monkeypatch.setattr(disk, "_run", lambda cmd, timeout=10: (0, json.dumps({"blockdevices": [drive]})))
+    detail = disk._data_row(disk.disks()[0], False)["detail"]
+    assert says in detail and (at != "/home" or detail.endswith(says))

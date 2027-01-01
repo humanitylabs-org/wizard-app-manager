@@ -29,7 +29,7 @@ up to that point. No option skips this. The key is not printed anywhere else, lo
 1. Key file, crypttab, fstab and the service are written. They change nothing for a plain drive.
 2. The containers that use the drive stop, it is unmounted, checked and made 32 MB smaller, and `cryptsetup reencrypt
    --encrypt --init-only` writes its header. This takes minutes.
-3. The drive is mounted at the same place, the containers start again, and `wizard-drive-<name>.service` encrypts it while it is
+3. The drive is mounted at the same place, the containers start again (never without the drive), and `wizard-drive-<name>.service` encrypts it while it is
    in use. Health shows the percentage.
 4. A drive that is being encrypted takes no second key, so until then the key file holds the recovery key. At the end the
    service gives the box a key of its own, tests it and replaces the file. From then on the recovery key is on no disk.
