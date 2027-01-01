@@ -49,8 +49,13 @@ rm -f /etc/systemd/system/wizard-users-firewall.service /usr/local/sbin/wizard-u
       /usr/local/sbin/wizard-machine-access-ctl /etc/sudoers.d/91-wizard-machine-access
 rm -rf /etc/wizard-users
 # four-users-root.sh: /proc hidepid, the Tailscale socket drop-in and their groups
-sed -i -E '/^proc\s+\/proc\s+proc\s+defaults,hidepid=invisible/d' /etc/fstab
-mount -o remount,hidepid=off /proc 2>/dev/null || true
+sed -i -E '/^proc\s+\/proc\s+proc\s+\S*hidepid=invisible/d' /etc/fstab
+PO=rw,nosuid,nodev,noexec,relatime,hidepid=off,gid=0
+if [ -s "$BK/fstab-proc" ]; then   # the box had a line of its own
+  grep -qxFf "$BK/fstab-proc" /etc/fstab || cat "$BK/fstab-proc" >> /etc/fstab
+  PO=$PO,$(awk 'NR==1{print $4}' "$BK/fstab-proc")
+fi
+mount -o "remount,$PO" /proc || echo "note: /proc gets its old options at the next restart" >&2
 rm -f /etc/systemd/system/tailscaled.service.d/50-wizard-users.conf
 rmdir /etc/systemd/system/tailscaled.service.d 2>/dev/null || true
 [ -S /run/tailscale/tailscaled.sock ] && chgrp root /run/tailscale/tailscaled.sock && chmod 0666 /run/tailscale/tailscaled.sock

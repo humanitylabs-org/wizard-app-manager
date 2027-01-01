@@ -203,17 +203,18 @@ EOF
 proc_and_tailscale() {
   # /proc hidepid=invisible: the agents see only their own processes (no other users' command lines or environment
   # names). Exempt group wizard-proc: the apps account (root-equivalent through Docker anyway) and polkitd, which
-  # must read requesters' /proc entries. Root (logind, Docker, get.sh's Hermes detection) is never restricted.
+  # must read requesters' /proc entries. nosuid,nodev,noexec are systemd's own options for /proc: a remount drops what
+  # it does not name. Root (logind, Docker, get.sh's Hermes detection) is never restricted.
   getent group wizard-proc >/dev/null || groupadd -r wizard-proc
   usermod -aG wizard-proc "$APPS"
   id polkitd >/dev/null 2>&1 && usermod -aG wizard-proc polkitd
   local pg; pg=$(getent group wizard-proc | cut -d: -f3)
   if ! grep -qE '^proc\s+/proc\s' /etc/fstab; then
-    printf 'proc /proc proc defaults,hidepid=invisible,gid=%s 0 0\n' "$pg" >> /etc/fstab
+    printf 'proc /proc proc nosuid,nodev,noexec,relatime,hidepid=invisible,gid=%s 0 0\n' "$pg" >> /etc/fstab
   else
-    sed -i -E "s#^proc\s+/proc\s+proc\s+\S+#proc /proc proc defaults,hidepid=invisible,gid=$pg#" /etc/fstab
+    sed -i -E "s#^proc\s+/proc\s+proc\s+\S+#proc /proc proc nosuid,nodev,noexec,relatime,hidepid=invisible,gid=$pg#" /etc/fstab
   fi
-  mount -o remount,hidepid=invisible,gid="$pg" /proc
+  mount -o remount,rw,nosuid,nodev,noexec,relatime,hidepid=invisible,gid="$pg" /proc
   # Tailscale: the LocalAPI socket is 0666 by default, so any account could read the tailnet (`tailscale status`:
   # devices, names, addresses). Only the operator (the apps account) and root may talk to it now.
   if command -v tailscale >/dev/null && systemctl cat tailscaled >/dev/null 2>&1; then

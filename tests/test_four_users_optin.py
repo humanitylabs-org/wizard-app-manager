@@ -406,3 +406,26 @@ def test_restore_gives_root_owned_settings_to_the_account_that_owns_runtipi(tmp_
     (tmp_path / "calls").unlink()
     subprocess.run(["sh", "-euc", body.replace("-user 0", f"-user {me + 12345}")], env=env, check=True)
     assert not (tmp_path / "calls").exists()
+
+
+@pytest.mark.parametrize("own", ["", "proc /proc proc defaults,hidepid=2 0 0\n"])
+def test_proc_keeps_its_protections_and_goes_back(tmp_path, own):
+    """A remount drops every option it does not name: nosuid,nodev,noexec must be said both ways."""
+    fstab, bk, calls = tmp_path / "fstab", tmp_path / "bk", tmp_path / "calls"
+    first = "UUID=x / ext4 defaults 0 1\n" + own
+    fstab.write_text(first); bk.mkdir(); (bk / "fstab-proc").write_text(own)
+    there = (REPO / "scripts/four-users-root.sh").read_text()
+    i = there.index("  if ! grep -qE '^proc"); there = there[i:there.index("  # Tailscale: the LocalAPI", i)]
+    back = _between("rollback.sh", "sed -i -E '/^proc", "rm -f /etc/systemd/system/tailscaled")
+    stub = f'mount() {{ echo "$2" >> {calls}; }}\nBK={bk} pg=987\n'
+
+    def run(body):
+        subprocess.run(["bash", "-euc", stub + body.replace("/etc/fstab", str(fstab)).replace("local ", "")], check=True)
+    run(there); run(there)
+    line = [x for x in fstab.read_text().split("\n") if x.startswith("proc ")]
+    assert line == ["proc /proc proc nosuid,nodev,noexec,relatime,hidepid=invisible,gid=987 0 0"]
+    run(back); run(back)
+    assert fstab.read_text() == first
+    opts = [set(x.split(",")) for x in calls.read_text().split()]
+    assert len(opts) == 4 and all({"remount", "nosuid", "nodev", "noexec"} <= o for o in opts)
+    assert {"hidepid=off", "gid=0"} <= opts[3] and ("hidepid=2" in opts[3]) is bool(own)

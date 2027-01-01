@@ -92,6 +92,7 @@ if [ ! -f "$BK/done" ]; then
   ls /var/lib/systemd/linger > "$BK/linger.txt" 2>/dev/null || true
   echo "$OWNER $AUID $AHOME" > "$BK/owner.txt"
   stat -c %a "$AHOME" > "$BK/home-mode"
+  grep -E '^proc[[:space:]]+/proc[[:space:]]' /etc/fstab > "$BK/fstab-proc" || true
   touch "$BK/done"
 fi
 # A migration that fails or is interrupted part way puts the single-user box back itself. Not on a box that already

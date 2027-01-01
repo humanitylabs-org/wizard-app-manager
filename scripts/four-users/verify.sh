@@ -50,6 +50,9 @@ OSP='/usr/local/libexec/wizard-os/os-patch( [^,]*)?'
 sudo_only $APPS "\(root\) NOPASSWD: $OSP(, $OSP)*"
 sudo_only $MACHINE '\(root\) NOPASSWD: /usr/local/sbin/wizard-machine-access-ctl'
 sudo_only $APPACC -; sudo_only $NOAPP -
+po=,$(findmnt -no OPTIONS /proc),; miss=
+for o in nosuid nodev noexec hidepid=invisible; do case "$po" in *,$o,*) ;; *) miss="$miss $o" ;; esac; done
+[ -z "$miss" ] && echo "PASS  /proc is mounted hidden and with its usual protections" || { echo "FAIL  /proc is mounted without:$miss"; FAIL=$((FAIL+1)); }
 for u in $APPACC $NOAPP $MACHINE; do   # groups that are as good as root, or that read system files
   g=$(id -nG "$u" | tr ' ' '\n' | grep -xE 'root|sudo|wheel|admin|docker|disk|shadow|adm|systemd-journal|lxd|incus|incus-admin|libvirt|wizard-proc|wizard-tailscale' | tr '\n' ' ')
   [ -z "$g" ] && echo "PASS  $u is in no powerful group" || { echo "FAIL  $u is in: $g"; FAIL=$((FAIL+1)); }
