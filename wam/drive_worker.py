@@ -113,12 +113,19 @@ def done(name: str) -> None:
     run("systemctl", "daemon-reload", ok=False)
 
 
+def plain(name: str, fs: str) -> bool:
+    """Is the drive there as it was, not encrypted? Its files' id alone doesn't say so: the opened half of an encrypted drive
+    has it too, and stays behind when the drive is unplugged. Taking that for a plain drive would throw its key away."""
+    at = BY_UUID / fs
+    return at.exists() and not (MAPPER / name).exists() and not at.resolve().name.startswith("dm-")
+
+
 def work(name: str) -> int:
     # {"uuid": of the encrypted drive, "fs": of the files on it, "mount", "apps": stopped for the start, "percent"}
     job = json.loads((DIR / f"{name}.json").read_text())
     device, key = str(BY_UUID / job["uuid"]), DIR / f"{name}.key"
     if not Path(device).exists():
-        if (BY_UUID / job["fs"]).exists():   # the box went off before the encryption began: a plain drive, as it was
+        if plain(name, job["fs"]):           # the box went off before the encryption began
             forget(name, job["uuid"])
             start_apps(job)
             print("the encryption had not started; the drive is as it was", flush=True)

@@ -34,7 +34,7 @@ def box(tmp_path, monkeypatch):
     """Every command goes through `run`; the drive turns into an encrypted one when cryptsetup is asked to start."""
     b = SimpleNamespace(log=[], fail={}, tops=[], luks=False, mounted=set(), typed=["encrypt", "", "start"], out=[],
                         etc=tmp_path, drives=tmp_path / "drives", units=tmp_path / "units", key_at_init=None,
-                        apps=["photos-1"], room=100 * GB)
+                        gone=False, apps=["photos-1"], room=100 * GB)
     b.units.mkdir()
     (tmp_path / "by-uuid").mkdir()
     for f in ("crypttab", "fstab"):
@@ -63,7 +63,7 @@ def box(tmp_path, monkeypatch):
         if argv[:2] == ("cryptsetup", "reencrypt"):
             b.luks, b.key_at_init = True, next(b.drives.glob("*.key")).read_text()
         if argv[0] == "blkid":
-            return "crypto_LUKS\n" if b.luks else "ext4\n"
+            return "" if b.gone else "crypto_LUKS\n" if b.luks else "ext4\n"
         return ""
     monkeypatch.setattr(de, "run", run)
     monkeypatch.setattr(dw, "run", run)
@@ -182,6 +182,14 @@ def test_an_error_after_the_header_was_written_keeps_the_key(photos, monkeypatch
     assert list(photos.drives.glob("*.key")) and "wizard_" in (photos.etc / "crypttab").read_text()
 
 
+def test_a_drive_that_stops_answering_keeps_its_key(photos):
+    photos.fail["cryptsetup reencrypt"], photos.gone = "I/O error", True
+    with pytest.raises(SystemExit, match="doesn't answer.*keep the recovery key"):
+        de.main(["encrypt", photos.spot])
+    assert list(photos.drives.glob("*.key")) and "wizard_" in (photos.etc / "crypttab").read_text()
+    assert photos.ran("docker start")
+
+
 @pytest.mark.parametrize("volume,why", [
     (part("sda1", "crypto_LUKS", uuid="x"), "already encrypted"),
     (part("sda1", "exfat", ["/mnt/x"], uuid="x"), "only ext4"),
@@ -292,6 +300,17 @@ def test_a_start_that_was_cut_off_is_taken_back(started):
     assert dw.work("w") == 0
     assert (started.etc / "crypttab").read_text() == "# kept\n" and not list(started.drives.iterdir())
     assert started.ran("docker start") and not dw.unit("w").exists()
+
+
+def test_an_unplugged_drive_never_loses_its_key(started, monkeypatch):
+    """The opened half stays behind under the files' own id. That is not the plain drive from before."""
+    (started.etc / "dm-0").touch()
+    (dw.BY_UUID / FS).symlink_to(started.etc / "dm-0")
+    assert dw.work("w") == 75 and (started.drives / "w.key").exists()
+    (dw.BY_UUID / FS).unlink()
+    (dw.BY_UUID / FS).touch()
+    (dw.MAPPER / "w").touch()
+    assert dw.work("w") == 75 and (started.drives / "w.key").exists()
 
 
 def test_it_goes_on_says_how_far_and_then_replaces_the_key(started, monkeypatch):

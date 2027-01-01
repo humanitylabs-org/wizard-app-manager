@@ -347,9 +347,13 @@ def encrypt(asked: str, spot: str = "") -> int:
         started = True
     except (Failed, OSError, KeyError, ValueError) as e:
         why = str(e)
-        started = run("blkid", "-p", "-o", "value", "-s", "TYPE", volume["path"], ok=False).strip() == "crypto_LUKS"
-        if not started:                            # still the plain drive it was
+        now = run("blkid", "-p", "-o", "value", "-s", "TYPE", volume["path"], ok=False).strip()
+        started = now == "crypto_LUKS"
+        if now in EXT:                             # still the plain drive it was
             worker.forget(name, uuid)
+        elif not started:                          # it doesn't answer: keep the key, the service finds out which it is
+            worker.start_apps({"apps": apps})
+            raise Refused(f"{why}. The drive doesn't answer. Plug it in again and restart this box; keep the recovery key") from None
     else:
         why = ""
     run("systemctl", "daemon-reload", ok=False)
