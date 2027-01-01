@@ -582,6 +582,7 @@ def _copy(c, record: dict) -> None:
                 if fat32 and st.st_size > FAT32_MAX:
                     trouble[rel] = "too big for this drive's format"
                     continue
+                done.pop(rel, None)          # an earlier check says nothing about the file as it is now
                 to, before = _name(rel, st), record["bytes_done"]
                 (base / to).parent.mkdir(parents=True, exist_ok=True)
                 try:

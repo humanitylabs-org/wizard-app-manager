@@ -350,6 +350,29 @@ def test_a_drive_pulled_while_erasing_needs_a_new_yes(with_pin):
     assert ed.job(box.c)["phase"] == "interrupted"
 
 
+def test_a_photo_that_keeps_changing_never_counts_as_checked(with_pin, monkeypatch):
+    box, real = with_pin, ed._put
+    start(box)
+    assert box.finish()["checked"] == 5
+    (box.lib / "2.jpg").write_bytes(b"edited once")
+
+    def put(src, to, tick):
+        got = real(src, to, tick)
+        src.write_bytes(b"edited again")
+        return got
+    monkeypatch.setattr(ed, "_put", put)
+    start(box, "copy")
+    done = box.finish()
+    assert (done["phase"], done["checked"], done["not_copied"]) == ("failed", 4, 1)
+    assert "still arriving" in done["message"]
+
+
+def test_the_private_gateway_reaches_it_and_nothing_below_it():
+    from wam import store_install
+    assert store_install.gateway_path_ok("/_external-drive")
+    assert not store_install.gateway_path_ok("/_external-drive/erase")
+
+
 def test_an_unreadable_library_is_never_an_empty_one(with_pin, monkeypatch):
     def no(c):
         raise PermissionError(13, "no")
