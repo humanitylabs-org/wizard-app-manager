@@ -298,3 +298,88 @@ def test_unreadable_disk_state_on_a_dedicated_box_is_unknown_not_a_guess(box, mo
     (box.d / "install.key").write_text("k")
     r = disk.status()
     assert r["state"] == "unknown" and r["line"] == "Couldn't check disk encryption on this box"
+
+
+# --- every disk in Health (wizard-os#2018) ------------------------------------------------------------------------------
+
+def _part(name, fstype, mounts=(), children=(), type="part", uuid=""):
+    return {"name": name, "kname": name, "type": type, "fstype": fstype, "uuid": uuid, "mountpoints": list(mounts) or [None],
+            "children": list(children)}
+
+
+def _disk(name, *children, model="", vendor=""):
+    return {**_part(name, None, children=children, type="disk"), "model": model, "vendor": vendor}
+
+
+ROOT_PLAIN = _disk("nvme0n1", _part("nvme0n1p1", "vfat", ["/boot/efi"]), _part("nvme0n1p2", "ext4", ["/"]), model="Kingston")
+ROOT_LUKS = _disk("nvme0n1", _part("nvme0n1p1", "vfat", ["/boot/efi"]), _part("nvme0n1p2", "ext4", ["/boot"]),
+                  _part("nvme0n1p3", "crypto_LUKS", uuid="u-1", children=[_part("nvme0n1p3_crypt", "LVM2_member", type="crypt", children=[
+                      _part("vg-root", "ext4", ["/"], type="lvm"), _part("vg-swap", "swap", ["[SWAP]"], type="lvm")])]))
+PHOTOS = [_part("photos", "ext4", ["/srv/photos"], type="crypt")]
+
+
+@pytest.fixture
+def health(box, monkeypatch, tmp_path):
+    monkeypatch.setattr(disk, "CRYPTTAB", tmp_path / "crypttab")
+    monkeypatch.setattr(disk, "FSTAB", tmp_path / "fstab")
+    other = disk._run
+
+    def rows(*tops, crypttab="", fstab=""):
+        (tmp_path / "crypttab").write_text(crypttab)
+        (tmp_path / "fstab").write_text(fstab)
+        monkeypatch.setattr(disk, "_run", lambda cmd, timeout=10: (0, json.dumps({"blockdevices": tops}))
+                            if cmd[0] == "lsblk" and "-s" not in cmd else other(cmd, timeout))
+        return [(r["label"], r["status"], r["value"]) for r in disk.health_rows(tmp_path)], disk.health_rows(tmp_path)
+    return rows
+
+
+def test_an_unencrypted_system_disk_is_reported_with_its_fix(box, health):
+    box.chip_present()
+    short, full = health(ROOT_PLAIN)
+    assert short == [("System disk", "warn", "not encrypted")]
+    assert "reinstall this computer from the newest WizardOS install disk" in full[0]["detail"]
+    assert "restore the backup" in full[0]["detail"]
+
+
+def test_an_encrypted_box_and_its_data_drives(box, health):
+    box.fake["luks"] = True; box.chip_present(); box.secure_boot(); box.sealed()
+    short, full = health(
+        ROOT_LUKS, _disk("sda", _part("sda1", "crypto_LUKS", uuid="AB-2", children=PHOTOS), vendor="Samsung", model="T7"),
+        _disk("sdb", _part("sdb1", "ext4", ["/mnt/more"]), vendor="ATA     ", model="WDC"),
+        crypttab="# data\nphotos UUID=ab-2 /etc/wizard/photos.key luks,nofail\n")
+    assert short == [("System disk", "ok", "encrypted, unlocks with the security chip"),
+                     ("Data drive Samsung T7", "ok", "encrypted, unlocks with a key file on the system disk"),
+                     ("Data drive WDC", "warn", "not encrypted")]
+    assert len({r["key"] for r in full}) == 3
+
+
+@pytest.mark.parametrize("line,value", [("photos UUID=u-2 none luks\n", "encrypted, asks for a passphrase"),
+                                        ("x UUID=u-2 none luks,tpm2-device=auto\n", "encrypted, unlocks with the security chip"),
+                                        ("", "encrypted")])
+def test_how_a_data_drive_unlocks(box, health, line, value):
+    drive = _disk("sda", _part("sda1", "crypto_LUKS", uuid="u-2", children=PHOTOS))
+    assert health(ROOT_PLAIN, drive, crypttab=line)[0][1] == ("Data drive sda", "ok", value)
+
+
+def test_plain_swap_beside_an_encrypted_root_is_only_partly(box, health):
+    box.fake["luks"] = True; box.chip_present(); box.secure_boot(); box.sealed()
+    half = {**ROOT_LUKS, "children": [*ROOT_LUKS["children"], _part("nvme0n1p4", "swap", ["[SWAP]"])]}
+    assert health(half)[0] == [("System disk", "warn", "partly encrypted")]
+
+
+def test_a_stick_plugged_in_for_a_moment_is_not_the_boxs(box, health):
+    stick = _disk("sdc", _part("sdc1", "exfat", ["/run/wizard-os/external-drive"]))
+    desk = _disk("sdd", _part("sdd1", "vfat", ["/media/me/STICK"]))
+    assert len(health(ROOT_PLAIN, stick, desk, _disk("sde"))[0]) == 1
+    assert len(health(ROOT_PLAIN, desk, fstab="UUID=1 /media/me/STICK vfat defaults 0 0\n")[0]) == 2
+
+
+def test_a_vps_is_told_but_never_nagged(box, health):
+    box.info.unlink(); box.fake["virt"] = "kvm"
+    assert health(ROOT_PLAIN)[0] == [("System disk", "ok", "not encrypted by Wizard")]
+
+
+def test_a_failing_disk_check_never_takes_the_other_health_rows(monkeypatch, tmp_path):
+    from wam import backup_health
+    monkeypatch.setattr(disk, "status", lambda *a, **k: 1 / 0)
+    assert backup_health.status(tmp_path)["available"] is True

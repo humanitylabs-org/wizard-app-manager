@@ -8,6 +8,7 @@ Sources, all public:
   /etc/wizard/disk/state.json        written by the installer's first-boot seal (wizard-os-iso) and `wam disk reseal`
   /etc/wizard/disk/install.key       the temporary install key: its presence alone means "not protected yet"
   /etc/wizard/disk/recovery-confirmed the owner typed back the start of the recovery key
+  /etc/crypttab, /etc/fstab          how a data disk unlocks, and which mounts belong to the box
   lsblk / findmnt                    whether the volume holding Wizard data sits on a LUKS (crypt) device
   /sys/class/tpm, /sys/firmware      the chip, its current PCR 7, Secure Boot and the Secure Boot variables
   cryptsetup luksDump (root only)    which key slots and tokens exist (metadata, never keys)
@@ -25,6 +26,7 @@ from pathlib import Path
 
 DISK_DIR = Path("/etc/wizard/disk")
 INSTALL_INFO = Path("/etc/wizard/install-info")
+CRYPTTAB, FSTAB = Path("/etc/crypttab"), Path("/etc/fstab")
 MAC_HOST_FILE = Path("/run/wizard-host/disk.json")
 MAC_GUEST_MARK = Path("/var/lib/wizard/mac-files")   # try-wizard's guest mounts the Mac's files here
 BIOS_VERSION = Path("/sys/class/dmi/id/bios_version")
@@ -291,6 +293,106 @@ def status(wizard_home: Path | None = None, data_path: str | None = None, allow_
         "seal_stage": disk.get("stage"), "seal_reason": disk.get("reason") or None,
         "header_read": meta is not None,
     }
+
+
+# --- every disk of this box, one Health row each (Home > Resources > Health, wizard-os#2018) -----------------------------
+
+NO_PLAIN_NEEDED = ("/boot", "/boot/efi", "/efi")      # what starts the box stays readable on an encrypted one
+REINSTALL = ("Your Wizard never changes an existing disk by itself. To encrypt it, make sure you have a good backup, "
+             "reinstall this computer from the newest WizardOS install disk (this erases it) and restore the backup.")
+TAKEN = "Anyone who takes this disk can read everything on it."
+
+
+def _lines(p: Path) -> list[list[str]]:
+    return [f for f in (x.split() for x in (_read(p) or "").splitlines()) if f and not f[0].startswith("#")]
+
+
+def _unlock(name: str, uuid: str) -> str:
+    """How /etc/crypttab opens this volume: chip, key-file or passphrase; "" when it doesn't say."""
+    for f in _lines(CRYPTTAB):
+        if f[0] == name or (uuid and len(f) > 1 and f[1].strip('"').lower().endswith(uuid.lower())):
+            if "tpm2-device=" in (f[3] if len(f) > 3 else ""):
+                return "chip"
+            return "key-file" if len(f) > 2 and f[2] not in ("none", "-") else "passphrase"
+    return ""
+
+
+def disks() -> list[dict]:
+    """Each physical disk in use: `system` (holds /), `encrypted` (True, False, or "partly") and how it unlocks.
+    A stick someone just plugged in is not the box's: only a mount under /media that /etc/fstab names counts."""
+    rc, out = _run(["lsblk", "-J", "-o", "NAME,KNAME,TYPE,FSTYPE,UUID,VENDOR,MODEL,MOUNTPOINTS"])
+    try:
+        tops = json.loads(out).get("blockdevices") or [] if rc == 0 else []
+    except ValueError:
+        tops = []
+    kept = {f[1] for f in _lines(FSTAB) if len(f) > 1}
+    found = []
+    for disk in tops:
+        if disk.get("type") != "disk" or str(disk.get("kname")).startswith("zram"):
+            continue
+        plain, locked, unlock = [], [], []
+
+        def walk(n: dict, luks: dict | None) -> None:
+            if luks is not None and n.get("type") == "crypt" and (how := _unlock(n.get("name") or "", luks.get("uuid") or "")):
+                unlock.append(how)
+            for m in n.get("mountpoints") or []:
+                if m and m not in NO_PLAIN_NEEDED and (m in kept or not m.startswith(("/run/", "/media/"))):
+                    (plain if luks is None else locked).append(m)
+            for child in n.get("children") or []:
+                walk(child, n if n.get("fstype") == "crypto_LUKS" else luks)
+        walk(disk, None)
+        if plain or locked:
+            found.append({"id": disk["kname"],
+                          "name": " ".join(f"{disk.get('vendor') or ''} {disk.get('model') or ''}".split()).removeprefix("ATA ") or disk["kname"],
+                          "system": "/" in plain + locked, "mounts": sorted(set(plain + locked)),
+                          "encrypted": not plain if not (plain and locked) else "partly",
+                          "unlock": unlock[0] if unlock else None})
+    return found
+
+
+def _data_row(d: dict, vps: bool) -> dict:
+    row = {"key": f"disk-encryption-{d['id']}", "label": f"Data drive {d['name']}"}
+    if d["encrypted"] is True:
+        how = {"chip": "unlocks with the security chip", "key-file": "unlocks with a key file on the system disk",
+               "passphrase": "asks for a passphrase"}.get(d["unlock"] or "")
+        return {**row, "status": "ok", "value": "encrypted" + (f", {how}" if how else ""), "detail": ""}
+    if vps:
+        return {**row, "status": "ok", "value": "not encrypted by Wizard", "detail": LINES["vps"][0] + "."}
+    return {**row, "status": "warn", "value": "partly encrypted" if d["encrypted"] else "not encrypted", "detail": TAKEN}
+
+
+def _system_row(res: dict, system: list[dict]) -> dict | None:
+    state, row = res["state"], {"key": "disk-encryption", "label": "System disk"}
+    detail = res["line"].rstrip(".") + "."
+    if state == "mac-unknown":                # nothing to act on here: the Mac app checks FileVault itself
+        return None
+    if state in ("no-chip", "plain"):
+        return {**row, "status": "warn", "value": "not encrypted", "detail": f"{detail} {TAKEN} {REINSTALL}"}
+    if state in ("sealed", "sealed-wizard-data", "passphrase") and any(d["encrypted"] == "partly" for d in system):
+        return {**row, "status": "warn", "value": "partly encrypted",
+                "detail": "Part of this disk (for example its swap space) is not encrypted. " + REINSTALL}
+    value = {"sealed": "encrypted, unlocks with the security chip", "mac-on": "encrypted by FileVault",
+             "sealed-wizard-data": "encrypted, unlocks with the security chip",
+             "passphrase": "encrypted, asks for a passphrase", "chip-mismatch": "encrypted, security chip no longer matches",
+             "not-protected-yet": "not protected yet", "vps": "not encrypted by Wizard",
+             "mac-off": "not encrypted"}.get(state, "encryption could not be checked")
+    if state == "passphrase" and any(d["unlock"] == "key-file" for d in system):
+        value, detail = "encrypted, unlocks with a key file", "Disk encrypted, unlocks with a key file."
+    status_ = "ok" if state == "vps" else res["level"]
+    return {**row, "status": status_, "value": value, "detail": detail}
+
+
+def health_rows(home: Path) -> list[dict]:
+    """The system disk, then every data disk. Never raises: the other Health rows must not go with it."""
+    try:
+        res = status(Path(home), data_path="/", allow_sudo=False)
+        mac = res["platform"] in ("mac", "mac-guest")
+        all_ = [] if mac else disks()
+        rows = [_system_row(res, [d for d in all_ if d["system"]])]
+        return [r for r in rows if r] + [_data_row(d, res["platform"] == "vps") for d in all_ if not d["system"]]
+    except Exception as e:  # noqa: BLE001
+        print(f"note: disk encryption not checked ({type(e).__name__}: {str(e)[:160]})", file=sys.stderr, flush=True)
+        return []
 
 
 def describe(res: dict) -> str:

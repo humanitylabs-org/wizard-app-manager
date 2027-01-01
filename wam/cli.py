@@ -4765,7 +4765,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "disk":
         from . import disk
         res = disk.status(registry.home())
-        print(json.dumps(res, indent=2) if args.json else disk.describe(res))
+        rows = disk.health_rows(registry.home())
+        print(json.dumps({**res, "disks": rows}, indent=2) if args.json else
+              "\n".join([disk.describe(res), *(f"  {r['label']}: {r['value']}" for r in rows)]))
         return 0
     if args.cmd == "app-rename":
         from . import app_rename

@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 from backup_fakes import FakeBox, _install_now, _package, _w, hermes_home, write_tools  # noqa: E402
-from wam import alongside, backup_health as bh, cli  # noqa: E402
+from wam import alongside, backup_health as bh, cli, disk  # noqa: E402
 from wam.backup import capture, schedule  # noqa: E402
 from wam.backup.box import MAIN_AGENT_LEFT_OUT, main_agent_warning  # noqa: E402
 
@@ -28,6 +28,7 @@ def isolated(tmp_path, monkeypatch):
                  "TMPDIR": tmp_path}.items():
         monkeypatch.setenv(k, str(v))
     monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
+    monkeypatch.setattr(disk, "health_rows", lambda home: [])     # the test host's disks; see test_disk_status.py
 
 
 def _home(tmp_path, status=None, enabled=True, every=None):
