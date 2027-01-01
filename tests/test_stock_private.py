@@ -243,11 +243,9 @@ def test_an_update_run_puts_it_back_before_it_asks_runtipi(box):  # noqa: F811
     assert seen == [False, True]                                          # the App Manager box: nothing written
 
 
-@pytest.mark.parametrize("box_is,stock", [("moved", True), ("installed on stock before #1922", False),
-                                          ("App Manager", False)])
-def test_a_private_repos_new_version_is_written_for_where_its_data_is(box, monkeypatch, box_is, stock):  # noqa: F811
-    """After the move, the raw recipe would start the app on empty Docker volumes; an app that stock Runtipi installed
-    from the raw recipe has its data in those volumes, so there the finished one would."""
+@pytest.mark.parametrize("stock", [True, False])
+def test_a_private_repos_new_version_is_written_for_the_runtipi_this_box_runs(box, monkeypatch, stock):  # noqa: F811
+    """After the move, the raw recipe would start the app on empty Docker volumes."""
     from types import SimpleNamespace
     root, home, _, fb = box
     _own(root, fb, REPO)
@@ -261,9 +259,7 @@ def test_a_private_repos_new_version_is_written_for_where_its_data_is(box, monke
         (dest / "d.yml").write_text(yaml.safe_dump({"services": {"synth": MAIN}, "volumes": {"db": {}}}))
     for name, fn in {"fetch": fetch, "token": lambda: "t", "head_commit": lambda *a: "b" * 40, "pull": lambda *a: None}.items():
         monkeypatch.setattr(private, name, fn)
-    if box_is == "moved":
-        sp.keep_all(home, root / "repos/wizardapps", ["synth"])
-    if box_is != "App Manager":
+    if stock:
         (home / "stock-runtipi.json").write_text('{"on": true}')
     row = {"app": {"appName": "synth", "appStoreSlug": "wizardapps", "status": "running"}}
     got = app_updates.refresh_private(SimpleNamespace(runtipi_root=root, home=home), [row], managed=set())

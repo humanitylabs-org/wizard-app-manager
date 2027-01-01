@@ -64,8 +64,8 @@ The owner's own apps (`wam/stock_private.py`, #1922):
 - Runtipi downloads a store again when a pull fails, which drops what was laid into it. `wam serve` and every app-update
   run put an own app's kept recipe back, also when the store later publishes another app by its id. They refresh the kept
   copy when an update or a new build writes a newer recipe into the store folder.
-- A private app that stock Runtipi itself installed before this (from an unfinished recipe) has its data in Docker
-  volumes: its updates keep that form, so it never starts empty.
+- No stock box runs an own app from an unfinished recipe: its `categories` are the App Manager's, and stock Runtipi
+  refuses to install such a recipe (404, app not found). So an own app's data is always in its app-data folder.
 
 Back (`wam stock-move to-fork`, `settle`):
 - Every app not updated on stock gets

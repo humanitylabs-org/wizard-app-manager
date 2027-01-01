@@ -203,27 +203,16 @@ def forget_all(home: Path) -> None:
     shutil.rmtree(Path(home) / KEPT, ignore_errors=True)
 
 
-def _compose(folder: Path) -> dict:
+def finished(folder: Path) -> bool:
+    """The folder's recipe is in the shape stock Runtipi runs (stock_recipe.compose)."""
     try:
         doc = yaml.safe_load((Path(folder) / "docker-compose.yml").read_text())
     except (OSError, UnicodeDecodeError, yaml.YAMLError):
-        return {}
-    return doc if isinstance(doc, dict) else {}
-
-
-def finished(folder: Path) -> bool:
-    """The folder's recipe is in the shape stock Runtipi runs (stock_recipe.compose)."""
-    doc = _compose(folder)
-    svcs = doc.get("services")
+        return False
+    svcs = doc.get("services") if isinstance(doc, dict) else None
     return (isinstance(svcs, dict) and bool(svcs) and not doc.get("volumes") and "APP_SOURCE_DIR" not in repr(doc)
             and all(isinstance(s, dict) and stock_recipe.GRANT_MOUNTS[0] in (s.get("volumes") or [])
                     for s in svcs.values()))
-
-
-def on_docker_volumes(root: Path, home: Path, app_id: str) -> bool:
-    """An app that stock Runtipi itself installed from the unfinished recipe (before #1922) has its data in Docker
-    volumes: a finished recipe would start it empty, so its updates keep the form it has. Never an app a move brings."""
-    return bool(_compose(Path(root) / "apps" / STORE / app_id).get("volumes")) and not kept(home, app_id).is_dir()
 
 
 def _same_files(a: Path, b: Path) -> bool:
