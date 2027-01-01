@@ -6584,3 +6584,8 @@ Fast-tracked as **feature** after 0h 41m on For testers (2027-01-01T06:40:15Z �
 Canonical: wizard-os releases/0.3.1029.json (release train). SHA256: `3785e8e39132be6c8db299c24b8ce44f3559bc3d62a2907fb59dcba6cd40bbd6`.
 Latest 0.3.1028 with Wizard UX 1e4eef4a -> 05f5aa00. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3425 Recommended fix: Settings shows "Updating WizardOS" with a spinner while WizardOS updates,. Stable stays 0.3.1028 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.1029
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1999 (release train). `releases/stable` → 0.3.1029; `promotions/0.3.1029.json` sha256 `697509afa81d8f870f9eb817926c22bbaec1f5e93d418fa1616f06a8447a68d8`.
+Fast-tracked as **feature** after 0h 34m on For testers (2027-01-01T07:31:39Z → 2027-01-01T08:06:24Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1029.json`. Installed upgrade 0.3.1028 → 0.3.1029 passed: wizard-os docs/acceptance/promote-0.3.1029.md.
