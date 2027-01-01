@@ -6706,3 +6706,9 @@ Fast-tracked as **feature** after 0h 30m on For testers (2027-01-01T16:03:13Z â†
 Canonical: wizard-os releases/0.3.1041.json (release train). SHA256: `114de558927a4f55b1ee46c88b13a807ddd659cbebb3bc32369f0192c441bcb1`.
 Latest 0.3.1040 with Wizard UX 387c106a -> 64ffafe9, App Manager c5b8d5cc -> 76b68ca3. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3444 Recommended fix: a photo still uploading stays with the unsent message it was added to; humanitylabs-org/wizard-app-manager#1973 Recommended fix: the owner's own apps come along when a box moves to stock Runtipi. Stable stays 0.3.1040 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.1042 provenance
+
+Canonical: wizard-os releases/0.3.1042.json (release train). SHA256: `f265eb769e7bed3ea12304d509dabd4c12cbb086716f573902152c2c6eb54634`.
+Latest 0.3.1041 with Wizard UX 64ffafe9 -> fb32ce7f. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3444 Recommended fix: a photo still uploading stays with the unsent message it was added to; humanitylabs-org/wizard-app-manager#1973 Recommended fix: the owner's own apps come along when a box moves to stock Runtipi. Stable stays 0.3.1040 until the installed upgrade test passes.
+Channel: on latest only.
