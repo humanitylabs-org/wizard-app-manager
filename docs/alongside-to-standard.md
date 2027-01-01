@@ -81,6 +81,8 @@ Only a box that made this switch is touched.
 - **The Backup app's host helper** (`~/.local/share/wizard-backup-bridge`) gets the files of the installed Backup release.
 - **Drop-ins** of WizardOS's own services (`~/.config/systemd/user/wizard-*.d/`) are taken out.
 - **Other services** on the host are only listed.
+- **Human Handoff** is not installed or updated for the old Hermes any more (#1961). A copy from before stays, and its
+  skill file and cleanup service count as WizardOS's, not as yours.
 
 Replaced host files are kept in `~/.wizard-os/host-leftovers/`. A service that doesn't run on the released files gets its
 own back. `wam doctor` shows what is left and why, and so does `wam host-leftovers --status`.
