@@ -86,9 +86,9 @@ class Box:
             raise RuntimeError(f"database: {(p.stderr or p.stdout).strip()[:200]}")
         return p.stdout
 
-    def sh(self, script: str, *args: str) -> None:
+    def sh(self, script: str, *args: str, stdin: bytes | None = None) -> None:
         from .app_rename import _ok, _sh
-        _ok(_sh(script, *args), script.split(";")[0][:60])
+        _ok(_sh(script, *args, stdin=stdin), script.split(";")[0][:60])
 
     def data(self, rel: str) -> str:
         return "/data/" + rel.strip("/")
@@ -105,9 +105,13 @@ class Box:
         """Copy a folder of the owner's into Runtipi's root as root, unless `rel` already exists (a tar stream into
         the runtipi container; built beside the target and renamed into place)."""
         from .app_rename import _ok, _sh
-        data = subprocess.run(["tar", "-C", str(local), "-cf", "-", "."], capture_output=True, timeout=600, check=True).stdout
         _ok(_sh('[ ! -e "$1" ] || exit 0; rm -rf "$1.wam-new"; mkdir -p "$1.wam-new" && tar -xf - -C "$1.wam-new" && '
-                'mv "$1.wam-new" "$1"', self.data(rel), stdin=data), f"copy the stock store into {rel}")
+                'mv "$1.wam-new" "$1"', self.data(rel), stdin=_tar(local)), f"copy the stock store into {rel}")
+
+
+def _tar(folder: Path) -> bytes:
+    return subprocess.run(["tar", "-C", str(folder), "-cf", "-", "."], capture_output=True, timeout=600,
+                          check=True).stdout
 
 
 def _q(s: str) -> str:
@@ -162,9 +166,10 @@ def plan(root: Path, store_dir: Path, apps: list[dict], read=None) -> dict:
     """What a move to the stock store would do with each installed Wizard app, or why it can't.
     {ok, move: [{id, version, store_version, commit, store_commit, private?}], missing: {id: why}, blocked: {id: why},
     other_stores: {store: [ids]}, hermes: reason|None}. `private`: the owner's own app, carried along (#1922);
-    `missing`: a store app the stock store lacks; `blocked`: the owner's own app that can't be carried."""
+    `missing`: a store app the stock store lacks; `blocked`: the owner's own app that can't be carried, or one whose
+    id is another app in the stock store (stock_private.sort)."""
     root, store_dir = Path(root), Path(store_dir)
-    move, hermes, system = [], None, slots.system_apps()
+    move, hermes = [], None
     missing: dict[str, str] = {}
     blocked: dict[str, str] = {}
     others: dict[str, list[str]] = {}
@@ -173,24 +178,24 @@ def plan(root: Path, store_dir: Path, apps: list[dict], read=None) -> dict:
             others.setdefault(a["store"], []).append(a["id"])
             continue
         src, live = store_dir / "apps" / a["id"], root / "apps" / STORE / a["id"]
-        mine = stock_private.source(live)
-        if not (src / "config.json").is_file():
-            if a["id"] in system or not stock_private.is_private(mine):
-                missing[a["id"]] = stock_private.missing_reason(mine)
-            elif why := stock_private.refusal(root, a):
-                blocked[a["id"]] = why
-            else:
-                commit = _commit(live)
-                move.append({"id": a["id"], "version": a["version"], "store_version": _tipi(live), "commit": commit,
-                             "store_commit": commit, "status": a["status"], "private": True})
-            continue
-        if why := stock_private.collision(mine, stock_private.source(src)):
-            blocked[a["id"]] = why
-            continue
-        here = _commit(live)
-        if not here and read:              # a root-only folder: read it as root through the runtipi container
-            here = (read(f"apps/{STORE}/{a['id']}/.wizard-commit") or "").strip()
+        here, mine = _commit(live), stock_private.source(live)
+        if read and not (here and mine):   # a root-only folder: read it as root through the runtipi container
+            here = here or (read(f"apps/{STORE}/{a['id']}/.wizard-commit") or "").strip()
+            mine = mine or stock_private.parsed(read(f"apps/{STORE}/{a['id']}/.wizard-source"))
+        in_store = (src / "config.json").is_file()
         there = _commit(src)
+        kind, why = stock_private.sort(a["id"], mine, stock_private.source(src) if in_store else None, here, there)
+        if kind == "missing":
+            missing[a["id"]] = why
+        elif kind == "own":
+            why = stock_private.refusal(root, a) or ""
+            if not why:
+                move.append({"id": a["id"], "version": a["version"], "store_version": _tipi(live), "commit": here,
+                             "store_commit": here, "status": a["status"], "private": True})
+        if kind in ("own", "conflict") and why:
+            blocked[a["id"]] = why
+        if kind != "store":
+            continue
         if a["id"] == HERMES and not here:
             hermes = ("the Hermes engine's installed commit can't be read, so the move can't show it keeps the "
                       "engine where it is")
@@ -392,6 +397,7 @@ def to_stock(root: Path, home: Path, box, url: str, stamp: str | None = None) ->
         prev = (box.psql(f"SELECT url FROM app_store WHERE slug={_q(STORE)};").strip().splitlines() or [""])[0]
         state = {"direction": "to-stock", "phase": "swapping", "at": stamp, "store": url, "saved": save,
                  "fork_repo": fork_repo, "previous_url": prev, "apps": {m["id"]: m for m in p["move"]}}
+    stock_private.keep_all(home, clone, [m["id"] for m in p["move"] if m.get("private")])
     write_state(home, state)
     try:
         box.sh('mkdir -p "$1" && if [ ! -d "$1/apps" ] && [ -d "$2" ]; then cp -a "$2" "$1/apps.wam-new" && '
@@ -438,6 +444,7 @@ def undo(root: Path, home: Path, box) -> dict:
     saved = ovr.with_name(f"{ovr.name}.fork-{state.get('at')}")
     if saved.is_file() and MANAGER_MARK not in (_read(ovr) or ""):
         ovr.write_text(saved.read_text())
+    stock_private.forget_all(home)
     state["phase"] = "undone"
     write_state(home, state)
     return {"undone": True}
@@ -453,18 +460,27 @@ def finish(root: Path, home: Path, box, restart=None) -> dict:
     state["phase"] = "finishing"
     write_state(home, state)
     moved, failed, running = [], {}, []
-    for app_id, m in sorted(state["apps"].items()):
+    here = {a["id"] for a in installed(box) if a["store"] == STORE}      # not one uninstalled since the move began
+    for app_id, m in sorted((i, m) for i, m in state["apps"].items() if i in here):
         try:
             src, dst = box.data(f"repos/{STORE}/apps/{app_id}"), box.data(f"apps/{STORE}/{app_id}")
+            version, data = m["store_version"], None
+            if m.get("private"):           # the owner's own: from the copy kept in the Wizard home, nothing else
+                own = stock_private.kept(home, app_id)
+                version = _tipi(own)
+                if version is None:
+                    raise RuntimeError(f"its recipe is no longer kept in {own}; WIZARD_STOCK_RUNTIPI=0 on the "
+                                       "installer takes this box back to how it ran")
+                data = _tar(own)
+                fill = 'mkdir -p "$2.wam-new" && tar -xf - -C "$2.wam-new"'
+            else:
+                fill = '[ -f "$1/config.json" ] && cp -a "$1" "$2.wam-new"'
             # Swapped by renames: a run killed at any point leaves a whole folder for the next one.
-            # The owner's own app keeps its installed folder as it is, but for the files stock Runtipi reads otherwise.
-            fill = ('cp -a "$2" "$2.wam-new" && cp "$1/docker-compose.yml" "$1/config.json" "$2.wam-new/"'
-                    if m.get("private") else 'cp -a "$1" "$2.wam-new"')
-            box.sh('[ -f "$1/config.json" ] || exit 3; '
-                   '[ -e "$2" ] || [ ! -e "$2.wam-old" ] || mv "$2.wam-old" "$2"; '
+            box.sh('[ -e "$2" ] || [ ! -e "$2.wam-old" ] || mv "$2.wam-old" "$2"; '
                    f'rm -rf "$2.wam-new" "$2.wam-old"; {fill} && '
-                   '{ [ ! -e "$2" ] || mv "$2" "$2.wam-old"; } && mv "$2.wam-new" "$2" && rm -rf "$2.wam-old"', src, dst)
-            box.psql(f"UPDATE app SET version={int(m['store_version'])} WHERE app_name={_q(app_id)} "
+                   '{ [ ! -e "$2" ] || mv "$2" "$2.wam-old"; } && mv "$2.wam-new" "$2" && rm -rf "$2.wam-old"',
+                   src, dst, **({"stdin": data} if data else {}))
+            box.psql(f"UPDATE app SET version={int(version)} WHERE app_name={_q(app_id)} "
                      f"AND app_store_slug={_q(STORE)};")
             moved.append(app_id)
             if m.get("status") == "running":
@@ -579,6 +595,7 @@ def _to_fork(root: Path, home: Path, box) -> dict:
     # WIZARD_STOCK_RUNTIPI=0 run does the way back again (every step above is safe to repeat).
     if marker.exists():
         os.replace(marker, marker.with_name(f"{marker.name}.off-{stamp}"))
+    stock_private.forget_all(home)
     return out
 
 

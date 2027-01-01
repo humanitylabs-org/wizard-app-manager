@@ -4,35 +4,47 @@ The stock Wizard store is generated from the App Index, so an app the owner's ag
 the owner installed straight from their own GitHub repo or a link is never in it. Such an app moves with the box: its
 installed recipe, in the shape stock Runtipi runs (stock_recipe), is laid into this box's copy of the store folder
 (repos/wizardapps/apps/<id>), the way `agent_builds` installs one on a stock box. Its app URN stays, so its data,
-address, grants, networks and jobs stay too. Nothing leaves the box: the recipe is an untracked folder in a local clone that is
-only ever pulled.
+address, grants, networks and jobs stay too. Nothing leaves the box: the recipe is an untracked folder in a local
+clone that is only ever pulled.
 
-Everything here decides from records on the box (`.wizard-source` of the installed copy). An app is carried only when
-that record says it is the owner's own; anything else missing from the store stops the move before it changes anything.
+`sort` decides once, before the first change, whose app each installed one is, from records on the box
+(`.wizard-source` of the installed copy): the store's, the owner's own, or neither, which stops the move. Each own app's
+finished recipe is then kept in the Wizard home (KEPT). The end of the move and every later repair of the store folder
+read only that copy, never the folder the move is changing.
 """
 from __future__ import annotations
 
+import filecmp
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
 
 import yaml
 
-from . import packaging, recipe_dir, slots, stock_recipe, wizardmd
+from . import dirswap, index, packaging, recipe_dir, release_pins, slots, stock_recipe, wizardmd
 
 STORE = "wizardapps"
 OWN_SOURCES = ("owner-private", "link")            # what private.prepare records for an owner's repo or link
+KEPT = "own-recipes"                              # in the Wizard home: one finished recipe folder per own app
 RECIPE = ("docker-compose.yml", "config.json")     # the two files that differ between the App Manager and stock
 
 
-def source(folder: Path) -> dict:
-    """The folder's `.wizard-source` record; {} when there is none or it can't be read."""
+def parsed(text: str | None) -> dict:
+    """A `.wizard-source` record; {} when there is none or it can't be read."""
     try:
-        doc = json.loads((Path(folder) / ".wizard-source").read_text())
-    except (OSError, ValueError):
+        doc = json.loads(text or "")
+    except ValueError:
         return {}
     return doc if isinstance(doc, dict) else {}
+
+
+def source(folder: Path) -> dict:
+    try:
+        return parsed((Path(folder) / ".wizard-source").read_text())
+    except (OSError, UnicodeDecodeError):
+        return {}
 
 
 def _repo(src: dict) -> str:
@@ -59,25 +71,56 @@ def official() -> set[str]:
     return {r.lower() for r in [*repos, *slots.RETIRED_REPOS.values()] if isinstance(r, str)}
 
 
-def missing_reason(src: dict) -> str:
-    """Why an app that is not in the stock store can't come along either (only for one that is not private)."""
-    if not _repo(src):
-        return "this box has no record of where it came from"
-    if src.get("private") is True and src.get("source") is None:
-        return f"an old install from {_repo(src)}, which doesn't say if it is a store app or the owner's own"
-    return f"a store app, from {_repo(src)}"
+def _first_party(repo: str) -> bool:
+    return repo.split("/")[0] in index.FIRST_PARTY
 
 
-def collision(mine: dict, theirs: dict) -> str | None:
-    """The stock store has an app of this id: why it is another app than the owner's installed one, or None. A
-    private repo published later by the same owner is the same app (store_selection follows the same rule)."""
-    if not is_private(mine):
-        return None
+def _replaced(app_id: str, old: str, new: str) -> bool:
+    """The release being installed says its default `app_id`, from `new`, takes over from the repo `old`."""
+    try:
+        rows = [r for r in (release_pins.load().get("default_apps") or {}).values() if r and r.get("app") == app_id]
+    except (OSError, ValueError):
+        return False
+    return any(str(r.get("repo")).lower() == new and old in [str(x).lower() for x in r.get("replaces") or []]
+               for r in rows)
+
+
+def same_app(app_id: str, mine: dict, theirs: dict, commit: str, store_commit: str) -> bool:
+    """The installed app is the one the stock store has by this id, by what both records show: the same repo, the same
+    commit, or a WizardOS app that is known to have moved to another of its repos."""
+    if is_local(mine):
+        return False
     a, b = _repo(mine).lower(), _repo(theirs).lower()
-    if a == b or (not is_local(mine) and a.split("/")[0] == b.split("/")[0]):
-        return None
-    return (f"this box runs its own app ({a or 'built here'}), the stock store has another one by that name "
-            f"({b or 'unknown'})")
+    if (a and a == b) or (commit and commit == store_commit):
+        return True
+    if not a or not b:
+        return False
+    if _replaced(app_id, a, b):
+        return True
+    # An app of WizardOS's own publishers that now comes from another of their repos. An owner-private or old record
+    # shows that only for the apps WizardOS installs itself (is_private).
+    public = mine.get("private") is not True or mine.get("source") in ("standard", "stock-store")
+    return _first_party(a) and _first_party(b) and (public or app_id in slots.system_apps() or b in official())
+
+
+def sort(app_id: str, mine: dict, theirs: dict | None, commit: str = "", store_commit: str = "") -> tuple[str, str]:
+    """(kind, why) of an installed app; `theirs`: the stock store's record of the app by that id, None without one.
+    store: the stock store has it. own: the owner's own, in no store. missing: not in the stock store and not known to
+    be the owner's own. conflict: the stock store has an app by that id, and it can't be shown to be this one."""
+    repo = _repo(mine)
+    unclear = ("this box has no record of where it came from" if not repo else
+               f"an old install from {repo}, which doesn't say if it is a store app or the owner's own"
+               if mine.get("private") is True and mine.get("source") is None else "")
+    if theirs is None:
+        if is_private(mine) and app_id not in slots.system_apps():
+            return "own", ""
+        return "missing", unclear or f"a store app, from {repo}"
+    if same_app(app_id, mine, theirs, commit, store_commit):
+        return "store", ""
+    other = f"the stock store has an app by that name from {_repo(theirs) or 'an unknown place'}"
+    if unclear:
+        return "conflict", f"{unclear}; {other}"
+    return "conflict", f"this box runs its own app ({repo}); {other}" if is_private(mine) else f"from {repo}; {other}"
 
 
 def compiled(root: Path, app_id: str) -> tuple[dict, dict]:
@@ -138,28 +181,96 @@ def carry(root: Path, store_dir: Path, app_id: str) -> None:
         (dst / name).write_text(text)
 
 
-def keep_recipes(root: Path) -> list[str]:
-    """On a stock box: put the store folder's recipe of each installed private app back when it is gone (Runtipi
-    downloads the whole store again after a failed pull) or another app's (the store published one by that name).
-    The installed copy is the record. Returns the ids put back."""
-    root = Path(root)
+# ------------------------------------------------------------------ the kept copies
+
+def kept(home: Path, app_id: str) -> Path:
+    return Path(home) / KEPT / app_id
+
+
+def keep_all(home: Path, store_dir: Path, ids: list[str]) -> None:
+    """Before the move's first change: keep the recipes `carry` laid into the downloaded store, and no older ones."""
+    dst = Path(home) / KEPT
+    new = dst.with_name(KEPT + ".new")
+    shutil.rmtree(new, ignore_errors=True)
+    new.mkdir(mode=0o700)
+    for app_id in ids:
+        shutil.copytree(Path(store_dir) / "apps" / app_id, new / app_id, symlinks=True)
+    dirswap.replace_dir(new, dst)
+
+
+def forget_all(home: Path) -> None:
+    """The box runs the App Manager again, which starts a recipe as it was written."""
+    shutil.rmtree(Path(home) / KEPT, ignore_errors=True)
+
+
+def _compose(folder: Path) -> dict:
+    try:
+        doc = yaml.safe_load((Path(folder) / "docker-compose.yml").read_text())
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
+def finished(folder: Path) -> bool:
+    """The folder's recipe is in the shape stock Runtipi runs (stock_recipe.compose)."""
+    doc = _compose(folder)
+    svcs = doc.get("services")
+    return (isinstance(svcs, dict) and bool(svcs) and not doc.get("volumes") and "APP_SOURCE_DIR" not in repr(doc)
+            and all(isinstance(s, dict) and stock_recipe.GRANT_MOUNTS[0] in (s.get("volumes") or [])
+                    for s in svcs.values()))
+
+
+def on_docker_volumes(root: Path, home: Path, app_id: str) -> bool:
+    """An app that stock Runtipi itself installed from the unfinished recipe (before #1922) has its data in Docker
+    volumes: a finished recipe would start it empty, so its updates keep the form it has. Never an app a move brings."""
+    return bool(_compose(Path(root) / "apps" / STORE / app_id).get("volumes")) and not kept(home, app_id).is_dir()
+
+
+def _same_files(a: Path, b: Path) -> bool:
+    def files(d: Path) -> list[str]:
+        return sorted(str(p.relative_to(d)) for p in d.rglob("*") if not p.is_dir())
+    names = files(a)
+    return names == files(b) and not any(filecmp.cmpfiles(a, b, names, shallow=False)[1:])
+
+
+def _put(src: Path, dst: Path) -> None:
+    tmp = recipe_dir.staging(dst)
+    try:
+        shutil.copytree(src, tmp, symlinks=True)
+        recipe_dir.replace(tmp, dst)
+    except BaseException:
+        recipe_dir.discard(tmp, dst)
+        raise
+
+
+def keep_recipes(root: Path, home: Path) -> list[str]:
+    """On a stock box, for each installed own app: keep the finished recipe its store folder holds (an update or a new
+    build writes one there), and put the kept one back when that folder is gone (Runtipi downloads the whole store
+    again after a failed pull) or holds another app (the store published one by that name). Returns the ids put back."""
+    from . import stock_move
+    root, home = Path(root), Path(home)
     installed, store = root / "apps" / STORE, root / "repos" / STORE / "apps"
-    if not installed.is_dir() or not store.is_dir():
+    if stock_move.busy(home) or not installed.is_dir() or not store.is_dir():
         return []
     out = []
     for d in sorted(installed.iterdir()):
         mine = source(d)
-        if not recipe_dir.NAME.fullmatch(d.name) or not is_private(mine) or not (d / "config.json").is_file():
+        if not recipe_dir.NAME.fullmatch(d.name) or not is_private(mine):
             continue
-        dst = store / d.name
-        if (dst / "config.json").is_file() and not collision(mine, source(dst)):
-            continue
-        tmp = recipe_dir.staging(dst)
+        dst, copy = store / d.name, kept(home, d.name)
+        there = (dst / "config.json").is_file() and _repo(source(dst)).lower() == _repo(mine).lower()
         try:
-            shutil.copytree(d, tmp, symlinks=True)
-            recipe_dir.replace(tmp, dst)
-            out.append(d.name)
-        except (OSError, RuntimeError, shutil.Error) as e:   # tried again on the next round
-            recipe_dir.discard(tmp, dst)
-            print(f"note: {d.name}'s own recipe not put back in the store folder ({str(e)[:160]})", file=sys.stderr)
+            if there and is_private(source(dst)) and finished(dst):
+                if not copy.is_dir() or not _same_files(dst, copy):
+                    copy.parent.mkdir(mode=0o700, exist_ok=True)
+                    tmp = copy.with_name(f"{copy.name}.tmp-{os.getpid()}")
+                    shutil.rmtree(tmp, ignore_errors=True)
+                    shutil.copytree(dst, tmp, symlinks=True)
+                    dirswap.replace_dir(tmp, copy)
+            elif not there and _repo(source(copy)).lower() == _repo(mine).lower():
+                _put(copy, dst)
+                out.append(d.name)
+        except (OSError, RuntimeError) as e:     # shutil.Error is an OSError; tried again on the next round
+            print(f"note: {d.name}'s own recipe not kept in step with the store folder ({str(e)[:160]})",
+                  file=sys.stderr)
     return out

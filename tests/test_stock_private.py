@@ -21,8 +21,7 @@ def _own(root: Path, fb, source, app_id="synth", status="running", compose=None,
     (d / "wizard.md").write_text(f"---\nid: {app_id}\ntype: view\n---\n# x\n")
     (d / "notes.sh").write_text("#!/bin/sh\n")
     (d / "notes.sh").chmod(0o700)
-    if source:
-        (d / ".wizard-source").write_text(json.dumps(source))
+    (d / ".wizard-source").write_text(json.dumps(source)) if source else (d / ".wizard-source").unlink()
     fb.apps[app_id] = {"id": app_id, "store": "wizardapps", "version": 3, "status": status}
     return d
 
@@ -51,7 +50,9 @@ def test_an_own_app_moves_to_stock_and_back(box, source, status):  # noqa: F811
     changed = {k for k, v in _tree(d).items() if before.get(k) != v}
     assert changed == {"docker-compose.yml", "config.json"}
     assert sm.finish(root, home, fb)["moved"] == []                       # a rerun does nothing more
+    assert sp.keep_recipes(root, home) == [] and sp.kept(home, "synth").is_dir()
     sm.to_fork(root, home, fb)
+    assert not (home / sp.KEPT).exists()
     assert _tree(d) == before and fb.apps["synth"] == urls
 
 
@@ -94,15 +95,55 @@ def test_an_app_wizardos_installs_itself_is_a_missing_store_app_whatever_its_rec
     _refused(box, r"not in the stock Wizard store: wizard-troubleshooter \(a store app")
 
 
-def test_an_own_app_with_the_id_of_a_store_app_is_never_replaced(box):  # noqa: F811
+OTHER = {"repo": "other/synth", "source": "stock-store"}
+OURS = {"repo": "humanitylabs-org/synth", "source": "stock-store"}
+
+
+@pytest.mark.parametrize("mine,why", [
+    (LOCAL, r"its own app \(local/synth\)"),
+    (REPO, r"its own app \(example/synth\)"),
+    ({"repo": "example/synth", "private": True}, "an old install from example/synth"),
+    (None, "no record of where it came from"),
+    ({"repo": "example/synth"}, "from example/synth"),
+])
+def test_an_app_that_is_not_the_stores_app_of_that_id_is_never_replaced(box, mine, why):  # noqa: F811
     root, _, store, fb = box
-    _own(root, fb, LOCAL)
-    _app(store / "apps" / "synth", "s1", 9, "someone else's\n")
-    (store / "apps" / "synth" / ".wizard-source").write_text('{"repo": "other/synth"}')
-    _refused(box, "the stock store has another one")
-    assert sp.collision(REPO, {"repo": "Example/synth"}) is None          # published later by the same owner
-    assert sp.collision(REPO, {"repo": "other/synth"})
-    assert sp.collision({"repo": "a/x"}, {"repo": "b/x"}) is None         # a store app: as before
+    _own(root, fb, mine)
+    _app(store / "apps" / "synth", "s1", 9, "someone else's\n", repo="other/synth")
+    _refused(box, r"can't come along: synth \(.*" + why + ".*the stock store has an app by that name from other/synth")
+
+
+@pytest.mark.parametrize("mine,theirs,same", [
+    ({"repo": "Other/Synth", "private": True}, OTHER, True),              # an old record, the same repo
+    ({**REPO, "repo": "other/synth"}, OTHER, True),                       # the owner's repo, published since
+    ({"repo": "oscarhenrycollins/synth"}, OURS, True),                    # a store app that moved
+    ({"repo": "oscarhenrycollins/synth", "private": True, "source": "standard"}, OURS, True),
+    ({"repo": "oscarhenrycollins/synth", "private": True}, OURS, False),  # not an app WizardOS installs itself
+    ({"repo": "jdefleur/synth", "private": True, "source": "owner-private"}, OURS, False),
+    ({**LOCAL, "repo": "other/synth"}, OTHER, False),
+])
+def test_what_shows_that_an_installed_app_is_the_stores(mine, theirs, same):
+    assert (sp.sort("synth", mine, theirs, "a", "b")[0] == "store") is same
+    assert sp.sort("synth", {}, theirs, "a", "a")[0] == "store"           # the same commit
+
+
+def test_a_default_that_moved_or_that_the_release_replaces_is_still_the_stores(monkeypatch):
+    old = {"repo": "oscarhenrycollins/files", "private": True}
+    monkeypatch.setattr(sp.slots, "system_apps", lambda: {"files"})
+    assert sp.sort("files", old, {"repo": "humanitylabs-org/files"})[0] == "store"
+    monkeypatch.setattr(sp.release_pins, "load", lambda: {"default_apps": {"x": {
+        "app": "synth", "repo": "humanitylabs-org/synth", "replaces": ["Example/synth"]}}})
+    assert sp.sort("synth", {"repo": "example/synth", "private": True}, OURS)[0] == "store"
+    assert sp.sort("synth", {"repo": "example/synth", "private": True}, OTHER)[0] == "conflict"
+
+
+def test_a_root_only_folder_is_read_through_runtipi(box):  # noqa: F811
+    root, _, store, fb = box
+    d = _own(root, fb, LOCAL)
+    (d / ".wizard-source").rename(root / "src")
+    apps = [a for a in sm.installed(fb) if a["id"] == "synth"]
+    read = {"apps/wizardapps/synth/.wizard-source": (root / "src").read_text()}.get
+    assert sm.plan(root, store, apps, read=read)["ok"] and not sm.plan(root, store, apps)["ok"]
 
 
 def test_preflight_sorts_every_app_by_the_store_it_is_in_and_changes_nothing(box):  # noqa: F811
@@ -146,22 +187,53 @@ def test_a_finish_killed_between_its_renames_is_finished_by_the_next_run(box, le
     assert [p.name for p in d.parent.glob("synth*")] == ["synth"]
 
 
-def test_a_recipe_the_store_folder_lost_comes_back(box):  # noqa: F811
-    root, _, _, fb = box
+def test_a_store_downloaded_again_in_the_middle_of_the_move_loses_nothing(box):  # noqa: F811
+    """Runtipi drops what was laid into its store after a failed pull; until `finish`, the installed folder still
+    holds the App Manager's recipe, which would start the app on empty volumes."""
+    root, home, _, fb = box
     d = _own(root, fb, LOCAL)
     dst = root / "repos" / "wizardapps" / "apps" / "synth"
-    assert sp.keep_recipes(root) == ["synth"] and _tree(dst) == _tree(d)
-    (dst / "config.json").write_text('{"tipi_version": 4}')               # the owner's agent staged a newer build
-    assert sp.keep_recipes(root) == []
+    sm.to_stock(root, home, fb, URL, stamp="P6")
+    good = _tree(dst)
+    shutil.rmtree(dst)
+    assert sp.keep_recipes(root, home) == ["synth"] and _tree(dst) == good
+    shutil.rmtree(dst)
+    assert not sm.finish(root, home, fb)["failed"] and sp.finished(d)     # also with the store folder still gone
+
+
+def test_a_finish_without_its_kept_recipe_says_so_and_leaves_the_app(box):  # noqa: F811
+    root, home, _, fb = box
+    before = _tree(_own(root, fb, LOCAL))
+    sm.to_stock(root, home, fb, URL, stamp="P7")
+    shutil.rmtree(home / sp.KEPT)
+    got = sm.finish(root, home, fb)
+    assert "no longer kept" in got["failed"]["synth"] and _tree(root / "apps" / "wizardapps" / "synth") == before
+
+
+def test_the_kept_recipe_follows_updates_and_comes_back_when_the_store_lost_it(box):  # noqa: F811
+    root, home, _, fb = box
+    _own(root, fb, LOCAL)
+    dst = root / "repos" / "wizardapps" / "apps" / "synth"
+    sm.to_stock(root, home, fb, URL, stamp="P8")
+    sm.finish(root, home, fb)
+    (dst / "config.json").write_text('{"id": "synth", "tipi_version": 4}')    # the owner's agent staged a newer build
+    newer = _tree(dst)
+    assert sp.keep_recipes(root, home) == []
     (dst / ".wizard-source").write_text('{"repo": "other/synth"}')        # the store published another app by that name
-    assert sp.keep_recipes(root) == ["synth"] and _tree(dst) == _tree(d)
+    assert sp.keep_recipes(root, home) == ["synth"] and _tree(dst) == newer
+    (dst / "docker-compose.yml").write_text("services: {synth: {image: x}}")  # not in stock's shape: never kept
+    assert sp.keep_recipes(root, home) == []
+    shutil.rmtree(dst)
+    assert sp.keep_recipes(root, home) == ["synth"] and _tree(dst) == newer
 
 
-def test_an_update_run_puts_it_back_before_it_asks_runtipi(box, monkeypatch):  # noqa: F811
+def test_an_update_run_puts_it_back_before_it_asks_runtipi(box):  # noqa: F811
     from types import SimpleNamespace
     root, home, _, fb = box
     _own(root, fb, LOCAL)
     dst = root / "repos" / "wizardapps" / "apps" / "synth"
+    sm.to_stock(root, home, fb, URL, stamp="P9")
+    shutil.rmtree(dst)
     c = SimpleNamespace(runtipi_root=root, home=home)
     seen = []
     rt = SimpleNamespace(installed=lambda: seen.append(dst.is_dir()) or [])
@@ -171,9 +243,11 @@ def test_an_update_run_puts_it_back_before_it_asks_runtipi(box, monkeypatch):  #
     assert seen == [False, True]                                          # the App Manager box: nothing written
 
 
-@pytest.mark.parametrize("stock", [True, False])
-def test_a_private_repos_new_version_is_written_for_the_runtipi_this_box_runs(box, monkeypatch, stock):  # noqa: F811
-    """After the move, the raw recipe would start the app on empty Docker volumes."""
+@pytest.mark.parametrize("box_is,stock", [("moved", True), ("installed on stock before #1922", False),
+                                          ("App Manager", False)])
+def test_a_private_repos_new_version_is_written_for_where_its_data_is(box, monkeypatch, box_is, stock):  # noqa: F811
+    """After the move, the raw recipe would start the app on empty Docker volumes; an app that stock Runtipi installed
+    from the raw recipe has its data in those volumes, so there the finished one would."""
     from types import SimpleNamespace
     root, home, _, fb = box
     _own(root, fb, REPO)
@@ -187,7 +261,9 @@ def test_a_private_repos_new_version_is_written_for_the_runtipi_this_box_runs(bo
         (dest / "d.yml").write_text(yaml.safe_dump({"services": {"synth": MAIN}, "volumes": {"db": {}}}))
     for name, fn in {"fetch": fetch, "token": lambda: "t", "head_commit": lambda *a: "b" * 40, "pull": lambda *a: None}.items():
         monkeypatch.setattr(private, name, fn)
-    if stock:
+    if box_is == "moved":
+        sp.keep_all(home, root / "repos/wizardapps", ["synth"])
+    if box_is != "App Manager":
         (home / "stock-runtipi.json").write_text('{"on": true}')
     row = {"app": {"appName": "synth", "appStoreSlug": "wizardapps", "status": "running"}}
     got = app_updates.refresh_private(SimpleNamespace(runtipi_root=root, home=home), [row], managed=set())

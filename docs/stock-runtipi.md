@@ -50,14 +50,22 @@ The owner's own apps (`wam/stock_private.py`, #1922):
   or a link is never in the stock store. It comes along: `check` puts its installed recipe, in the shape stock Runtipi
   runs (`wam/stock_recipe.py`), into the downloaded store before that becomes this box's store folder. It keeps its
   URN, so its data, address, grants, networks and version stay; nothing about it leaves the box.
-- Refused before any change, with the reason per app: a store app the stock store lacks, an app with no record of where
-  it came from, an own app whose id is another app in the stock store, and an own app stock Runtipi can't run (it
+- Every installed app is sorted once, before any change (`stock_private.sort`), by its install record and the store's. It
+  is the store's app only when both name the same repo or commit, or a WizardOS app is known to have moved to another of
+  its repos (the release's `replaces`, a default, a public store app of the same publishers).
+- Refused before any change, with the reason per app: a store app the stock store lacks, an app with no clear record of
+  where it came from, any app whose id is another app in the stock store, and an own app stock Runtipi can't run (it
   builds its image here, its volumes are not its own plain ones, its source copy is gone, or it is mid-update).
+- Each own app's finished recipe is kept in `~/.wizard-os/own-recipes/<id>` before the move's first change. `finish`
+  reads only that copy; the way back and an undo remove it.
 - Apps in other Runtipi stores are not touched.
 - `wam stock-move preflight` prints all of this as JSON, by the store each app is installed from, and changes nothing
   (exit 2 when the box can't move yet).
 - Runtipi downloads a store again when a pull fails, which drops what was laid into it. `wam serve` and every app-update
-  run put an own app's recipe back from its installed copy, also when the store later publishes another app by its id.
+  run put an own app's kept recipe back, also when the store later publishes another app by its id. They refresh the kept
+  copy when an update or a new build writes a newer recipe into the store folder.
+- A private app that stock Runtipi itself installed before this (from an unfinished recipe) has its data in Docker
+  volumes: its updates keep that form, so it never starts empty.
 
 Back (`wam stock-move to-fork`, `settle`):
 - Every app not updated on stock gets

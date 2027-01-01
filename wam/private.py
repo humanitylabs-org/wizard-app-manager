@@ -390,7 +390,9 @@ def write_recipe(runtipi_root: Path, store: str, src: Path, d: dict, wtext: str,
     `.wizard-source` = `source_doc` and, when given, the `.wizard-selection` pin. Shared by prepare (a GitHub fetch)
     and agent_builds (a snapshot of what the owner's agent built on this box). `stock`: in the shape stock Runtipi runs
     (stock_recipe; the App Manager finishes a recipe itself)."""
+    from . import stock_private, stock_runtipi
     app_id = str(d["id"])
+    stock = stock and not stock_private.on_docker_volumes(runtipi_root, stock_runtipi._home(None), app_id)
     dst = runtipi_root / "repos" / store / "apps" / app_id
     old_tipi = 0
     if (dst / "config.json").is_file():
