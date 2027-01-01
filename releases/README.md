@@ -6634,3 +6634,8 @@ Fast-tracked as **feature** after 0h 34m on For testers (2027-01-01T10:38:24Z �
 Canonical: wizard-os releases/0.3.1034.json (release train). SHA256: `d0df3581b0555b3fd536c1766b9d4594a38e1c1e1e2214570d472f65cc5daff2`.
 Latest 0.3.1033 with Wizard UX 8ab41160 -> a3b8ff56, Agent Service 5a7030b1 -> b9dd6d7e. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3437 Recommended fix: the Store's data adapter shows the Agent Service the owner proof. Stable stays 0.3.1033 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.1034
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2011 (release train). `releases/stable` → 0.3.1034; `promotions/0.3.1034.json` sha256 `7c1505c975ff097aa8bb8c36a56f92ac729aee3246782f56e5764841ff269efd`.
+Fast-tracked as **feature** after 0h 30m on For testers (2027-01-01T11:22:24Z → 2027-01-01T11:52:24Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1034.json`. Installed upgrade 0.3.1033 → 0.3.1034 passed: wizard-os docs/acceptance/promote-0.3.1034.md.
