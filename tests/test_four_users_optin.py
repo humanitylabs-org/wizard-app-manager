@@ -242,3 +242,122 @@ def test_rollback_goes_back_to_the_account_migrate_renamed(tmp_path, name):
 def test_rollback_without_a_usable_record_changes_nothing(tmp_path, record):
     r = _rollback_head(tmp_path, record)
     assert r.returncode == 2 and "nothing changed" in r.stderr
+
+
+# ------------------------------------------------------------------ migrate.sh / rollback.sh / verify.sh
+
+def _between(script: str, start: str, end: str) -> str:
+    text = (REPO / "scripts/four-users" / script).read_text()
+    i = text.index(start)
+    return text[i:text.index(end, i)]
+
+
+@pytest.mark.parametrize("complete,rollback_rc,want", [
+    (False, 0, "the box is back as it was before"),
+    (False, 1, "putting it back failed too"),
+    (True, 0, "already migrated: starting its services again"),
+])
+@pytest.mark.parametrize("how,rc", [("false", 1), ("kill -TERM $$", 143), ("exit 7", 7)])
+def test_a_failed_migration_puts_the_box_back(tmp_path, complete, rollback_rc, want, how, rc):
+    """set -e failures, signals and plain exits all run rollback.sh once, and keep migrate.sh's own exit code."""
+    state = tmp_path / "state"; state.mkdir()
+    if complete:
+        (state / "complete").touch()
+    bin_ = tmp_path / "bin"; bin_.mkdir()
+    (bin_ / "systemctl").write_text("#!/bin/sh\necho \"systemctl $*\"\n"); (bin_ / "systemctl").chmod(0o755)
+    (tmp_path / "rollback.sh").write_text(f"echo ROLLED-BACK\nexit {rollback_rc}\n")
+    body = _between("migrate.sh", "put_back() {", "\nstep \"1.")
+    m = tmp_path / "migrate.sh"
+    m.write_text(f"set -euo pipefail\nSTATE={state}\nAUID=1000\n{body}\n{how}\necho NOT-REACHED\n")
+    r = subprocess.run(["bash", str(m)], capture_output=True, text=True, env={"PATH": f"{bin_}:{os.environ['PATH']}"})
+    assert r.returncode == rc and want in r.stderr and "NOT-REACHED" not in r.stdout
+    assert r.stdout.count("ROLLED-BACK") == (0 if complete else 1)
+
+
+def test_a_migration_that_works_is_not_rolled_back(tmp_path):
+    (tmp_path / "rollback.sh").write_text("echo ROLLED-BACK\n")
+    m = tmp_path / "migrate.sh"
+    m.write_text(f"set -euo pipefail\nSTATE={tmp_path}\nAUID=1\n" + _between("migrate.sh", "put_back() {", "\nstep \"1.") + "\necho ok\n")
+    r = subprocess.run(["bash", str(m)], capture_output=True, text=True)
+    assert r.returncode == 0 and r.stdout == "ok\n"
+
+
+def _sudo_only(tmp_path, listing: str, call: str) -> str:
+    bin_ = tmp_path / "bin"; bin_.mkdir()
+    (tmp_path / "listing").write_text(listing)
+    (bin_ / "sudo").write_text(f"#!/bin/sh\ncat {tmp_path}/listing\n")
+    (bin_ / "id").write_text("#!/bin/sh\necho wizard-apps sudo docker\n")
+    for f in bin_.iterdir():
+        f.chmod(0o755)
+    lines = (REPO / "scripts/four-users/verify.sh").read_text().split("\n")
+    line = "\n".join([x for x in lines if x.startswith("OSP=")] + [x for x in lines if x.startswith(f"sudo_only {call}")])
+    r = subprocess.run(["bash", "-c", "FAIL=0 APPS=wizard-apps MACHINE=wizard-machine-access APPACC=a NOAPP=n\n"
+                        + _between("verify.sh", "sudo_only() {", "\nOSP=") + f"\n{line}\necho FAIL=$FAIL"],
+                       capture_output=True, text=True, env={"PATH": f"{bin_}:{os.environ['PATH']}"})
+    return r.stdout
+
+
+_P = "/usr/local/libexec/wizard-os/os-patch"
+HELPER = ("User wizard-apps may run the following commands on box:\n"
+          f"    (root) NOPASSWD: {_P} check, {_P} check --refresh, {_P} apply\n"
+          f"    (root) NOPASSWD: {_P} restart-service *, {_P} reboot\n")
+
+
+@pytest.mark.parametrize("extra,fails", [
+    ("", 0),
+    ("    (ALL : ALL) ALL\n", 1),                       # the sudo group: asks for a password, so `sudo -n` says no
+    ("    (ALL) NOPASSWD: ALL\n", 1),
+    (f"    (root) NOPASSWD: {_P} check, /bin/sh\n", 1),   # the helper cannot hide a second command
+])
+def test_verify_sees_sudo_through_a_group_and_behind_a_password(tmp_path, extra, fails):
+    out = _sudo_only(tmp_path, HELPER + extra, "$APPS")
+    assert f"FAIL={fails}" in out and ("FAIL  wizard-apps may also run" in out) == bool(fails), out
+
+
+def test_verify_fails_an_agent_with_any_sudo_rule(tmp_path):
+    assert "FAIL=2" in _sudo_only(tmp_path, HELPER, "$APPACC")
+
+
+def test_verify_does_not_pass_when_sudo_gives_no_answer(tmp_path):
+    assert "FAIL=1" in _sudo_only(tmp_path, "sudo: unable to initialize policy plugin\n", "$APPS")
+
+
+@pytest.mark.parametrize("script,names", [("migrate.sh", "OWNER=alex OLD=alex"), ("rollback.sh", "CUR=wizard-apps APPS=wizard-apps")])
+@pytest.mark.parametrize("cgroup,ok", [
+    ("0::/user.slice/user-1000.slice/session-3.scope", False),
+    ("0::/user.slice/user-1000.slice/user@1000.service/app.slice/wizard-os-update-night.service", False),
+    ("0::/system.slice/run-u9.service", True),
+    ("0::/user.slice/user-0.slice/session-1.scope", True),
+])
+def test_not_from_inside_the_session_it_is_about_to_end(tmp_path, script, names, cgroup, ok):
+    (tmp_path / "cgroup").write_text(cgroup + "\n")
+    end = {"migrate.sh": "admin_groups() {", "rollback.sh": "AGENT_UIDS="}[script]
+    body = _between(script, "# This stops every process of the owner", end)
+    r = subprocess.run(["bash", "-c", f"{names} AUID=1000\n{body}"], capture_output=True, text=True,
+                       env={"PATH": os.environ["PATH"], "SELF_CGROUP": str(tmp_path / "cgroup")})
+    assert r.returncode == (0 if ok else 2) and ("systemd-run" in r.stderr) is not ok
+
+
+def _migrate_preflight(tmp_path, mode: str, root_key: bool, groups: str) -> subprocess.CompletedProcess:
+    bin_ = tmp_path / "bin"; bin_.mkdir()
+    fakes = {"id": f"echo {groups}", "getent": "echo sudo:x:27:alex", "passwd": "echo root L",
+             "sshd": "echo permitrootlogin without-password"}
+    for n, body in fakes.items():
+        (bin_ / n).write_text(f"#!/bin/sh\n{body}\n"); (bin_ / n).chmod(0o755)
+    key = tmp_path / "authorized_keys"; key.write_text("ssh-ed25519 made-up\n" if root_key else "")
+    body = _between("migrate.sh", "admin_groups() {", "\ninstall -d -m 700").replace("/root/.ssh/authorized_keys", str(key))
+    return subprocess.run(["bash", "-c", "set -euo pipefail\nOWNER=alex OLD=alex APPS=wizard-apps APPACC=a NOAPP=n MACHINE=m "
+                           f"APPS_SUDO={mode}\n{body}\necho goes-on"],
+                          capture_output=True, text=True, env={"PATH": f"{bin_}:{os.environ['PATH']}"})
+
+
+@pytest.mark.parametrize("mode,root_key,groups,ok", [
+    ("keep", False, "alex sudo", True),
+    ("drop", True, "alex sudo", True),
+    ("drop", False, "alex sudo", False),      # the only administrator: refused before any change
+    ("drop", False, "wizard docker", True),   # the installer's own account is in no sudo group
+])
+def test_dropping_sudo_never_locks_the_owner_out(tmp_path, mode, root_key, groups, ok):
+    r = _migrate_preflight(tmp_path, mode, root_key, groups)
+    assert (r.returncode == 0) is ok and ("goes-on" in r.stdout) is ok, r.stderr
+    assert ok or "nothing was changed" in r.stderr

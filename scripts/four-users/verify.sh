@@ -37,6 +37,23 @@ echo "== accounts"
 for u in $APPS $APPACC $NOAPP $MACHINE; do printf '%-15s %s  home=%s\n' "$u" "$(id "$u")" "$(stat -c '%a %U' "$(getent passwd "$u" | cut -d: -f6)")"; done
 echo "sudoers.d: $(ls /etc/sudoers.d | tr '\n' ' ')"
 grep -rh NOPASSWD /etc/sudoers.d | sed 's/^/  rule: /' | cut -c1-160
+# Every sudo rule each account has, as sudo itself resolves them: also through a group (sudo, wheel) and also the ones
+# that ask for a password. `sudo -n true` below cannot see those.
+sudo_only() {  # sudo_only <user> <extended regex of the whole allowed rule, or - for none>
+  local all bad; all=$(LC_ALL=C sudo -l -U "$1" 2>&1)
+  echo "$all" | grep -qE 'may run the following|is not allowed to run sudo' || { echo "FAIL  sudo does not say what $1 may run: $(echo "$all" | head -1)"; FAIL=$((FAIL+1)); return; }
+  bad=$(echo "$all" | grep -E '^ +\(' | sed 's/^ *//' | { [ "$2" = - ] && cat || grep -vxE "$2"; } | tr '\n' ';')
+  if [ -z "$bad" ]; then echo "PASS  $1 has no sudo rule beyond what the layout gives it"
+  else echo "FAIL  $1 may also run with sudo: $bad (groups: $(id -nG "$1"))"; FAIL=$((FAIL+1)); fi
+}
+OSP='/usr/local/libexec/wizard-os/os-patch( [^,]*)?'
+sudo_only $APPS "\(root\) NOPASSWD: $OSP(, $OSP)*"
+sudo_only $MACHINE '\(root\) NOPASSWD: /usr/local/sbin/wizard-machine-access-ctl'
+sudo_only $APPACC -; sudo_only $NOAPP -
+for u in $APPACC $NOAPP $MACHINE; do   # groups that are as good as root, or that read system files
+  g=$(id -nG "$u" | tr ' ' '\n' | grep -xE 'root|sudo|wheel|admin|docker|disk|shadow|adm|systemd-journal|lxd|incus|incus-admin|libvirt|wizard-proc|wizard-tailscale' | tr '\n' ' ')
+  [ -z "$g" ] && echo "PASS  $u is in no powerful group" || { echo "FAIL  $u is in: $g"; FAIL=$((FAIL+1)); }
+done
 
 echo; echo "== wizard-no-app-access: no docker, no sudo, no app data, no other homes, only allowed ports"
 expect fail $NOAPP "docker ps"                                   "docker ps"
