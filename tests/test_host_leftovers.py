@@ -494,3 +494,25 @@ def test_users_sees_a_real_program(box, monkeypatch):
     finally:
         p.kill()
         p.wait()
+
+
+def test_an_app_that_only_says_the_path_in_its_code_does_not_hold_it(box, monkeypatch):
+    """#1996: an app in a container runs its code from the command line; help text in it names `~/.hermes`."""
+    import subprocess
+    monkeypatch.undo()
+    monkeypatch.setenv("HOME", str(box.user))
+    real, group = hl._text, ["0::/system.slice/docker-" + "a" * 64 + ".scope\n"]
+    monkeypatch.setattr(hl, "_text", lambda p: group[0] if p.name == "cgroup" else real(p))
+
+    def held(says):
+        p = subprocess.Popen(["sh", "-c", f"sleep 30; : {says}"])
+        try:
+            time.sleep(0.2)
+            return any(f"pid {p.pid}" in x for x in hl._processes(hl._names(box.old)))
+        finally:
+            p.kill()
+            p.wait()
+    assert not held("write it to ~/.hermes/.env")
+    assert held(f"--home {box.old}")                              # a container may still have the folder itself
+    group[0] = "0::/user.slice/user-1000.slice\n"
+    assert held("~/.hermes/.env")

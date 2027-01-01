@@ -131,12 +131,18 @@ def _text(p: Path) -> str:
         return ""
 
 
+CONTAINER = re.compile(r"\bdocker[-/][0-9a-f]{64}\b")
+
+
 def _processes(names: re.Pattern) -> list[str]:
     out = []
     for d in Path("/proc").glob("[0-9]*"):
-        if int(d.name) == os.getpid() or STORE_DATA_UNIT in _text(d / "cgroup"):
+        group = _text(d / "cgroup")
+        if int(d.name) == os.getpid() or STORE_DATA_UNIT in group:
             continue
         seen = [_text(d / "cmdline").replace("\0", " ")]
+        if CONTAINER.search(group):     # `~/.hermes` there is not this one: an app's own code may say it in a text
+            seen = [m.group() for m in names.finditer(seen[0]) if m.group().startswith("/")]
         links = [d / "exe", d / "cwd"]
         with contextlib.suppress(OSError):
             links += (d / "fd").iterdir()
