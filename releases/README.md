@@ -6556,3 +6556,9 @@ Channel: on latest only.
 
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1992 (release train). `releases/stable` → 0.3.1026; `promotions/0.3.1026.json` sha256 `d8f28718fb2b4b4bf8f134101dcd3ab86250626f5d73626515f6505cd610c854`.
 Fast-tracked as **fix** after 0h 36m on For testers (2027-01-01T05:13:20Z → 2027-01-01T05:49:46Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1026.json`. Installed upgrade 0.3.1024 → 0.3.1026 passed: wizard-os docs/acceptance/promote-0.3.1026.md.
+
+## 0.3.1027 provenance
+
+Canonical: wizard-os releases/0.3.1027.json (release train). SHA256: `b4b248a5bb1955a4459bde7685d94907fec02a9f918c1633228e64dcb6a4abbe`.
+Latest 0.3.1026 with Wizard UX a104e06c -> 2da36be2, App Manager b91cdaf8 -> bfa4bd0a. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3422 Recommended fix: the voice note's play button is bigger, centred and follows the skin; humanitylabs-org/wizard-ux#3423 Recommended fix: the dot beside an app in the Apps column says "open" when you point at it; humanitylabs-org/wizard-app-manager#1967 Recommended fix: an app's own dashboard login is left alone at every update (#1921). Stable stays 0.3.1026 until the installed upgrade test passes.
+Channel: on latest only.
