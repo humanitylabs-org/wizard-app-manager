@@ -344,6 +344,9 @@ def encrypt(asked: str, spot: str = "") -> int:
     recovery, uuid = new_recovery_key(), str(uuids.uuid4())
     name = f"wizard_{uuid[:8]}"
     show_recovery_key(recovery)
+    again = find(volume["path"], whole=False)[1]
+    if (again["uuid"], again["kname"], _mounts(again)) != (volume["uuid"], volume["kname"], _mounts(volume)):
+        raise Refused("the drive changed while you were typing. Nothing was changed on it: start again")
     for s in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):       # from here it finishes, also without this window
         signal.signal(s, signal.SIG_IGN)
     key, started, fstab = DIR / f"{name}.key", False, _lines(FSTAB)
@@ -380,13 +383,15 @@ def encrypt(asked: str, spot: str = "") -> int:
         why = ""
     run("systemctl", "daemon-reload", ok=False)
     back = _mount_all(volume, spots, name if started else "")
-    if back and apps:                              # never on the empty folder
-        run("docker", "start", *apps, ok=False)
+    if back and apps:                              # never on the empty folder (drive_worker.start_apps)
+        run("docker", "restart", *apps, ok=False)
     if not started:
         worker.save(FSTAB, fstab)
         run("systemctl", "daemon-reload", ok=False)
-        raise Refused(f"{why}. The drive is not encrypted and your files are as they were"
+        raise Refused(f"{why}. The drive is not encrypted and your files are as they were; you don't need that recovery key"
                       + ("" if back else ", but it could not be mounted again: restart this box." + _down(apps)))
+    if back:
+        worker.note(name, {"uuid": uuid, "fs": volume["uuid"], "mount": spots[0], "apps": [], "percent": 0})
     run("systemctl", "start", worker.unit(name).name)
     if not back:
         raise Refused(f"the drive is being encrypted but is not back at {spots[0]} yet: restart this box. {why}" + _down(apps))

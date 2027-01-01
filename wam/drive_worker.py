@@ -84,13 +84,14 @@ def note(name: str, job: dict) -> None:
 
 def start_apps(job: dict) -> bool:
     """Start what was stopped for the drive (stopped by hand, it stays down after a restart of the box), once the drive is at
-    its folder. Without it an app would begin afresh in the empty folder on the system disk."""
+    its folder. Without it an app would begin afresh in the empty folder on the system disk. `restart`: one that something
+    else started meanwhile has that empty folder."""
     if not os.path.ismount(job["mount"]):
         run("mount", job["mount"], ok=False)
     if not os.path.ismount(job["mount"]):
         return False
     if job.get("apps"):
-        run("docker", "start", *job["apps"], ok=False)
+        run("docker", "restart", *job["apps"], ok=False)
         job["apps"] = []
     return True
 

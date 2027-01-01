@@ -103,7 +103,7 @@ def test_encrypt_keeps_the_files_and_comes_back_at_the_same_place(photos):
     assert de.main(["encrypt", photos.spot]) == 0
     order = [f"{a[0]} {a[1]}" for a in photos.log if a[0] in ("docker", "umount", "e2fsck", "resize2fs", "cryptsetup", "mount")]
     assert order == ["docker stop", f"umount {photos.spot}", "e2fsck -f", "resize2fs /dev/sda1", "cryptsetup reencrypt",
-                     f"mount {photos.spot}", "docker start"]
+                     f"mount {photos.spot}", "docker restart"]
     init = photos.ran("cryptsetup reencrypt")[0]
     assert "--type luks2 --cipher aes-xts-plain64 --key-size 512" in init and "--reduce-device-size 32M" in init
     kib = int(photos.ran("resize2fs")[0].split()[-1].rstrip("K"))
@@ -114,7 +114,8 @@ def test_encrypt_keeps_the_files_and_comes_back_at_the_same_place(photos):
     assert (photos.etc / "fstab").read_text() == f"# kept\nUUID={FS} {photos.spot} ext4 defaults,noatime,{MOUNT} 0 2\n"
     key = photos.drives / f"{name}.key"
     assert stat.S_IMODE(key.stat().st_mode) == 0o600 and photos.key_at_init == photos.key()
-    assert json.loads((photos.drives / f"{name}.json").read_text())["percent"] == 0
+    assert json.loads((photos.drives / f"{name}.json").read_text())== \
+        {"uuid": line[1].split()[1][5:], "fs": FS, "mount": photos.spot, "apps": [], "percent": 0}
     with open(dw.__file__) as f:
         assert dw.LIB.read_text() == f.read(), "root runs its own copy, not the one in the owner's home"
 
@@ -134,6 +135,15 @@ def test_without_the_owners_word_nothing_changes(photos, answer):
         de.main(["encrypt", photos.spot])
     assert {a[0] for a in photos.log} <= {"lsblk", "dumpe2fs"} and not photos.drives.exists()
     assert (photos.etc / "fstab").read_text() == before
+
+
+def test_another_drive_under_the_same_name_is_not_touched(photos, monkeypatch):
+    def swapped(key):
+        photos.tops = [SYSTEM, whole("sda", part("sda1", "ext4", [photos.spot], uuid="other"), model="Other")]
+    monkeypatch.setattr(de, "show_recovery_key", swapped)
+    with pytest.raises(SystemExit, match="the drive changed"):
+        de.main(["encrypt", "/dev/sda1"])
+    assert not photos.drives.exists() and not photos.ran("umount")
 
 
 def test_a_program_cannot_say_yes(photos, monkeypatch):
@@ -157,7 +167,7 @@ def test_a_step_that_fails_leaves_the_plain_drive_as_it_was(photos, step, why):
     before = (photos.etc / "fstab").read_text()
     with pytest.raises(SystemExit, match=f"{why}.*not encrypted and your files are as they were"):
         de.main(["encrypt", photos.spot])
-    assert photos.mounted == {photos.spot} and photos.ran("docker start") == ["docker start photos-1"]
+    assert photos.mounted == {photos.spot} and photos.ran("docker restart") == ["docker restart photos-1"]
     assert (photos.etc / "crypttab").read_text() == "# kept\n" and (photos.etc / "fstab").read_text() == before
     assert not list(photos.drives.iterdir()) and not list(photos.units.iterdir())
 
@@ -188,14 +198,14 @@ def test_a_drive_that_stops_answering_keeps_its_key(photos):
     with pytest.raises(SystemExit, match="doesn't answer.*keep the recovery key"):
         de.main(["encrypt", photos.spot])
     assert list(photos.drives.glob("*.key")) and "wizard_" in (photos.etc / "crypttab").read_text()
-    assert not photos.ran("docker start"), "an app would begin afresh in the empty folder"
+    assert not photos.ran("docker restart"), "an app would begin afresh in the empty folder"
 
 
 def test_apps_stay_stopped_while_the_drive_is_not_back(photos):
     photos.stays_away = True
     with pytest.raises(SystemExit, match="is being encrypted but is not back.*Stopped until the drive is back: photos-1"):
         de.main(["encrypt", photos.spot])
-    assert not photos.ran("docker start")
+    assert not photos.ran("docker restart")
     job = json.loads(next(photos.drives.glob("*.json")).read_text())
     assert job["apps"] == ["photos-1"], "the service starts them once it is"
 
@@ -327,7 +337,7 @@ def test_a_start_that_was_cut_off_is_taken_back(started):
     (dw.BY_UUID / FS).touch()
     assert dw.work("w") == 0
     assert (started.etc / "crypttab").read_text() == "# kept\n" and not list(started.drives.iterdir())
-    assert started.ran("docker start") and not dw.unit("w").exists()
+    assert started.ran("docker restart") and not dw.unit("w").exists()
 
 
 def test_an_unplugged_drive_never_loses_its_key(started, monkeypatch):
@@ -344,7 +354,7 @@ def test_an_unplugged_drive_never_loses_its_key(started, monkeypatch):
 def test_the_service_starts_no_app_without_the_drive(started):
     (dw.BY_UUID / FS).touch()
     started.stays_away = True
-    assert dw.work("w") == 75 and not started.ran("docker start")
+    assert dw.work("w") == 75 and not started.ran("docker restart")
     assert json.loads((started.drives / "w.json").read_text())["apps"] == ["photos-1"]
 
 
