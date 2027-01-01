@@ -243,7 +243,7 @@ def test_what_a_stopping_gateway_writes_does_not_count(box):
                  "installs/x/lib/a.py", "profiles/work/state/gateway.heartbeat", "skills/mine/__pycache__/a.pyc",
                  ".gateway-planned-stop.json", "profiles/work/.gateway-planned-stop.json", ".gateway-takeover.json",
                  ".restart_pending.json", ".restart_notify.json", ".restart_last_processed.json",
-                 ".restart_failure_counts"):
+                 ".restart_failure_counts", "skills/.bundled_manifest", "profiles/work/skills/.bundled_references.json"):
         p = box.old / name
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text("x")

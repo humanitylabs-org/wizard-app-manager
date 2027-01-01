@@ -271,6 +271,7 @@ NOT_OWN = {"installs", "tools", "state", "gateway", "telemetry", "portal-recover
            "response_store.db", "runs_idempotency.db", "spawn-ledger.json", "cron/ticker_heartbeat",
            "cron/ticker_last_success", ".gateway-planned-stop.json", ".gateway-takeover.json", ".restart_pending.json",
            ".restart_notify.json", ".restart_last_processed.json", ".restart_failure_counts",
+           "skills/.bundled_manifest", "skills/.bundled_references.json",
            f"skills/{HANDOFF_SKILL}/SKILL.md"}      # the last: WizardOS put it there
 REBUILT = {"__pycache__", ".git", "node_modules", "site-packages", "checkpoints", "browser-profile", "browser-profiles",
            ".venv", "venv", ".cache", ".tox", ".nox", ".pytest_cache", ".mypy_cache", ".ruff_cache"}   # anywhere
