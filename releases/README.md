@@ -6712,3 +6712,9 @@ Channel: on latest only.
 Canonical: wizard-os releases/0.3.1042.json (release train). SHA256: `f265eb769e7bed3ea12304d509dabd4c12cbb086716f573902152c2c6eb54634`.
 Latest 0.3.1041 with Wizard UX 64ffafe9 -> fb32ce7f. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3444 Recommended fix: a photo still uploading stays with the unsent message it was added to; humanitylabs-org/wizard-app-manager#1973 Recommended fix: the owner's own apps come along when a box moves to stock Runtipi. Stable stays 0.3.1040 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.1043 provenance
+
+Canonical: wizard-os releases/0.3.1043.json (release train). SHA256: `5e1fa9f3162ef137a87721453b38a52ebff5d8173d16b47d88d015c81f87a587`.
+Latest 0.3.1042 with App Manager 76b68ca3 -> c305869c. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-app-manager#2006 Recommended fix: Store installs and updates work on a stock Runtipi box. Stable stays 0.3.1042 until the installed upgrade test passes.
+Channel: on latest only.
