@@ -1781,10 +1781,15 @@ def stock_move_cmd(c: Config, step: str, base: str | None = None) -> int:
             p, clone = sm.check(c.runtipi_root, c.home, box, stock_runtipi.store_url(), stamp, base=base)
             shutil.rmtree(clone, ignore_errors=True)
             res = p
+        elif step == "preflight":
+            stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+            res = sm.preflight(c.runtipi_root, c.home, box, stock_runtipi.store_url(), stamp, base=base)
+            print(json.dumps(res, indent=2))
+            return 0 if res["ok"] else 2
         elif step == "to-stock":
             res = sm.to_stock(c.runtipi_root, c.home, box, stock_runtipi.store_url())
         elif step == "finish":
-            res = sm.finish(c.runtipi_root, c.home, box, restart=restart)
+            res = sm.finish(c.runtipi_root, c.home, box, restart=restart, prepare=lambda: _prepare_shares(c))
         elif step == "undo":
             res = sm.undo(c.runtipi_root, c.home, box)
         elif step == "to-fork":
@@ -1796,6 +1801,14 @@ def stock_move_cmd(c: Config, step: str, base: str | None = None) -> int:
         return 3 if isinstance(e, sm.MoveLater) else 2
     print(json.dumps(res, indent=2))
     return 1 if res.get("failed") else 0
+
+
+def _prepare_shares(c: Config) -> None:
+    from .stock_grants import Grants
+    try:
+        Grants(c.runtipi_root, c.runtipi(), c.home).prepare()
+    except Exception as e:  # noqa: BLE001 - `wam serve` writes them on its next look and restarts those apps
+        print(f"note: file shares not prepared before the restarts ({str(e)[:160]})", file=sys.stderr)
 
 
 def recreate_apps(c: Config, rt: Runtipi, ids: list[str]) -> dict[str, str]:
@@ -2076,8 +2089,9 @@ def uninstall(c: Config, app_id: str, force: bool = False, delete_data: bool = F
     except Exception:  # noqa: BLE001
         gone = False
     if gone:
-        from . import agent_builds
+        from . import agent_builds, stock_private
         agent_builds.drop_preview(c, app_id)
+        stock_private.forget(c.home, app_id)
     net = network_step(c, rt)   # its links go away; its override block is removed so a reinstall starts clean
     reg = write_registry(c, rt)
     return {"id": app_id, "removed": True, "data": data, "installed": [a["id"] for a in reg["apps"]],
@@ -4634,8 +4648,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("runtipi-start", help="start the App Manager container (runtipi) when it is down (WAM#1165)")
     sm = sub.add_parser("stock-move", help="move this box between the App Manager and stock Runtipi (wizard-os#822; "
                         "the installer runs it)")
-    sm.add_argument("step", choices=["check", "to-stock", "finish", "undo", "to-fork", "settle"])
-    sm.add_argument("--base", help="check: the Runtipi release the installer brings this box to first (#1918)")
+    sm.add_argument("step", choices=["preflight", "check", "to-stock", "finish", "undo", "to-fork", "settle"])
+    sm.add_argument("--base", help="preflight, check: the Runtipi release the installer brings this box to first (#1918)")
     rb = sub.add_parser("runtipi-base", help="bring an older Runtipi base (runtipi-cli and its files) to this release; "
                         "the installer runs it, then recreates the runtipi container (#1918)")
     rb.add_argument("version", help="vX.Y.Z")

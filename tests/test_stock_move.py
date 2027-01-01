@@ -49,10 +49,10 @@ class FakeBox:
             return ""
         raise AssertionError(sql)
 
-    def sh(self, script: str, *args: str) -> None:
-        p = subprocess.run(["sh", "-c", script, "_", *args], capture_output=True, text=True)
+    def sh(self, script: str, *args: str, stdin: bytes | None = None) -> None:
+        p = subprocess.run(["sh", "-c", script, "_", *args], input=stdin, capture_output=True)
         if p.returncode:
-            raise RuntimeError(p.stderr or f"exit {p.returncode}")
+            raise RuntimeError(p.stderr.decode() or f"exit {p.returncode}")
 
     def data(self, rel: str) -> str:
         return str(self.root / rel.strip("/"))
@@ -62,11 +62,12 @@ class FakeBox:
             shutil.copytree(local, self.root / rel)
 
 
-def _app(folder: Path, commit: str, tipi: int, compose: str):
+def _app(folder: Path, commit: str, tipi: int, compose: str, repo: str | None = None):
     folder.mkdir(parents=True)
     (folder / "config.json").write_text(json.dumps({"id": folder.name, "tipi_version": tipi}))
     (folder / ".wizard-commit").write_text(commit + "\n")
     (folder / "docker-compose.yml").write_text(compose)
+    (folder / ".wizard-source").write_text(json.dumps({"repo": repo or f"humanitylabs-org/{folder.name}"}))
 
 
 @pytest.fixture

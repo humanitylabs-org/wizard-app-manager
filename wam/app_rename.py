@@ -585,7 +585,8 @@ def _paths(store: str, app_id: str) -> dict:
 def _new_record(c, old: str, new: str, repo: str | None = None) -> dict:
     """The new id's install record, from the same source the old app came from, or from `repo` when the app moved
     to its own repo (e.g. a package that lived in a folder of a bigger repo)."""
-    from . import cli, private
+    from . import cli, private, stock_runtipi
+    shape = stock_runtipi.recipe_args(getattr(c, "home", None))
     if repo:
         from . import index
         try:
@@ -594,12 +595,12 @@ def _new_record(c, old: str, new: str, repo: str | None = None) -> dict:
             rec = None
         if rec and rec.get("id") == new:
             return rec
-        return private.prepare(c.runtipi_root, cli.STORE, repo, expected_id=new)
+        return private.prepare(c.runtipi_root, cli.STORE, repo, expected_id=new, **shape)
     src = _source(c.runtipi_root, cli.STORE, old)
     if (src.get("private") or src.get("local")) and isinstance(src.get("repo"), str):
         from . import test_catalog
         if not test_catalog.resolve(new) and new not in c.private_apps:
-            return private.prepare(c.runtipi_root, cli.STORE, src["repo"], expected_id=new)
+            return private.prepare(c.runtipi_root, cli.STORE, src["repo"], expected_id=new, **shape)
     src_repo = src.get("repo")
     repo = src_repo if isinstance(src_repo, str) and "/" in src_repo else None
     if repo and not src.get("private") and not src.get("local"):

@@ -302,7 +302,8 @@ def watch_step(c) -> float:
     try:
         # never into data a backup import or undo is putting back (#1846)
         with restore_lock.no_restore(getattr(c, "runtipi_root", None), wait=False) as free:
-            if free and not stock_move.busy(c.home) and keep_private(c.home, c.runtipi_root):
+            # on during a move to stock: its last step restarts the Agent Service on stock Runtipi
+            if free and not stock_move.moving_back(c.home) and keep_private(c.home, c.runtipi_root):
                 print("gateway keys: the Agent Service's key file was open to everyone; private again", flush=True)
         return WATCH_EVERY_S
     except Exception as e:  # noqa: BLE001 - keep watching

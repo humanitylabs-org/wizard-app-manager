@@ -1,0 +1,16 @@
+{
+  "version": "0.3.1040",
+  "latest_since": "2027-01-01T16:03:13Z",
+  "promoted_at": "2027-01-01T16:34:05Z",
+  "upgrade_test": {
+    "from": "0.3.1038",
+    "to": "0.3.1040",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.1040.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-ux#3442 Recommended fix: one share picker with every Messenger chat, the people you share to first). Installed upgrade 0.3.1038 -> 0.3.1040 passed on a disposable KVM guest (public os.sh): 306 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#3442 [fix] Recommended fix: one share picker with every Messenger chat, the people you shar; wizard-app-manager#1998 [maintenance] Maintenance: mirror WizardOS stable 0.3.1037 (release train, feature); wizard-app-manager#1999 [maintenance] Maintenance: mirror WizardOS 0.3.1038 onto latest (release train); wizard-app-manager#2000 [maintenance] Maintenance: mirror WizardOS stable 0.3.1038 (release train, fix); wizard-app-manager#2002 [maintenance] Maintenance: mirror WizardOS 0.3.1039 onto latest (release train); wizard-app-manager#2003 [feature] Strong suggestion: Settings and Health say whether the Mac is encrypted, and whi; default app notifications: notifications 1cc652fe 2.29.0-wizard29 -> notifications 16b1a19b 2.29.0-wizard44; default app secrets: secret-drop 690b2776 0.1.1 -> secret-drop 3f8ef110 0.1.2; default app voice: wizard-voice-service d28c5f7c 0.2.2-rc1.app1 -> wizard-voice-service 54e9881f 0.2.2-rc1.app17. Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}

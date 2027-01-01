@@ -303,7 +303,10 @@ def unpin_standard_all(runtipi_root: Path, store: str, installed: list[dict]) ->
 def _installed_unpinned(c, rt) -> list[dict]:
     """Runtipi's installed list after freeing apps a Store Get/Update pinned (wizard-os#614). When a pin went,
     ask again: that read makes the index store look at the index for the app, so its newer version shows."""
-    from . import cli
+    from . import cli, stock_private, stock_runtipi
+    home = getattr(c, "home", None)
+    if stock_runtipi.on(home):   # before asking: never offer the store's app of the same name (#1922)
+        stock_private.try_keep_recipes(c.runtipi_root, stock_runtipi._home(home))
     installed = rt.installed()
     try:
         if unpin_standard_all(c.runtipi_root, cli.STORE, installed):
@@ -341,7 +344,7 @@ def refresh_private(c, installed: list[dict], *, managed: set[str] | None = None
     so a new release shows as due and the normal update (backup, check, rollback, holds) takes it. Only apps at rest;
     one app's failure (no login, GitHub unreachable, an image this box can't read) never stops the others or the run.
     Returns [{id, repo, from, to}] per moved recipe, or {id, repo, error}."""
-    from . import cli, private
+    from . import cli, private, stock_runtipi
     managed = _release_managed() if managed is None else managed
     out: list[dict] = []
     tok = None
@@ -367,7 +370,8 @@ def refresh_private(c, installed: list[dict], *, managed: set[str] | None = None
             head = private.head_commit(repo, tok)
             if head == have:
                 continue
-            private.prepare(c.runtipi_root, cli.STORE, repo, tok, expected_id=app_id)
+            private.prepare(c.runtipi_root, cli.STORE, repo, tok, expected_id=app_id,
+                            **stock_runtipi.recipe_args(getattr(c, "home", None)))
             out.append({"id": app_id, "repo": repo, "from": have[:12], "to": head[:12]})
             print(f"{app_id}: {repo} has a newer commit ({head[:12]}); its recipe is ready to update", file=sys.stderr)
         except Exception as e:  # noqa: BLE001 - one private app never stops the check or the other updates

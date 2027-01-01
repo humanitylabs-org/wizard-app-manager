@@ -433,9 +433,9 @@ def test_the_serve_watch_repairs_a_restart_wam_did_not_run(box, monkeypatch):
     files = opened(box)
     monkeypatch.setattr(gateway_keys, "RuntipiFiles", lambda root: files)
     c = SimpleNamespace(home=box.home, runtipi_root=box.runtipi_root)
-    monkeypatch.setattr(stock_move, "busy", lambda home: True)     # the way back from stock swaps folders: hands off
+    stock_move._hands_off(box.home, "to-fork")                     # the way back from stock swaps folders: hands off
     assert gateway_keys.watch_step(c) == gateway_keys.WATCH_EVERY_S and modes(box) == (0o777, 0o777)
-    monkeypatch.setattr(stock_move, "busy", lambda home: False)
+    stock_move._hands_off(box.home, "to-stock")                    # that move's last step restarts the Agent Service
     assert gateway_keys.watch_step(c) == gateway_keys.WATCH_EVERY_S and modes(box) == (0o700, 0o600)
 
 
