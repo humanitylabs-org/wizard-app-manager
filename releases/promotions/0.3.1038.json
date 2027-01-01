@@ -1,0 +1,16 @@
+{
+  "version": "0.3.1038",
+  "latest_since": "2027-01-01T14:43:56Z",
+  "promoted_at": "2027-01-01T15:12:55Z",
+  "upgrade_test": {
+    "from": "0.3.1037",
+    "to": "0.3.1038",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.1038.md"
+  },
+  "fast_track": {
+    "classification": "fix",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-app-manager#1994 Recommended fix: Human Handoff leaves the switched-off host Hermes alone after alongside -). Installed upgrade 0.3.1037 -> 0.3.1038 passed on a disposable KVM guest (public os.sh): 183 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-app-manager#1991 [maintenance] Maintenance: mirror WizardOS 0.3.1035 onto latest (release train); wizard-app-manager#1992 [maintenance] Maintenance: mirror WizardOS stable 0.3.1035 (release train, fix); wizard-app-manager#1993 [maintenance] Maintenance: mirror WizardOS 0.3.1036 onto latest (release train); wizard-app-manager#1994 [fix] Recommended fix: Human Handoff leaves the switched-off host Hermes alone after a; wizard-app-manager#1995 [maintenance] Maintenance: mirror WizardOS stable 0.3.1036 (release train, fix); wizard-app-manager#1997 [maintenance] Maintenance: mirror WizardOS 0.3.1037 onto latest (release train). Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}

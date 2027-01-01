@@ -1,0 +1,16 @@
+{
+  "version": "0.3.1037",
+  "latest_since": "2027-01-01T13:56:42Z",
+  "promoted_at": "2027-01-01T14:36:58Z",
+  "upgrade_test": {
+    "from": "0.3.1036",
+    "to": "0.3.1037",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.1037.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-ux#3439 Recommended fix: an unsent chat's words and card always belong together in every window; humanitylabs-org/wizard-app-manager#1994 Recommended fix: Human Handoff leaves the switched-off host Hermes alone after alongside -). Installed upgrade 0.3.1036 -> 0.3.1037 passed on a disposable KVM guest (public os.sh): 429 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#3439 [fix] Recommended fix: an unsent chat's words and card always belong together in every; default app ai-connection: wizard-chatgpt 84f51077 0.2.23 -> wizard-chatgpt ec4aff0e 0.2.28; default app claude-subscription: wizard-claude ddf1ce68 0.2.24 -> wizard-claude c06f2292 0.2.33. Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}

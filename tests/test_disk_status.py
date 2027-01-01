@@ -204,6 +204,56 @@ def test_mac_guest_reads_host_file(box, monkeypatch):
     assert r["platform"] == "mac-guest" and r["state"] == "mac-off"
 
 
+def volume(name="Macintosh HD", holds=("wizard", "files"), startup=True, encrypted=True):
+    return {"name": name, "holds": list(holds), "startup": startup, "encrypted": encrypted}
+
+
+MAC_HD = volume(holds=["wizard"])
+
+
+@pytest.mark.parametrize("host, state, level, line, value", [
+    ({"filevault": "on", "volumes": [volume()]}, "mac-on", "ok",
+     "Protected by FileVault on this Mac. Macintosh HD holds your Wizard and your shared folder.", "FileVault on"),
+    ({"filevault": "off", "volumes": [volume(encrypted=False)]}, "mac-off", "warn",
+     "Not encrypted: FileVault is off on this Mac. Macintosh HD holds your Wizard and your shared folder.", "FileVault off"),
+    ({"filevault": "on", "volumes": [MAC_HD, volume("T7", ["files"], False, False)]}, "mac-drive-off", "warn",
+     "Not encrypted: FileVault is on for this Mac, but it doesn't cover another drive. Macintosh HD holds your Wizard, "
+     "T7 (not encrypted) holds your shared folder.", "Drive not encrypted"),
+    ({"filevault": "on", "volumes": [MAC_HD, volume("T7", ["files"], False, True)]}, "mac-drive-on", "ok",
+     "Encrypted: FileVault is on for this Mac, and the other drive has its own encryption. Macintosh HD holds your Wizard, "
+     "T7 (encrypted) holds your shared folder.", "FileVault on, drive encrypted"),
+    ({"filevault": "on", "volumes": [MAC_HD, volume("nas", ["files"], False, None)]}, "mac-drive-unknown", "warn",
+     "FileVault is on for this Mac, but it couldn't check another drive. Macintosh HD holds your Wizard, "
+     "nas (couldn't check) holds your shared folder.", "Couldn't check a drive"),
+])
+def test_mac_guest_names_the_drives(box, monkeypatch, tmp_path, host, state, level, line, value):
+    """try-wizard#494: the line and the Health row say FileVault on or off, and which volume holds what."""
+    f = box.root / "host.json"; f.write_text(json.dumps(host))
+    monkeypatch.setattr(disk, "MAC_HOST_FILE", f)
+    r = disk.status()
+    assert (r["state"], r["level"], r["line"]) == (state, level, line)
+    assert r["encrypted"] is (None if state == "mac-drive-unknown" else level == "ok")
+    from wam import backup_health
+    row, = backup_health.status(tmp_path)["checks"]
+    assert (row["key"], row["status"], row["value"]) == ("mac-encryption", level, value)
+    assert row["detail"].startswith(line)
+
+
+@pytest.mark.parametrize("volumes", [None, "x", ["x", {}, {"name": "T7"}, {"name": "", "holds": ["files"]}, {"name": "T7", "holds": None}]])
+def test_mac_guest_with_odd_volumes_still_says_filevault(box, monkeypatch, volumes):
+    f = box.root / "host.json"; f.write_text(json.dumps({"filevault": "on", "volumes": volumes}))
+    monkeypatch.setattr(disk, "MAC_HOST_FILE", f)
+    assert disk.status()["line"] == "Protected by FileVault on this Mac"
+
+
+def test_no_health_row_until_a_mac_says_something(box, tmp_path):
+    from wam import backup_health
+    assert backup_health.status(tmp_path)["checks"] == []
+    box.info.unlink(); box.fake["virt"] = "apple"   # a Mac guest whose Mac app doesn't send it (its switch is off)
+    assert backup_health.status(tmp_path)["checks"] == []
+    assert disk.status()["line"] == "Couldn't check FileVault on this Mac"
+
+
 def test_public_shape_has_no_devices_or_hashes(box):
     box.fake["luks"] = True; box.chip_present(); box.secure_boot(); box.sealed()
     pub = json.dumps(disk.public(disk.status()))
