@@ -205,6 +205,7 @@ def test_what_a_stopping_gateway_writes_does_not_count(box):
     p = box.old / "profiles/work/skills/new/SKILL.md"
     p.parent.mkdir(parents=True)
     p.write_text("x")
+    os.utime(p, (T0 - 100, T0 - 100))
     assert hl.added_since(box.old, T0 - 600) == "profiles/work/skills/new/SKILL.md"
 
 
