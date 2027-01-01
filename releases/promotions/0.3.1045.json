@@ -1,0 +1,16 @@
+{
+  "version": "0.3.1045",
+  "latest_since": "2027-01-01T21:00:24Z",
+  "promoted_at": "2027-01-01T21:44:15Z",
+  "upgrade_test": {
+    "from": "0.3.1044",
+    "to": "0.3.1045",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.1045.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-ux#3446 Recommended fix: a link to an item in an open app no longer fails with \"Failed to fetch\"; humanitylabs-org/wizard-app-manager#2010 Recommended fix: A failed Store install cleans up also when Runtipi is too busy to answer). Installed upgrade 0.3.1044 -> 0.3.1045 passed on a disposable KVM guest (public os.sh): 476 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#3446 [fix] Recommended fix: a link to an item in an open app no longer fails with \"Failed t; default app ai-connection: wizard-chatgpt ec4aff0e 0.2.28 -> wizard-chatgpt 443c163f 0.2.29; default app claude-subscription: wizard-claude c06f2292 0.2.33 -> wizard-claude dd295081 0.2.34. Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
