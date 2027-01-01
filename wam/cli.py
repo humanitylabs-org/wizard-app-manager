@@ -2077,8 +2077,9 @@ def uninstall(c: Config, app_id: str, force: bool = False, delete_data: bool = F
     except Exception:  # noqa: BLE001
         gone = False
     if gone:
-        from . import agent_builds
+        from . import agent_builds, stock_private
         agent_builds.drop_preview(c, app_id)
+        stock_private.forget(c.home, app_id)
     net = network_step(c, rt)   # its links go away; its override block is removed so a reinstall starts clean
     reg = write_registry(c, rt)
     return {"id": app_id, "removed": True, "data": data, "installed": [a["id"] for a in reg["apps"]],

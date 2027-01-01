@@ -14,11 +14,13 @@ read only that copy, never the folder the move is changing.
 """
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import filecmp
 import json
-import os
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 import yaml
@@ -187,20 +189,36 @@ def kept(home: Path, app_id: str) -> Path:
     return Path(home) / KEPT / app_id
 
 
+@contextlib.contextmanager
+def _locked(home: Path):
+    """One writer of the kept copies at a time: `wam serve` asks from several threads, the installer beside it."""
+    with open(Path(home) / f"{KEPT}.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 def keep_all(home: Path, store_dir: Path, ids: list[str]) -> None:
     """Before the move's first change: keep the recipes `carry` laid into the downloaded store, and no older ones."""
-    dst = Path(home) / KEPT
-    new = dst.with_name(KEPT + ".new")
-    shutil.rmtree(new, ignore_errors=True)
-    new.mkdir(mode=0o700)
-    for app_id in ids:
-        shutil.copytree(Path(store_dir) / "apps" / app_id, new / app_id, symlinks=True)
-    dirswap.replace_dir(new, dst)
+    with _locked(home), tempfile.TemporaryDirectory(dir=home, prefix=f".{KEPT}-") as tmp:
+        new = Path(tmp) / KEPT
+        new.mkdir(mode=0o700)
+        for app_id in ids:
+            shutil.copytree(Path(store_dir) / "apps" / app_id, new / app_id, symlinks=True)
+        dirswap.replace_dir(new, Path(home) / KEPT)
+
+
+def forget(home: Path, app_id: str) -> None:
+    """The owner uninstalled the app."""
+    if kept(home, app_id).is_dir():
+        with _locked(home):
+            shutil.rmtree(kept(home, app_id), ignore_errors=True)
 
 
 def forget_all(home: Path) -> None:
     """The box runs the App Manager again, which starts a recipe as it was written."""
-    shutil.rmtree(Path(home) / KEPT, ignore_errors=True)
+    if (Path(home) / KEPT).is_dir():
+        with _locked(home):
+            shutil.rmtree(Path(home) / KEPT, ignore_errors=True)
 
 
 def finished(folder: Path) -> bool:
@@ -222,44 +240,56 @@ def _same_files(a: Path, b: Path) -> bool:
     return names == files(b) and not any(filecmp.cmpfiles(a, b, names, shallow=False)[1:])
 
 
-def _put(src: Path, dst: Path) -> None:
+def _lost(dst: Path) -> bool:
+    """Runtipi's download of the store emptied this folder, or put the store's own app there. Any other recipe was
+    written by wam on purpose (the owner moves the app to another release right now): never touched."""
+    return not (dst / "config.json").is_file() or source(dst).get("source") == "stock-store"
+
+
+def _put_back(copy: Path, dst: Path) -> bool:
     tmp = recipe_dir.staging(dst)
     try:
-        shutil.copytree(src, tmp, symlinks=True)
-        recipe_dir.replace(tmp, dst)
-    except BaseException:
+        shutil.copytree(copy, tmp, symlinks=True)
+        if _lost(dst):                     # still: an update may have written its recipe meanwhile
+            recipe_dir.replace(tmp, dst)
+            return True
+    finally:
         recipe_dir.discard(tmp, dst)
-        raise
+    return False
+
+
+def _refresh(dst: Path, copy: Path) -> None:
+    copy.parent.mkdir(mode=0o700, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=copy.parent, prefix=".new-") as tmp:
+        shutil.copytree(dst, Path(tmp) / copy.name, symlinks=True)
+        dirswap.replace_dir(Path(tmp) / copy.name, copy)
 
 
 def keep_recipes(root: Path, home: Path) -> list[str]:
     """On a stock box, for each installed own app: keep the finished recipe its store folder holds (an update or a new
     build writes one there), and put the kept one back when that folder is gone (Runtipi downloads the whole store
-    again after a failed pull) or holds another app (the store published one by that name). Returns the ids put back."""
+    again after a failed pull) or holds the store's app of that name (published since). Returns the ids put back."""
     from . import stock_move
     root, home = Path(root), Path(home)
     installed, store = root / "apps" / STORE, root / "repos" / STORE / "apps"
     if stock_move.busy(home) or not installed.is_dir() or not store.is_dir():
         return []
+    own = [d for d in sorted(installed.iterdir()) if recipe_dir.NAME.fullmatch(d.name) and is_private(source(d))]
+    if not own:
+        return []
     out = []
-    for d in sorted(installed.iterdir()):
-        mine = source(d)
-        if not recipe_dir.NAME.fullmatch(d.name) or not is_private(mine):
-            continue
-        dst, copy = store / d.name, kept(home, d.name)
-        there = (dst / "config.json").is_file() and _repo(source(dst)).lower() == _repo(mine).lower()
-        try:
-            if there and is_private(source(dst)) and finished(dst):
-                if not copy.is_dir() or not _same_files(dst, copy):
-                    copy.parent.mkdir(mode=0o700, exist_ok=True)
-                    tmp = copy.with_name(f"{copy.name}.tmp-{os.getpid()}")
-                    shutil.rmtree(tmp, ignore_errors=True)
-                    shutil.copytree(dst, tmp, symlinks=True)
-                    dirswap.replace_dir(tmp, copy)
-            elif not there and _repo(source(copy)).lower() == _repo(mine).lower():
-                _put(copy, dst)
-                out.append(d.name)
-        except (OSError, RuntimeError) as e:     # shutil.Error is an OSError; tried again on the next round
-            print(f"note: {d.name}'s own recipe not kept in step with the store folder ({str(e)[:160]})",
-                  file=sys.stderr)
+    with _locked(home):
+        for d in own:
+            dst, copy, repo = store / d.name, kept(home, d.name), _repo(source(d)).lower()
+            theirs = source(dst)
+            same = (dst / "config.json").is_file() and _repo(theirs).lower() == repo
+            try:
+                if same and is_private(theirs) and finished(dst):
+                    if not copy.is_dir() or not _same_files(dst, copy):
+                        _refresh(dst, copy)
+                elif not same and _lost(dst) and _repo(source(copy)).lower() == repo and _put_back(copy, dst):
+                    out.append(d.name)
+            except (OSError, RuntimeError) as e:     # shutil.Error is an OSError; tried again on the next round
+                print(f"note: {d.name}'s own recipe not kept in step with the store folder ({str(e)[:160]})",
+                      file=sys.stderr)
     return out

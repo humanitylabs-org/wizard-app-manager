@@ -397,7 +397,11 @@ def to_stock(root: Path, home: Path, box, url: str, stamp: str | None = None) ->
         prev = (box.psql(f"SELECT url FROM app_store WHERE slug={_q(STORE)};").strip().splitlines() or [""])[0]
         state = {"direction": "to-stock", "phase": "swapping", "at": stamp, "store": url, "saved": save,
                  "fork_repo": fork_repo, "previous_url": prev, "apps": {m["id"]: m for m in p["move"]}}
-    stock_private.keep_all(home, clone, [m["id"] for m in p["move"] if m.get("private")])
+    try:
+        stock_private.keep_all(home, clone, [m["id"] for m in p["move"] if m.get("private")])
+    except BaseException:                            # nothing changed yet
+        shutil.rmtree(clone, ignore_errors=True)
+        raise
     write_state(home, state)
     try:
         box.sh('mkdir -p "$1" && if [ ! -d "$1/apps" ] && [ -d "$2" ]; then cp -a "$2" "$1/apps.wam-new" && '

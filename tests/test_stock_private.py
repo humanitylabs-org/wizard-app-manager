@@ -173,6 +173,16 @@ def test_a_move_that_fails_puts_the_own_app_back_exactly(box, monkeypatch):  # n
     assert {n: _tree(root / n) for n in keep} == keep and fb.store_url == "https://apps.aiwizards.com"
 
 
+def test_a_recipe_that_cannot_be_kept_stops_the_move_before_any_change(box, monkeypatch):  # noqa: F811
+    root, home, _, fb = box
+    _own(root, fb, LOCAL)
+    before = _tree(root)
+    monkeypatch.setattr(sp.dirswap, "replace_dir", lambda *a: (_ for _ in ()).throw(OSError("disk full")))
+    with pytest.raises(OSError, match="disk full"):
+        sm.to_stock(root, home, fb, URL, stamp="P13")
+    assert _tree(root) == before and [p.name for p in home.iterdir()] == [f"{sp.KEPT}.lock"]
+
+
 @pytest.mark.parametrize("left", ["synth.wam-old", None])
 def test_a_finish_killed_between_its_renames_is_finished_by_the_next_run(box, left):  # noqa: F811
     root, home, _, fb = box
@@ -219,12 +229,64 @@ def test_the_kept_recipe_follows_updates_and_comes_back_when_the_store_lost_it(b
     (dst / "config.json").write_text('{"id": "synth", "tipi_version": 4}')    # the owner's agent staged a newer build
     newer = _tree(dst)
     assert sp.keep_recipes(root, home) == []
-    (dst / ".wizard-source").write_text('{"repo": "other/synth"}')        # the store published another app by that name
+    (dst / ".wizard-source").write_text(json.dumps(OTHER))                # the store published another app by that name
     assert sp.keep_recipes(root, home) == ["synth"] and _tree(dst) == newer
     (dst / "docker-compose.yml").write_text("services: {synth: {image: x}}")  # not in stock's shape: never kept
     assert sp.keep_recipes(root, home) == []
     shutil.rmtree(dst)
     assert sp.keep_recipes(root, home) == ["synth"] and _tree(dst) == newer
+
+
+def test_the_owners_switch_to_another_release_is_never_undone(box):  # noqa: F811
+    """store_selection writes the chosen release's recipe, then waits for Runtipi to install it."""
+    root, home, _, fb = box
+    _own(root, fb, REPO)
+    dst = root / "repos" / "wizardapps" / "apps" / "synth"
+    sm.to_stock(root, home, fb, URL, stamp="P10")
+    sm.finish(root, home, fb)
+    (dst / ".wizard-source").write_text('{"repo": "example/public", "private": true, "source": "standard"}')
+    chosen = _tree(dst)
+    assert sp.keep_recipes(root, home) == [] and _tree(dst) == chosen
+
+
+def test_a_recipe_written_while_the_kept_one_is_staged_wins(box, monkeypatch):  # noqa: F811
+    root, home, _, fb = box
+    d = _own(root, fb, REPO)
+    dst = root / "repos" / "wizardapps" / "apps" / "synth"
+    sm.to_stock(root, home, fb, URL, stamp="P11")
+    shutil.rmtree(dst)
+    real = sp.recipe_dir.staging
+    monkeypatch.setattr(sp.recipe_dir, "staging", lambda x: shutil.copytree(d, x) and real(x))
+    assert sp.keep_recipes(root, home) == [] and _tree(dst) == _tree(d)
+    assert [x.name for x in dst.parent.glob("*synth*")] == ["synth"]
+
+
+def test_rounds_at_the_same_time_and_an_uninstall_leave_whole_copies_or_none(box):  # noqa: F811
+    from concurrent.futures import ThreadPoolExecutor
+    root, home, _, fb = box
+    _own(root, fb, LOCAL)
+    dst = root / "repos" / "wizardapps" / "apps" / "synth"
+    sm.to_stock(root, home, fb, URL, stamp="P12")
+    sm.finish(root, home, fb)
+    good = _tree(dst)
+    for _ in range(5):
+        shutil.rmtree(dst)
+        with ThreadPoolExecutor(8) as pool:
+            got = [x for r in pool.map(lambda _: sp.keep_recipes(root, home), range(8)) for x in r]
+        assert got == ["synth"] and _tree(dst) == good == _tree(sp.kept(home, "synth"))
+    sp.forget(home, "synth")
+    assert not list((home / sp.KEPT).iterdir())
+
+
+def test_a_pin_the_recipe_came_with_is_not_written_again(tmp_path):
+    from wam import store_selection
+    pin = {"repo": "example/synth", "commit": "a" * 40}
+    store_selection._pin(tmp_path, pin)
+    f = tmp_path / ".wizard-selection"
+    assert json.loads(f.read_text()) == pin
+    f.chmod(0o444)
+    store_selection._pin(tmp_path, pin)                                   # root's file on stock Runtipi
+    assert json.loads(f.read_text()) == pin
 
 
 def test_an_update_run_puts_it_back_before_it_asks_runtipi(box):  # noqa: F811

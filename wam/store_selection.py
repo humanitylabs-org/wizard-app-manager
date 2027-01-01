@@ -88,6 +88,18 @@ def _private_to_standard(existing, selection):
             and bool(owner(existing.get('repo'))) and owner(existing.get('repo')) == owner(selection['repo']))
 
 
+def _pin(folder, pin):
+    """private.prepare wrote the same pin with the recipe already; on stock Runtipi that folder is root's, and writing
+    it again ended the owner's update of an app from a link (#1922)."""
+    f = folder / '.wizard-selection'
+    try:
+        if json.loads(f.read_text()) == pin:
+            return
+    except (OSError, ValueError):
+        pass
+    f.write_text(json.dumps(pin) + '\n')
+
+
 def execute(c, app_id, selection):
     from . import cli, private, stock_runtipi
     if selection['source'] == 'build':   # #997: resolved only with the switch on (resolve above)
@@ -160,7 +172,7 @@ def execute(c, app_id, selection):
             raise SystemExit(why)
     # The maintained manager respects this owner-local pin instead of replacing it with
     # a later public index response. It is not a remote-catalog field.
-    (folder / '.wizard-selection').write_text(json.dumps({'repo': selection['repo'], 'commit': selection['commit']}) + '\n')
+    _pin(folder, {'repo': selection['repo'], 'commit': selection['commit']})
     if selection['operation'] == 'install':
         try:
             result = cli.install(c, app_id, _record=record)
