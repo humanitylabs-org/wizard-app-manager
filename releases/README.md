@@ -6612,3 +6612,8 @@ Fast-tracked as **feature** after 0h 42m on For testers (2027-01-01T09:04:14Z �
 Canonical: wizard-os releases/0.3.1032.json (release train). SHA256: `c1d71d1e77a7e3e57f5ae0c0501b1a2dedf721e5ea1012f068a9d871d490b462`.
 Latest 0.3.1031 with Wizard UX 0a0ccd1d -> df6dc8b4, Agent Service 8950edfd -> 7a368c37, App Manager 4af24b10 -> 7fc45f61. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3430 Recommended fix: the app install page passes on the owner proof; humanitylabs-org/wizard-agent-service#1082 Recommended fix: a signed-out first Claude sign-in no longer fails a chat another subscrip; humanitylabs-org/wizard-agent-service#1085 Recommended fix: every route refuses a caller without a key; humanitylabs-org/wizard-app-manager#1980 Recommended fix: wam sends the owner proof with its own Agent Service calls. Stable stays 0.3.1031 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.1032
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2005 (release train). `releases/stable` → 0.3.1032; `promotions/0.3.1032.json` sha256 `98636c173c94bf61d9bbc145ad1baa7c3040fea686e64aa2ed496172e30cd97c`.
+Fast-tracked as **feature** after 0h 31m on For testers (2027-01-01T09:55:56Z → 2027-01-01T10:27:30Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1032.json`. Installed upgrade 0.3.1031 → 0.3.1032 passed: wizard-os docs/acceptance/promote-0.3.1032.md.
