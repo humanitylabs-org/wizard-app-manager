@@ -160,11 +160,16 @@ def test_agent_user_with_the_layout_writes_the_marked_block(monkeypatch, tmp_pat
     _reload(monkeypatch, tmp_path / "absent")
 
 
-def test_backup_set_is_unchanged_without_the_layout(monkeypatch, tmp_path):
-    _reload(monkeypatch, tmp_path / "absent")
+def test_backup_set_does_not_depend_on_the_layout(monkeypatch, tmp_path):
+    """Every box now leaves runtipi-cli-key out of a backup (#1842), so four users needs no list of its own."""
     from wam.backup import box
-    box = importlib.reload(box)
-    assert "runtipi-cli-key" not in box.PER_MACHINE
+    sets = []
+    for layout in (tmp_path / "absent", _users_dir(tmp_path) / "layout"):
+        _reload(monkeypatch, layout)
+        sets.append(set(importlib.reload(box).PER_MACHINE))
+    _reload(monkeypatch, tmp_path / "absent")
+    importlib.reload(box)
+    assert sets[0] == sets[1] and "runtipi-cli-key" in sets[0]
 
 
 def test_builder_bundle_keeps_its_old_error_without_the_layout(monkeypatch, tmp_path):

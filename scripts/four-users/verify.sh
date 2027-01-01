@@ -86,6 +86,32 @@ grep -q '^x-wizard-agent-user:' "$OV" && echo "PASS  HERMES_UID is wam's own mar
 w=$(docker exec -u "$PUID:$(id -g $PRIV)" $E sh -c 'cat /opt/data/config.yaml >/dev/null && t=$(mktemp /opt/data/.verify.XXXXXX) && mv "$t" /opt/data/.verify-probe && rm /opt/data/.verify-probe && echo yes' 2>&1)
 [ "$w" = yes ] && echo "PASS  wam's docker exec -u $PUID can read config.yaml and atomically replace files in the Hermes home" || { echo "FAIL  uid $PUID cannot do wam's config edit: $w"; FAIL=$((FAIL+1)); }
 
+echo; echo "== the private parent folders are the wall (Runtipi opens app data to everyone: a+rwx on every install/update/start)"
+# App data is 0777 by design, wizard-requests included, so what keeps the agents out is the apps home (0700) above it.
+closed() {  # closed <dir>: nothing for group/others, and no ACL entry for anyone but the apps account
+  local m x; m=$(stat -c %a "$1"); x=$(getfacl -cpn "$1" 2>/dev/null | grep -E '^(user|group):[0-9]+:' | grep -v "^user:$AUID:" | tr '\n' ' ')
+  if [ -z "$x" ] && getfacl -cp "$1" 2>/dev/null | grep -qx 'other::---' && getfacl -cp "$1" | grep -qx 'group::---'; then echo "PASS  $1 is closed to everyone else ($m)"
+  else echo "FAIL  $1 is open: mode $m $x"; FAIL=$((FAIL+1)); fi
+}
+closed "$AHOME"; closed "/home/$PRIV"
+ow=$(find "$RT/app-data" -perm -0002 ! -type l 2>/dev/null | wc -l); rq=$(find "$RT/app-data" -maxdepth 3 -name wizard-requests -perm -0777 | wc -l)
+echo "INFO  app-data holds $ow world-writable entries ($rq of them wizard-requests folders)"
+probe=$(find "$RT/app-data" -type f -perm -0006 2>/dev/null | head -1)
+if [ -n "$probe" ]; then
+  for u in $PRIV $CLOUD $FIXER; do
+    expect fail $u "read a 0666 app-data file by its full path"     "head -c1 '$probe'"
+    expect fail $u "write beside it (open for append)"              ": >> '$probe'"
+  done
+fi
+[ "$(stat -c %a "$(readlink -f "$RT/app-data/wizardapps/hermes-agent/data")" | tail -c 2)" = 0 ] \
+  && echo "PASS  the agent home behind the app-data link gives others nothing" || { echo "FAIL  the agent home is open to others"; FAIL=$((FAIL+1)); }
+PU=$(id -u $PRIV)
+for u in $CLOUD $FIXER $PRIV; do   # the whole disk, not only the known paths
+  who="-uid $AUID -o -uid $PU"; [ "$u" = $PRIV ] && who="-uid $AUID"
+  expect fail $u "any file of the apps/private accounts it can open" \
+    "find / \\( -path /proc -o -path /sys \\) -prune -o \\( $who \\) ! -type l \\( -readable -o -writable \\) -print 2>/dev/null | grep -m5 ."
+done
+
 echo; echo "== process and tailnet privacy (gap 6)"
 echo "INFO  /proc: $(findmnt -no OPTIONS /proc)"
 expect fail $CLOUD "sees no other user's processes (ps)"           "ps -eo user= | grep -vx $CLOUD | sort -u | grep ."

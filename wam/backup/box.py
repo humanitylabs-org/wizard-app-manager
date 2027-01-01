@@ -31,6 +31,7 @@ from .filesystem import Path
 from . import filesystem as datafs
 
 from .. import alongside, registry
+from ..agent_user import four_users_box as _four_users_box
 from ..runtipi import Runtipi, RuntipiError, read_env
 
 STORE = "wizardapps"
@@ -62,12 +63,6 @@ PER_MACHINE = {"api-token", "mcp-token", "runtipi-operator.json", "agent-runtime
                "builder", "bin", "release.json", "release-pins.json", "install-outcome.json",
                # the agent's ssh key for a terminal on this box (Wizard for Mac), authorised only here
                "agent-ssh"}
-# Four users (opt-in, only with the root-owned layout file): the private copy of this box's Runtipi CLI key
-# (runtipi_key.py) is per machine too: re-read from the runtipi container, and rewritten by the running wam API while
-# a restore is under way ("refusing to overwrite"). Other boxes capture it as before.
-from ..agent_user import four_users_box as _four_users_box   # noqa: E402
-if _four_users_box():
-    PER_MACHINE = PER_MACHINE | {"runtipi-cli-key"}
 REGENERATED = {"apps.json", "skills", "system-skills", "cache", "dev", "staged-apps"}
 ENGINE = {"restores", "backup-work", "backup-status.json", "backup.lock", "agents"}
 NEVER_CAPTURE = PER_MACHINE | REGENERATED | ENGINE
