@@ -3,8 +3,8 @@
 The stock Wizard store is generated from the App Index, so an app the owner's agent built here (`local/<id>`) or that
 the owner installed straight from their own GitHub repo or a link is never in it. Such an app moves with the box: its
 installed recipe, in the shape stock Runtipi runs (stock_recipe), is laid into this box's copy of the store folder
-(repos/wizardapps/apps/<id>), the way `agent_builds` installs one on a stock box. Its app URN stays, so its data, address,
-grants, networks and jobs stay too. Nothing leaves the box: the recipe is an untracked folder in a local clone that is
+(repos/wizardapps/apps/<id>), the way `agent_builds` installs one on a stock box. Its app URN stays, so its data,
+address, grants, networks and jobs stay too. Nothing leaves the box: the recipe is an untracked folder in a local clone that is
 only ever pulled.
 
 Everything here decides from records on the box (`.wizard-source` of the installed copy). An app is carried only when
@@ -61,7 +61,8 @@ def collision(mine: dict, theirs: dict) -> str | None:
     a, b = _repo(mine).lower(), _repo(theirs).lower()
     if a == b or (not is_local(mine) and a.split("/")[0] == b.split("/")[0]):
         return None
-    return f"this box runs its own app ({a or 'built here'}), the stock store has another one by that name ({b or 'unknown'})"
+    return (f"this box runs its own app ({a or 'built here'}), the stock store has another one by that name "
+            f"({b or 'unknown'})")
 
 
 def compiled(root: Path, app_id: str) -> tuple[dict, dict]:
