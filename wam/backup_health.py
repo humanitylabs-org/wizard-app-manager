@@ -13,6 +13,9 @@ tools/system-health.mjs: {key, label, status, value, detail}.
   runs the disk estimate `wam alongside` shows (#960) with the host Hermes counted in, and only when it fits turns
   alongside mode on (the same code as the CLI), so the next backup includes it; otherwise it says why, with numbers.
 
+  Mac encryption row (try-wizard#494): on a Mac that says whether FileVault is on and which drives hold the Wizard
+  (disk.mac_health_row); no row anywhere else.
+
 After every backup run the owner gets one Notifications message the first time the main agent is left
 out; it is forgotten once a backup includes it again, so a later lapse is told again.
 """
@@ -172,7 +175,8 @@ def main_agent_row(home: Path) -> dict | None:
 
 
 def status(home: Path, now: float | None = None) -> dict:
-    rows = [r for r in (backup_row(home, now), main_agent_row(home)) if r]
+    from . import disk
+    rows = [r for r in (backup_row(home, now), main_agent_row(home), disk.mac_health_row()) if r]
     return {"available": True, "checks": rows,
             "checkedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() if now is None else now))}
 
