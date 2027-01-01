@@ -6639,3 +6639,20 @@ Channel: on latest only.
 
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2011 (release train). `releases/stable` → 0.3.1034; `promotions/0.3.1034.json` sha256 `7c1505c975ff097aa8bb8c36a56f92ac729aee3246782f56e5764841ff269efd`.
 Fast-tracked as **feature** after 0h 30m on For testers (2027-01-01T11:22:24Z → 2027-01-01T11:52:24Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1034.json`. Installed upgrade 0.3.1033 → 0.3.1034 passed: wizard-os docs/acceptance/promote-0.3.1034.md.
+
+## 0.3.1035 provenance
+
+Canonical: wizard-os releases/0.3.1035.json (release train). SHA256: `016047510d84df4270a3236303215a1420e7822c60f0acec13eed0a529c7a1fd`.
+Latest 0.3.1034 with Wizard UX a3b8ff56 -> 9174fd02, Agent Service b9dd6d7e -> 3043bb19. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3436 Recommended fix: the iPhone's edge swipe back shows the list at once, no blank screen. Stable stays 0.3.1034 until the installed upgrade test passes.
+Channel: on latest only.
+
+## stable 0.3.1035
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2013 (release train). `releases/stable` → 0.3.1035; `promotions/0.3.1035.json` sha256 `f0808a1a6ab4486bb4a98d411291095f100331cd8f84ab016dadc03d256a4e45`.
+Fast-tracked as **fix** after 0h 30m on For testers (2027-01-01T12:20:46Z → 2027-01-01T12:50:47Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1035.json`. Installed upgrade 0.3.1034 → 0.3.1035 passed: wizard-os docs/acceptance/promote-0.3.1035.md.
+
+## 0.3.1036 provenance
+
+Canonical: wizard-os releases/0.3.1036.json (release train). SHA256: `e08a0c20e22afb80fca901be81648b2369f0ad0880f290e82e1e7033740a2021`.
+Latest 0.3.1035 with Wizard UX 9174fd02 -> f945357d, App Manager 7fc45f61 -> bb212994. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3438 Recommended fix: links to other Wizard apps open from an app's own window; humanitylabs-org/wizard-app-manager#1984 Recommended fix: Store installs and apps work when Wizard is opened at its root address (p. Stable stays 0.3.1035 until the installed upgrade test passes.
+Channel: on latest only.
