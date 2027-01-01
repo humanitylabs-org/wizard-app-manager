@@ -6490,3 +6490,8 @@ Fast-tracked as **feature** after 0h 30m on For testers (2026-12-31T23:54:27Z �
 Canonical: wizard-os releases/0.3.1020.json (release train). SHA256: `49fc718cd70a2e2a81e977dd924cc8bc44ad4a12ad89fee125013457c1ecc57f`.
 Latest 0.3.1019 with Agent Service 48399ede -> 719a70e3. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-agent-service#1076 Recommended fix: an app's voice notes are checked against who can read them right now. Stable stays 0.3.1019 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.1020
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1979 (release train). `releases/stable` → 0.3.1020; `promotions/0.3.1020.json` sha256 `3bd8f28b4473135072950b335bd661536be0b55d8901ec82630d17773e604ddd`.
+Fast-tracked as **feature** after 0h 33m on For testers (2027-01-01T00:35:26Z → 2027-01-01T01:08:40Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1020.json`. Installed upgrade 0.3.1019 → 0.3.1020 passed: wizard-os docs/acceptance/promote-0.3.1020.md.
