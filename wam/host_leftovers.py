@@ -263,7 +263,9 @@ def users(c, path: Path) -> list[str]:
 NOT_OWN = {"installs", "tools", "state", "gateway", "telemetry", "portal-recovery", "lost+found", "browser_profiles",
            "plugin-update-checks", ".clean_shutdown", ".disk_reserve", "channel_directory.json", "gateway-starts.log",
            "response_store.db", "runs_idempotency.db", "spawn-ledger.json", "cron/ticker_heartbeat",
-           "cron/ticker_last_success", f"skills/{HANDOFF_SKILL}/SKILL.md"}      # the last: WizardOS put it there
+           "cron/ticker_last_success", ".gateway-planned-stop.json", ".gateway-takeover.json", ".restart_pending.json",
+           ".restart_notify.json", ".restart_last_processed.json", ".restart_failure_counts",
+           f"skills/{HANDOFF_SKILL}/SKILL.md"}      # the last: WizardOS put it there
 REBUILT = {"__pycache__", ".git", "node_modules", "site-packages", "checkpoints", "browser-profile", "browser-profiles",
            ".venv", "venv", ".cache", ".tox", ".nox", ".pytest_cache", ".mypy_cache", ".ruff_cache"}   # anywhere
 # Step 4 of the switch (`wizard unlink`) writes the old home's settings back, after the copy.
@@ -498,6 +500,10 @@ def _advance(c, rt, st: dict, now: float) -> None:
             raise Stays(f"something was added to it after the switch: {new}")
         h["only_here"] = added_since(Path(h["path"]), move["copied_at"], UNLINK_WRITES)
         _set_aside(c, st, now)
+    elif h.get("only_here") and not h.get("delete_ok"):
+        h["only_here"] = added_since(Path(h["aside"]), move["copied_at"], UNLINK_WRITES)
+        if not h["only_here"]:      # he was told it stays: the days start when he hears that it goes after all
+            h["delete_after"] = None
     if not h.get("delete_after"):
         _tell(c, st, now)
     if not h.get("delete_after") or now < h["delete_after"]:
