@@ -1,0 +1,16 @@
+{
+  "version": "0.3.1024",
+  "latest_since": "2027-01-01T03:38:30Z",
+  "promoted_at": "2027-01-01T04:19:00Z",
+  "upgrade_test": {
+    "from": "0.3.1023",
+    "to": "0.3.1024",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.1024.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-app-manager#1958 Recommended fix: the old Hermes stays while a service calls its command, and --keep outliv). Installed upgrade 0.3.1023 -> 0.3.1024 passed on a disposable KVM guest (public os.sh): 336 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#3419 [feature] Chats: the download arrow fetches the original file and never claims an unconfir; wizard-app-manager#1958 [fix] Recommended fix: the old Hermes stays while a service calls its command, and --k; wizard-app-manager#1959 [maintenance] Maintenance: mirror WizardOS stable 0.3.1022 (release train, feature); wizard-app-manager#1960 [maintenance] Maintenance: mirror WizardOS 0.3.1023 onto latest (release train); wizard-app-manager#1962 [maintenance] Maintenance: mirror WizardOS stable 0.3.1023 (release train, feature). Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
