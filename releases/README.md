@@ -6595,3 +6595,9 @@ Fast-tracked as **feature** after 0h 34m on For testers (2027-01-01T07:31:39Z â†
 Canonical: wizard-os releases/0.3.1030.json (release train). SHA256: `b88b967af3f272955ae74d01a7b51df4af68005d60904b066297b0ac273dad79`.
 Latest 0.3.1029 with Wizard UX 05f5aa00 -> c5b8b3ee, Agent Service 698f3970 -> 5b17b389, App Manager bfa4bd0a -> 4af24b10. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-agent-service#1080 Recommended fix: box_logs keeps progress lines and survives one unreadable container; humanitylabs-org/wizard-app-manager#1970 Recommended fix: an external drive job tells every ending and waits for a late partition. Stable stays 0.3.1029 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.1031 provenance
+
+Canonical: wizard-os releases/0.3.1031.json (release train). SHA256: `f10826a523c68c76b5a027e23b4b8a261f61bd7d25f30288469085e2908b1cfe`.
+Latest 0.3.1030 with Wizard UX c5b8b3ee -> 0a0ccd1d, Agent Service 5b17b389 -> 8950edfd. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3427 Recommended fix: a message held while WizardOS updates says it waits for the update, not "; humanitylabs-org/wizard-agent-service#1080 Recommended fix: box_logs keeps progress lines and survives one unreadable container; humanitylabs-org/wizard-app-manager#1970 Recommended fix: an external drive job tells every ending and waits for a late partition. Stable stays 0.3.1029 until the installed upgrade test passes.
+Channel: on latest only.
