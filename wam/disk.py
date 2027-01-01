@@ -360,16 +360,17 @@ def disks() -> list[dict]:
     return found
 
 
-# `value` stays two or three words: on a phone it shares one line with the label. How a disk unlocks goes in `detail`.
+# `value` stays two or three words: on a phone it shares one line with the label. The drive's full name (a phone may cut
+# the label) and how it unlocks go in `detail`.
 def _data_row(d: dict, vps: bool) -> dict:
     row = {"key": f"disk-encryption-{d['id']}", "label": f"Data drive {d['name']}"}
     if d["encrypted"] is True:
         how = {"chip": "Unlocks with this box's security chip.", "key-file": "Unlocks with a key file on the system disk.",
                "passphrase": "Asks for a passphrase."}.get(d["unlock"], "")
-        return {**row, "status": "ok", "value": "encrypted", "detail": how}
+        return {**row, "status": "ok", "value": "encrypted", "detail": f"{d['name']}. {how}".strip()}
     if vps:
-        return {**row, "status": "ok", "value": "not encrypted by Wizard", "detail": LINES["vps"][0] + "."}
-    return {**row, "status": "warn", "value": "partly encrypted" if d["encrypted"] else "not encrypted", "detail": TAKEN}
+        return {**row, "status": "ok", "value": "not encrypted by Wizard", "detail": f"{d['name']}. {LINES['vps'][0]}."}
+    return {**row, "status": "warn", "value": "partly encrypted" if d["encrypted"] else "not encrypted", "detail": f"{d['name']}. {TAKEN}"}
 
 
 def _system_row(res: dict, system: list[dict]) -> dict | None:

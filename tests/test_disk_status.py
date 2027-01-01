@@ -366,7 +366,7 @@ def test_an_encrypted_box_and_its_data_drives(box, health):
     assert short == [("System disk", "ok", "encrypted"), ("Data drive Samsung T7", "ok", "encrypted"),
                      ("Data drive WDC", "warn", "not encrypted")]
     assert [r["detail"].rstrip(".") for r in full[:2]] == ["Disk encrypted, unlocks with this box's security chip",
-                                                           "Unlocks with a key file on the system disk"]
+                                                           "Samsung T7. Unlocks with a key file on the system disk"]
     assert len({r["key"] for r in full}) == 3
 
 
@@ -376,7 +376,7 @@ def test_an_encrypted_box_and_its_data_drives(box, health):
 def test_how_a_data_drive_unlocks(box, health, line, how):
     drive = _disk("sda", _part("sda1", "crypto_LUKS", uuid="u-2", children=PHOTOS))
     short, full = health(ROOT_PLAIN, drive, crypttab=line)
-    assert short[1] == ("Data drive sda", "ok", "encrypted") and full[1]["detail"] == how
+    assert short[1] == ("Data drive sda", "ok", "encrypted") and full[1]["detail"] == f"sda. {how}".strip()
 
 
 def test_plain_swap_beside_an_encrypted_root_is_only_partly(box, health):
