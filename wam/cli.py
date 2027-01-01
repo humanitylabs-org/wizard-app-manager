@@ -3404,6 +3404,8 @@ class StoreHandler(BaseHTTPRequestHandler):
             return self._app_updates(method)
         if app_id == APP_CHECKS_PATH:   # Settings → Schedules: the owner door for app checks (app_checks.py)
             return self._app_checks(method)
+        if app_id == EXTERNAL_DRIVE_PATH:   # the chat's external drive card (external_drive.py)
+            return self._external_drive(method)
         if app_id == BACKUP_HEALTH_PATH:   # Home → Resources → Health: backup rows (wizard-ux#1743)
             return self._backup_health(method)
         if app_id == DISK_PATH:   # Settings → Network & security: one plain disk encryption line (disk.py)
@@ -3834,6 +3836,21 @@ class StoreHandler(BaseHTTPRequestHandler):
             return self._json(400, {"error": "invalid body size"})
         return self._json(*app_checks.forward(self.cfg, self.rfile.read(size)))
 
+    def _external_drive(self, method: str) -> None:
+        """Set up a USB drive and copy photos to it (wizard-os#1949). _go checks only the login on a GET, so the box's own
+        programs are refused here; a POST passed the full owner check."""
+        from . import external_drive as ed, store_install as si
+        if method == "GET":
+            if si.from_box(self.headers, si.own_ips()):
+                return self._json(403, {"error": si.FROM_BOX})
+            return self._json(*ed.handle(self.cfg, method, parse_qs(urlparse(self.path).query), None))
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(size)) if 0 < size <= 1024 else None
+        except ValueError:
+            body = None
+        return self._json(*ed.handle(self.cfg, method, {}, body))
+
     def _backup_health(self, method: str) -> None:
         """Home > Resources > Health rows from this box's own backup (wizard-ux#1743). GET: backup_health.status() ({available, checks: [rows]}). POST
         {"action": "include-main-agent"}: Include it (disk estimate first, then `wam alongside`); 200 either way, with
@@ -3937,6 +3954,7 @@ UPDATES_PATH = "_updates"
 APP_UPDATES_PATH = "_app-updates"
 BACKUP_HEALTH_PATH = "_backup-health"
 APP_CHECKS_PATH = "_app-checks"
+EXTERNAL_DRIVE_PATH = "_external-drive"
 FEATURE_SWITCHES_PATH = "_feature-switches"
 WITHDRAWN_SWITCHES_PATH = "_withdrawn-switches"
 SWITCH_FEEDBACK_PATH = "_switch-feedback"
@@ -5085,6 +5103,8 @@ def main(argv: list[str] | None = None) -> int:
             owner_clock.start_watch(c)
             from . import disk_space   # WAM#1887: clear caches and warn the owner before the disk fills (switch)
             disk_space.start_watch(c)
+            from . import external_drive   # wizard-os#1949: an external drive for the photos (switch)
+            external_drive.start_watch(c)
             srv = ThreadingHTTPServer((c.bind, c.port), Handler)
             print(f"wizard-app-manager API on http://{c.bind}:{c.port} (index {c.index})", flush=True)
             srv.serve_forever()
