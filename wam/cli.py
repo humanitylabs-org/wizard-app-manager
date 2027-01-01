@@ -1517,6 +1517,8 @@ def standard_dashboard(c: Config, rt: Runtipi, only: str | None = None) -> dict 
         env = hd.settings(c.runtipi_root, STORE, app_id)
         if only not in (None, app_id) or any(env.get(v) and env[v].rstrip("/") != hd.STANDARD_URL for v in url_vars):
             continue      # the owner sends it to another dashboard
+        if hd.own_login(c.runtipi_root, STORE, app_id) not in (None, password):
+            continue      # the owner gave it a login himself
         urn = f"{app_id}:{STORE}"
         try:
             app = (rt.app(urn) or {}).get("app") or {}
