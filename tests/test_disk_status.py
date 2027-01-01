@@ -385,6 +385,28 @@ def test_plain_swap_beside_an_encrypted_root_is_only_partly(box, health):
     assert health(half)[0] == [("System disk", "warn", "partly encrypted")]
 
 
+def test_an_encrypted_home_beside_a_plain_root_is_only_partly(box, health):
+    half = _disk("nvme0n1", _part("p1", "ext4", ["/"]), _part("p2", "crypto_LUKS", uuid="u-3", children=[
+        _part("home", "ext4", ["/home"], type="crypt")]))
+    assert health(half)[0] == [("System disk", "warn", "partly encrypted")]
+
+
+def test_swap_on_a_random_key_counts_as_encrypted(box, health):
+    box.fake["luks"] = True; box.chip_present(); box.secure_boot(); box.sealed()
+    swap = _part("nvme0n1p4", None, children=[_part("swap_crypt", "swap", ["[SWAP]"], type="crypt")])
+    short, full = health({**ROOT_LUKS, "children": [swap, *ROOT_LUKS["children"]]},
+                         crypttab="swap_crypt /dev/nvme0n1p4 /dev/urandom swap\n")
+    assert short == [("System disk", "ok", "encrypted")] and "security chip" in full[0]["detail"]
+
+
+@pytest.mark.parametrize("fields,how", [("none luks,tpm2-device=auto", "unlocks with this box's security chip"),
+                                        ("/etc/k luks", "unlocks with a key file"), ("none luks", "asks for a passphrase")])
+def test_a_box_encrypted_by_its_owner_says_how_it_unlocks(box, health, fields, how):
+    box.info.unlink(); box.fake["luks"] = True; box.chip_present()      # not our installer: nothing on record
+    short, full = health(ROOT_LUKS, crypttab=f"nvme0n1p3_crypt UUID=u-1 {fields}\n")
+    assert short == [("System disk", "ok", "encrypted")] and how in full[0]["detail"]
+
+
 def test_a_stick_plugged_in_for_a_moment_is_not_the_boxs(box, health):
     stick = _disk("sdc", _part("sdc1", "exfat", ["/run/wizard-os/external-drive"]))
     desk = _disk("sdd", _part("sdd1", "vfat", ["/media/me/STICK"]))
