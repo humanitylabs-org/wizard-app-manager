@@ -916,7 +916,8 @@ def store_refusal(c, app_id: str, force: bool = False) -> str | None:
                 f"Choose it anyway only if you really want to go back to {low[0]}.")
     to, to_name = _recipe_version(Path(c.runtipi_root) / "repos" / cli.STORE / "apps" / app_id)
     rec = failed_recently(c.home, app_id, to)
-    if not rec or rec.get("download"):   # wizard-messenger#509: a dropped download says nothing about the version
+    # wizard-messenger#509: a dropped download says nothing about the version, also after a day of them (#2018)
+    if not rec or rec.get("download") or rec.get("download_gave_up"):
         return None
     name = display_name(c.runtipi_root, cli.STORE, app_id)
     when = time.strftime("%d %b %H:%M UTC", time.gmtime(float(rec.get("at") or 0)))
@@ -929,7 +930,7 @@ def download_record(prev: dict | None, to: int, problem: str, now: float | None 
     """wizard-messenger#509: the `failed` record for an update whose images could not be downloaded (the box's
     connection dropped; nothing changed). `download: True` lets the next hourly run try again and keeps it out of the
     team's bug reports; `since` is when this version's downloads started failing. None once they have kept failing
-    for DOWNLOAD_GIVE_UP_SECONDS: then it is recorded and reported as a normal failure."""
+    for DOWNLOAD_GIVE_UP_SECONDS: then it is recorded (failed_record) and reported as a normal failure."""
     now = time.time() if now is None else now
     since = prev.get("since") if prev and prev.get("to") == to and prev.get("download") else None
     since = int(since) if isinstance(since, (int, float)) and since <= now else int(now)
@@ -938,13 +939,20 @@ def download_record(prev: dict | None, to: int, problem: str, now: float | None 
     return {"to": to, "at": int(now), "reason": problem[:300], "download": True, "since": since}
 
 
+def failed_record(to: int, problem: str, download: bool = False) -> dict:
+    """The `failed` record that holds a version back. `download`: its downloads kept failing for a day, so the hourly
+    run waits like for any failure, but `download_gave_up` lets the owner's own Store tap try again (#2018)."""
+    return {"to": to, "at": int(time.time()), "reason": problem[:300],
+            **({"download_gave_up": True} if download else {})}
+
+
 def _record_failed(home: Path | None, app_id: str, to: int | None, problem: str, download: bool = False) -> None:
     """Never raises: a state file that can't be written must not stop the rollback or the report."""
     if to is None:
         return
     try:
         rec = download_record(_failed(home).get(app_id), to, problem) if download else None
-        _write_failed(home, {}, {app_id: rec or {"to": to, "at": int(time.time()), "reason": problem[:300]}})
+        _write_failed(home, {}, {app_id: rec or failed_record(to, problem, download)})
     except OSError as e:
         print(f"WARNING: {app_id}: failed version not recorded: {e}", file=sys.stderr)
 
@@ -1603,13 +1611,13 @@ def _apply_locked(c, h: Path, only: list[str] | None, *, dry_run: bool, notify: 
                          **({"left_stopped": True} if before["status"] == "stopped" else {}),
                          **({"started_again": True} if up != r["status"] else {})})
             continue
-        fails[r["id"]] = {"to": r["to"], "at": int(time.time()), "reason": problem[:300]}
         try:
             unchanged = int(res.get("version") or 0) == r["from"] and res.get("status") == before["status"]
         except (TypeError, ValueError):
             unchanged = False
-        dropped = download_record(fails_read.get(r["id"]), r["to"], problem) \
-            if unchanged and res.get("download_dropped") else None
+        download = unchanged and bool(res.get("download_dropped"))
+        fails[r["id"]] = failed_record(r["to"], problem, download)
+        dropped = download_record(fails_read.get(r["id"]), r["to"], problem) if download else None
         if dropped:   # wizard-messenger#509: the box's connection dropped mid-download; the next hourly run tries again
             fails[r["id"]] = dropped
             retrying.append({**r, "reason": problem})
