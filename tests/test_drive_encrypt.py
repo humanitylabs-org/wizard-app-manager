@@ -1,4 +1,4 @@
-"""`sudo wam disk drive` (wam/drive_encrypt.py, wam/drive_worker.py): the owner's yes, the order of the steps, what is left
+"""`wam disk drive` (wam/drive_encrypt.py, wam/drive_worker.py): the owner's yes, the order of the steps, what is left
 behind when one fails, and how the encryption goes on after a restart. No test runs a command on a drive: `run` is a
 stand-in. Real drives: docs/DRIVE_ENCRYPTION.md, "Tried"."""
 import json
@@ -141,6 +141,14 @@ def test_a_program_cannot_say_yes(photos, monkeypatch):
     with pytest.raises(SystemExit, match="in a terminal"):
         de.main(["encrypt", photos.spot])
     assert not photos.log
+
+
+def test_the_owner_needs_no_sudo_of_his_own(photos, monkeypatch):
+    monkeypatch.setattr(de.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(de.subprocess, "run", lambda argv, **kw: photos.log.append(tuple(argv)) or SimpleNamespace(returncode=7))
+    assert de.main(["encrypt", photos.spot]) == 7
+    call, = photos.log
+    assert call[0] == "sudo" and call[-5:] == ("wam", "disk", "drive", "encrypt", photos.spot)
 
 
 @pytest.mark.parametrize("step,why", [("e2fsck", "bad blocks"), ("resize2fs", "no room"), ("docker stop", "no docker")])

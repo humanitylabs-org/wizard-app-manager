@@ -4712,7 +4712,7 @@ def main(argv: list[str] | None = None) -> int:
                     help="remount Hermes's session files in the Agent Service if Hermes replaced them (the timer)")
     dk = sub.add_parser("disk", help="disk encryption: status (read-only: encrypted, sealed to the security chip, "
                                      "recovery key); reseal (sudo, at the box, after a deliberate firmware or Secure "
-                                     "Boot change). drive (sudo, in a terminal: encrypt a data drive, or set up a new "
+                                     "Boot change). drive (in a terminal: encrypt a data drive, or set up a new "
                                      "one). wizard-os spec/DISK_ENCRYPTION.md. space: how full the "
                                      "disk is and what uses it")
     dk.add_argument("action", choices=("status", "space")); dk.add_argument("--json", action="store_true")

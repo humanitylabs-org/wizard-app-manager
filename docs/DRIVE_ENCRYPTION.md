@@ -3,15 +3,15 @@
 For a drive the owner keeps data on next to the system disk, such as a USB drive with his photo library. The system disk
 itself is the install disk's job (wizard-os `spec/DISK_ENCRYPTION.md`) and is never touched here.
 
-    sudo wam disk drive                              which data drives there are, and what can be done with each
-    sudo wam disk drive encrypt /mnt/photos          encrypt an ext4 drive in place; its files stay
-    sudo wam disk drive setup /dev/sdb /mnt/photos   erase a drive and set it up encrypted
+    wam disk drive                              which data drives there are, and what can be done with each
+    wam disk drive encrypt /mnt/photos          encrypt an ext4 drive in place; its files stay
+    wam disk drive setup /dev/sdb /mnt/photos   erase a drive and set it up encrypted
 
 Home > Resources > Health names an unencrypted data drive and points here. Nothing encrypts a drive by itself.
 
 ## The owner's yes
 
-Both commands need root and a terminal, say what will happen and to which drive, and go on only after the owner typed the
+Both commands need a terminal (they ask for root through sudo themselves), say what will happen and to which drive, and go on only after the owner typed the
 word (`encrypt` or `erase`). Then the recovery key is shown once, and he types back its first 8 letters. Nothing has changed
 up to that point. No option skips this. The key is not printed anywhere else, logged, or passed to a command.
 

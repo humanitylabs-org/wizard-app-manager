@@ -1,8 +1,8 @@
-"""`sudo wam disk drive ...`: encrypt an owner's data drive (wizard-os#2018, docs/DRIVE_ENCRYPTION.md).
+"""`wam disk drive ...`: encrypt an owner's data drive (wizard-os#2018, docs/DRIVE_ENCRYPTION.md).
 
-    sudo wam disk drive                          the data drives of this box, and what can be done with each
-    sudo wam disk drive encrypt <drive>          encrypt a drive in place: its files stay, and stay usable meanwhile
-    sudo wam disk drive setup <drive> <folder>   erase a drive and set it up encrypted
+    wam disk drive                          the data drives of this box, and what can be done with each
+    wam disk drive encrypt <drive>          encrypt a drive in place: its files stay, and stay usable meanwhile
+    wam disk drive setup <drive> <folder>   erase a drive and set it up encrypted
 
 Both end the same way: LUKS2 (aes-xts, 512-bit key), a key file only root can read on the system disk, a `nofail`
 line in /etc/crypttab and /etc/fstab, and a recovery key that is shown once. Nothing is changed before the owner has read what
@@ -116,7 +116,7 @@ def find(asked: str, whole: bool) -> tuple[dict, dict]:
                     raise Refused(f"this sets up a whole drive: name {disk['path']}, not a part of it")
                 return disk, n
     raise Refused(f"{asked} is not a data drive of this box. The disk WizardOS runs from is never changed. "
-                  "`sudo wam disk drive` lists the drives")
+                  "`wam disk drive` lists the drives")
 
 
 def volumes(disk: dict) -> list[dict]:
@@ -135,12 +135,12 @@ def show() -> int:
             elif v["type"] == "crypt" or v["fstype"] == "swap":
                 continue
             elif v["fstype"] in EXT:
-                line = f"not encrypted. Encrypt it and keep its files: sudo wam disk drive encrypt {v['path']}"
+                line = f"not encrypted. Encrypt it and keep its files: wam disk drive encrypt {v['path']}"
             else:
                 line = "not encrypted, and can't be encrypted with its files on it"
             say(f"  {v['path']} ({v['fstype']}{', at ' + ', '.join(_spots(v)) if _spots(v) else ''}): {line}")
         if not any(_mounts(n) for n in _flat(disk)):
-            say(f"  Erase it and set it up encrypted: sudo wam disk drive setup {disk['path']} /mnt/<name>")
+            say(f"  Erase it and set it up encrypted: wam disk drive setup {disk['path']} /mnt/<name>")
     return 0
 
 
@@ -173,9 +173,13 @@ def terminal() -> bool:
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 
+def as_root(argv: list[str]) -> int:
+    """The same command under sudo. `sudo wam` itself finds nothing: wam lives in the owner's ~/.local/bin."""
+    return subprocess.run(["sudo", "env", f"PYTHONPATH={Path(__file__).resolve().parent.parent}", sys.executable, "-m",
+                           "wam", "disk", "drive", *argv]).returncode
+
+
 def need_terminal() -> None:
-    if os.geteuid() != 0:
-        raise Refused("needs root: run it with sudo")
     if not terminal():
         raise Refused("run this yourself in a terminal: it asks you before it changes a drive and shows the recovery key once")
 
@@ -294,10 +298,10 @@ def encrypt(asked: str, spot: str = "") -> int:
         raise Refused("this drive is already encrypted")
     if volume["fstype"] not in EXT:
         raise Refused(f"only ext4 drives can be encrypted with their files on them, and this one is {volume['fstype'] or 'empty'}. "
-                      f"Copy its files somewhere else and use `sudo wam disk drive setup {disk['path']} /mnt/<name>`")
+                      f"Copy its files somewhere else and use `wam disk drive setup {disk['path']} /mnt/<name>`")
     spots = _spots(volume) or ([os.path.realpath(spot)] if spot else [])
     if not spots:
-        raise Refused(f"say where this drive belongs: sudo wam disk drive encrypt {volume['path']} /mnt/<name>")
+        raise Refused(f"say where this drive belongs: wam disk drive encrypt {volume['path']} /mnt/<name>")
     known = [_unescape(f[1]) for f in map(_fields, _lines(FSTAB)) if len(f) > 2]
     if other := [s for s in spots[1:] if s not in known]:
         raise Refused(f"this drive is also mounted at {other[0]}, which /etc/fstab doesn't know. Unmount that first")
@@ -446,11 +450,12 @@ def setup(asked: str, spot: str) -> int:
 
 
 def main(argv: list[str]) -> int:
+    if argv:
+        need_terminal()
+    if os.geteuid() != 0:
+        return as_root(argv)
     if not argv:
-        if os.geteuid() != 0:
-            raise Refused("needs root: run it with sudo")
         return show()
-    need_terminal()
     try:
         if argv[0] == "encrypt" and len(argv) in (2, 3):
             return encrypt(*argv[1:])
