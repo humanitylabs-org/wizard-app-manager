@@ -1,0 +1,16 @@
+{
+  "version": "0.3.1022",
+  "latest_since": "2027-01-01T02:07:17Z",
+  "promoted_at": "2027-01-01T02:37:41Z",
+  "upgrade_test": {
+    "from": "0.3.1021",
+    "to": "0.3.1022",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.1022.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (none: forced proof run). Installed upgrade 0.3.1021 -> 0.3.1022 passed on a disposable KVM guest (public os.sh): 244 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#3406 [feature] Strong suggestion: reply to one linked task without leaving the chat (switch wiz; wizard-ux#3411 [feature] Strong suggestion: background chats stay in Inbox or Sent (switch wizard/backgro; wizard-ux#3413 [feature] Strong suggestion: Projects on the desktop: right-click a chat in Threads for it; wizard-ux#3414 [maintenance] Maintenance: the agent's manual fits its size limit again; wizard-agent-service#1072 [maintenance] Maintenance: agent parity entry for replying to one linked task. Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
