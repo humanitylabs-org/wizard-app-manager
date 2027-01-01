@@ -1,0 +1,206 @@
+{
+  "version": "0.3.1046",
+  "name": "WizardOS 0.3.1046 \u2014 0.3.1045 with Wizard UX 9d094ab3 -> cfe4ff01, App Manager c305869c -> c1b4cd2f (fixes)",
+  "date": "2027-01-01",
+  "about": "Latest 0.3.1045 with Wizard UX 9d094ab3 -> cfe4ff01, App Manager c305869c -> c1b4cd2f. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-app-manager#2001 Recommended fix: encrypt data drives after the owner's yes, and show every disk's encrypti; humanitylabs-org/wizard-app-manager#2010 Recommended fix: A failed Store install cleans up also when Runtipi is too busy to answer. Stable stays 0.3.1045 until the installed upgrade test passes.",
+  "install": {
+    "command": "curl -fsSL aiwizards.com/os.sh | bash",
+    "agent": {
+      "start": "curl -fsSL https://aiwizards.com/os.sh | bash -s start",
+      "status": "curl -fsSL https://aiwizards.com/os.sh | bash -s status",
+      "check": "curl -fsSL https://aiwizards.com/os.sh | WIZARD_CHECK=1 bash"
+    },
+    "modes": {
+      "fresh": "blank Ubuntu/Debian box: Runtipi + App Manager + the default app in every spot (including hermes-agent)",
+      "alongside": "box that already runs Hermes (run as its owner): App Manager + apps + the Wizard shell pointed at that Hermes; `wizard link` connects it, `wizard unlink` reverses it byte for byte"
+    },
+    "note": "Fresh and alongside installs both take every default app at the source commit pinned below, and the Wizard UX and Agent Service images at the digests above; the installer reads back what runs (a default app on another source commit fails; index versions are informational and reported as drift). No catalog release is changed by this snapshot."
+  },
+  "components": {
+    "wizard-app-manager": {
+      "repo": "humanitylabs-org/wizard-app-manager",
+      "commit": "c1b4cd2faaec123218a8beef2171dc87f5109dbd",
+      "branch": "main",
+      "note": "Official main at c1b4cd2f (release train): carries humanitylabs-org/wizard-app-manager#2001 Recommended fix: encrypt data drives after the owner's yes, and show every disk's encrypti; humanitylabs-org/wizard-app-manager#2010 Recommended fix: A failed Store install cleans up also when Runtipi is too busy to answer"
+    },
+    "wizard-troubleshooter": {
+      "repo": "humanitylabs-org/wizard-troubleshooter",
+      "commit": "1f2c92b9349196444fc215021825f8c635ee72d4",
+      "branch": "main",
+      "note": "Host tooling, no image: installed by `wam troubleshooter` from exactly this commit. Official main at 1f2c92b9 (release train): carries humanitylabs-org/wizard-troubleshooter#80 Recommended fix: crash alerts forget the old crash loop after a recovery (app-crash-alerts"
+    },
+    "wizard-agent-service": {
+      "repo": "humanitylabs-org/wizard-agent-service",
+      "commit": "3043bb193539316ccf6798a836d90ea9a6d8c17b",
+      "branch": "main",
+      "note": "Official main at 3043bb19 (release train)"
+    },
+    "wizard-ux": {
+      "repo": "humanitylabs-org/wizard-ux",
+      "commit": "cfe4ff011de7c1eb61affd1c0b50d95e3290c08b",
+      "branch": "main",
+      "note": "Official main at cfe4ff01 (release train)"
+    },
+    "wizard-setup": {
+      "repo": "humanitylabs-org/wizard-setup",
+      "commit": "87880cfbccaa507809b6aaa7710610113fb21675",
+      "branch": "main",
+      "note": "Host tooling, no image: installed by `wam setup-page` from exactly this commit. Official main at 87880cfb (release train)"
+    }
+  },
+  "images": {
+    "wizard-app-manager": {
+      "ref": "ghcr.io/humanitylabs-org/wizard-app-manager:v4.12.0-wizard.3180-1cf85fc6",
+      "digest": "sha256:4ef1c4aa3b0faa355ff0960c5d3bb8c8471fd6d40530bac8e70ab3a9205ccb9a",
+      "built_from": "wizard-app-manager",
+      "architectures": [
+        "amd64",
+        "arm64"
+      ],
+      "ci_run": "https://github.com/humanitylabs-org/wizard-app-manager/actions/runs/53017913291",
+      "source_commit": "1cf85fc6ad39af6086733c913b47381b0b94dcd3",
+      "image_inputs": [
+        "packages/**",
+        "Dockerfile",
+        ".dockerignore",
+        "package.json",
+        "bun.lock",
+        "turbo.json",
+        "wam/hermes-lock.json",
+        "releases/hermes-lock.json",
+        ".github/workflows/image.yml"
+      ]
+    },
+    "wizard-ux": {
+      "ref": "ghcr.io/humanitylabs-org/wizard-ux:sha-cfe4ff011de7c1eb61affd1c0b50d95e3290c08b",
+      "digest": "sha256:cdef199944c71220a75c3de60325d1e3bed952475378c40a8a7c8b7ed4cc0d58",
+      "built_from": "wizard-ux",
+      "architectures": [
+        "amd64",
+        "arm64"
+      ],
+      "ci_run": "https://github.com/humanitylabs-org/wizard-ux/actions/runs/53200663455"
+    },
+    "wizard-agent-service": {
+      "ref": "ghcr.io/humanitylabs-org/wizard-agent-service:sha-3043bb193539316ccf6798a836d90ea9a6d8c17b",
+      "digest": "sha256:f9d54fe8d579ed401f2272b201a24c4c08ea7e5dd802f62c1cdef8ccf7950b72",
+      "built_from": "wizard-agent-service",
+      "architectures": [
+        "amd64",
+        "arm64"
+      ],
+      "ci_run": "https://github.com/humanitylabs-org/wizard-agent-service/actions/runs/53136895514"
+    }
+  },
+  "default_apps": {
+    "shell": {
+      "app": "wizard-ux",
+      "repo": "humanitylabs-org/wizard-ux",
+      "index_version": "0.3.0-candidate.20261012",
+      "commit": "cfe4ff011de7c1eb61affd1c0b50d95e3290c08b",
+      "note": "Alongside installs use the immutable official image above; index drift is informational."
+    },
+    "agent-service": {
+      "app": "wizard-agent-service",
+      "repo": "humanitylabs-org/wizard-agent-service",
+      "index_version": "0.3.0-candidate.20261012",
+      "commit": "3043bb193539316ccf6798a836d90ea9a6d8c17b"
+    },
+    "agent": {
+      "app": "hermes-agent",
+      "repo": "oscarhenrycollins/hermes-agent",
+      "index_version": "0.23.6-wizard3",
+      "alongside": "external: host Hermes",
+      "commit": "43783c72910ae66ba9b1e25577ac851d0b85fc1f"
+    },
+    "ai-connection": {
+      "app": "wizard-chatgpt",
+      "repo": "humanitylabs-org/chatgpt-connection",
+      "index_version": "0.2.29",
+      "commit": "443c163f6712bb33b4d0bef6a8d097eac1594479",
+      "note": "humanitylabs-org/chatgpt-connection 0.2.29, the newest release in the App Index at this cut (followed, wizard-os#1987)."
+    },
+    "claude-subscription": {
+      "app": "wizard-claude",
+      "repo": "humanitylabs-org/claude-connection",
+      "index_version": "0.2.34",
+      "commit": "dd29508146317413c41df0788c5b5cef539fbfa0",
+      "note": "humanitylabs-org/claude-connection 0.2.34, the newest release in the App Index at this cut (followed, wizard-os#1987)."
+    },
+    "files": {
+      "app": "files",
+      "repo": "humanitylabs-org/files",
+      "index_version": "2.63.23-wizard3",
+      "commit": "623c69118b209452d6f1c82b6392980222004a45",
+      "note": "oscarhenrycollins/files main 623c6911 (merge of #2): requests through Tailscale Serve reach File Browser only as exactly one Tailscale-User-Login, the box owner's when WIZARD_OWNER_LOGINS is set (written at install, and on update by App Manager #408). Images unchanged from 8a4dd8ac."
+    },
+    "transcription": {
+      "app": "transcriber",
+      "repo": "humanitylabs-org/transcriber",
+      "index_version": "0.9.0-rc.3.cpu",
+      "commit": "b8d1170a3f97e1d6eed8abc874bdebdf7e9f21dc"
+    },
+    "browser": {
+      "app": "browser",
+      "repo": "humanitylabs-org/browser",
+      "index_version": "155.0.8059.46",
+      "commit": "3a347778eee247833b0519a324475707ccb369c6",
+      "replaces": [
+        "oscarhenrycollins/browser"
+      ],
+      "note": "humanitylabs-org/browser main 3a347778: owner sign-in handoff (/consumer/v1/handoff) and internal_port 9222, so apps' grants files carry the Browser address (Refs humanitylabs-org/wizard-social#11). Replaces the old store Browser oscarhenrycollins/browser 155.0.8059.40 (wizard-os#1819)."
+    },
+    "secrets": {
+      "app": "secret-drop",
+      "repo": "humanitylabs-org/secret-drop",
+      "index_version": "0.1.2",
+      "commit": "3f8ef1104875074a1283a270009d840b7d1c6bcc",
+      "note": "humanitylabs-org/secret-drop 0.1.2, update from the old pin tried on a box (wizard-os#2010)."
+    },
+    "notifications": {
+      "app": "notifications",
+      "repo": "humanitylabs-org/notifications",
+      "index_version": "2.29.0-wizard44",
+      "commit": "16b1a19bde5cd01f81fe517c17bb6409abaf2131",
+      "note": "humanitylabs-org/notifications 2.29.0-wizard44, update from the old pin tried on a box (wizard-os#2010)."
+    },
+    "voice": {
+      "app": "wizard-voice-service",
+      "repo": "humanitylabs-org/wizard-voice-service",
+      "index_version": "0.2.2-rc1.app17",
+      "commit": "54e9881fb5541c75bc64c64a299aa1c5695b2971",
+      "note": "humanitylabs-org/wizard-voice-service 0.2.2-rc1.app17, update from the old pin tried on a box (wizard-os#2010)."
+    },
+    "connection-router": {
+      "app": "wizard-connection-router",
+      "repo": "humanitylabs-org/wizard-connection-router",
+      "index_version": "0.1.4",
+      "commit": "f46a867207deb6e3a465bf86241dd3fe76a6ce5f"
+    },
+    "agent-history": null
+  },
+  "hermes": {
+    "tag": "v0.23.6",
+    "commit": "a6d60eda2aa6d0bf59189a79647ca8e35600a141",
+    "image": {
+      "ref": "docker.io/nousresearch/hermes-agent:v0.23.6",
+      "digest": "sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b",
+      "commit": "a6d60eda2aa6d0bf59189a79647ca8e35600a141"
+    },
+    "test_record": "docs/acceptance/hermes-v0.23.6.md",
+    "rollback": {
+      "tag": "v0.23.3",
+      "commit": "caafe5389ae585ef77387a962aee05b1bcf17029",
+      "image": {
+        "ref": "docker.io/nousresearch/hermes-agent:v0.23.3",
+        "digest": "sha256:3e9fe4c6ef36490f43aa0d0d80f9df64e9c92a576eee3042f1a97c8813c05355"
+      }
+    }
+  },
+  "stock_runtipi": {
+    "channels": [
+      "latest"
+    ]
+  },
+  "notes": "Latest. Exactly 0.3.1045 except Wizard UX 9d094ab3 -> cfe4ff01, App Manager c305869c -> c1b4cd2f."
+}
