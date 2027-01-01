@@ -11,7 +11,9 @@ Sources, all public:
   lsblk / findmnt                    whether the volume holding Wizard data sits on a LUKS (crypt) device
   /sys/class/tpm, /sys/firmware      the chip, its current PCR 7, Secure Boot and the Secure Boot variables
   cryptsetup luksDump (root only)    which key slots and tokens exist (metadata, never keys)
-  fdesetup status (macOS) or the Mac host's /run/wizard-host/disk.json (a Wizard guest on a Mac)
+  fdesetup status (macOS) or the Mac host's /run/wizard-host/disk.json (a Wizard guest on a Mac; try-wizard
+                                     next/mac/ENCRYPTION.md): {"filevault": "on"|"off"|"unknown", "volumes": [{"name",
+                                     "holds": ["wizard", "files"], "startup": bool, "encrypted": bool|null}]}
 """
 from __future__ import annotations
 
@@ -57,6 +59,9 @@ LINES = {
     "mac-on": ("Protected by FileVault on this Mac", "ok"),
     "mac-off": ("Not encrypted: FileVault is off on this Mac", "warn"),
     "mac-unknown": ("Couldn't check FileVault on this Mac", "warn"),
+    "mac-drive-on": ("Encrypted: FileVault is on for this Mac, and the other drive has its own encryption", "ok"),
+    "mac-drive-off": ("Not encrypted: FileVault is on for this Mac, but it doesn't cover another drive", "warn"),
+    "mac-drive-unknown": ("FileVault is on for this Mac, but it couldn't check another drive", "warn"),
     "unknown": ("Couldn't check disk encryption on this box", "warn"),
 }
 
@@ -211,11 +216,52 @@ def _mac(kind: str) -> dict:
     if kind == "mac":
         rc, out = _run(["fdesetup", "status"])
         fv = "on" if "FileVault is On" in out else "off" if "FileVault is Off" in out else "unknown"
+        volumes = []
     else:
-        fv = str(_json(MAC_HOST_FILE).get("filevault") or "unknown")
+        host = _json(MAC_HOST_FILE)
+        fv = str(host.get("filevault") or "unknown")
         fv = fv if fv in ("on", "off") else "unknown"
+        volumes = _mac_volumes(host.get("volumes"))
     state = {"on": "mac-on", "off": "mac-off"}.get(fv, "mac-unknown")
-    return {"platform": kind, "filevault": fv, "encrypted": fv == "on" if fv != "unknown" else None, "state": state}
+    encrypted = fv == "on" if fv != "unknown" else None
+    drives = [v["encrypted"] for v in volumes if not v["startup"]]   # FileVault says nothing about these
+    if state == "mac-on" and drives:
+        encrypted = False if False in drives else None if None in drives else True
+        state = {True: "mac-drive-on", False: "mac-drive-off", None: "mac-drive-unknown"}[encrypted]
+    return {"platform": kind, "filevault": fv, "encrypted": encrypted, "state": state, "volumes": volumes}
+
+
+def _mac_volumes(raw) -> list[dict]:
+    """The drives the Mac says hold this Wizard; anything that isn't one is left out."""
+    out = []
+    for v in raw if isinstance(raw, list) else []:
+        holds = [h for h in ("wizard", "files") if isinstance(v, dict) and h in (v.get("holds") or [])]
+        if holds and v.get("name"):
+            enc = v.get("encrypted")
+            out.append({"name": " ".join(str(v["name"]).split())[:80], "holds": holds, "startup": v.get("startup") is True,
+                        "encrypted": enc if isinstance(enc, bool) else None})
+    return out
+
+
+def _mac_where(volumes: list[dict]) -> str:
+    """Which drive holds what: "Macintosh HD holds your Wizard, T7 (not encrypted) holds your shared folder."."""
+    words = {"wizard": "your Wizard", "files": "your shared folder"}
+    own = {True: " (encrypted)", False: " (not encrypted)", None: " (couldn't check)"}
+    return ", ".join(f"{v['name']}{'' if v['startup'] else own[v['encrypted']]} holds {' and '.join(words[h] for h in v['holds'])}"
+                     for v in volumes) + "." if volumes else ""
+
+
+def mac_health_row() -> dict | None:
+    """Home > Resources > Health on a Mac (backup_health.status), once the Mac has said how it is encrypted."""
+    if _kind(None) != "mac-guest" or not MAC_HOST_FILE.is_file():
+        return None
+    res = status()
+    value = {"mac-on": "FileVault on", "mac-off": "FileVault off", "mac-unknown": "Couldn't check FileVault",
+             "mac-drive-on": "FileVault on, drive encrypted", "mac-drive-off": "Drive not encrypted",
+             "mac-drive-unknown": "Couldn't check a drive"}[res["state"]]
+    fix = " Turn it on at the Mac: System Settings › Privacy & Security › FileVault." if res["state"] == "mac-off" else ""
+    return {"key": "mac-encryption", "label": "Mac encryption", "status": res["level"], "value": value,
+            "detail": res["line"].rstrip(".") + "." + fix}
 
 
 def status(wizard_home: Path | None = None, data_path: str | None = None, allow_sudo: bool = True) -> dict:
@@ -224,6 +270,9 @@ def status(wizard_home: Path | None = None, data_path: str | None = None, allow_
     if kind in ("mac", "mac-guest"):
         res = _mac(kind)
         res["line"], res["level"] = LINES[res["state"]]
+        where = _mac_where(res["volumes"])
+        if where:
+            res["line"] += ". " + where
         res["notes"] = []
         return res
 
