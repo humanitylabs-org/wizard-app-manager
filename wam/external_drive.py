@@ -322,9 +322,11 @@ def public_drive(c, d: dict) -> dict:
 
 def view(c) -> dict:
     why = _for(60, ("cant",), cant)
+    here = [] if why else drives()
+    # Counting a large library is work for its disk: often only while a drive is there to copy it to.
     return {"schema": SCHEMA, "able": not why, **({"why": CANT[why]} if why else {}),
-            "drives": [] if why else [public_drive(c, d) for d in drives()],
-            "photos": _for(120, ("photos", str(c.home)), lambda: photos(c)),
+            "drives": [public_drive(c, d) for d in here],
+            "photos": _for(120 if here else 1800, ("photos", str(c.home)), lambda: photos(c)),
             "job": public_job(job(c))}
 
 
@@ -496,6 +498,10 @@ def _end(c, record: dict, end: Stop) -> None:
         held = held and here and end.phase != "waiting"          # going on opens it again, and closes it first
         after = "" if end.phase == "waiting" or not here else HELD if held else FREE
         _note(c, record, phase=end.phase, message=f"{end.why} {after}".strip(), held=held, **last)
+    if end.phase in ("done", "failed", "interrupted"):
+        from .app_updates import _notify
+        title = "Your external drive is ready" if end.phase == "done" else "Your external drive needs a look"
+        _notify(c, title, record["message"])
 
 
 def _let_go(c, record: dict) -> None:
@@ -525,10 +531,6 @@ def _work(c, record: dict) -> None:
         return
     with contextlib.suppress(Exception):
         share(c, force=True)
-    if record["phase"] in ("done", "failed", "interrupted"):
-        from .app_updates import _notify
-        _notify(c, {"done": "Your external drive is ready"}.get(record["phase"], "Your external drive needs a look"),
-                record["message"])
 
 
 def _run(c, record: dict) -> None:

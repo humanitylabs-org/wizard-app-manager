@@ -6573,3 +6573,19 @@ Fast-tracked as **feature** after 0h 32m on For testers (2027-01-01T05:57:55Z �
 Canonical: wizard-os releases/0.3.1028.json (release train). SHA256: `39d7c26bda012854d49f9b28a8c66c9fcee66d14871df184094f77b0e5decc21`.
 Latest 0.3.1027 with Wizard UX 2da36be2 -> 1e4eef4a, Agent Service 0aa4fe63 -> 698f3970. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3426 Recommended fix: the Sending pill keeps a clear gap above the Inbox / Sent bar on the desk. Stable stays 0.3.1027 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.1028
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1997 (release train). `releases/stable` → 0.3.1028; `promotions/0.3.1028.json` sha256 `3aef42b4348442fb26c517ac6dfeedfdc5a710d317e24a17b293e62a8430f730`.
+Fast-tracked as **feature** after 0h 41m on For testers (2027-01-01T06:40:15Z → 2027-01-01T07:22:01Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1028.json`. Installed upgrade 0.3.1027 → 0.3.1028 passed: wizard-os docs/acceptance/promote-0.3.1028.md.
+
+## 0.3.1029 provenance
+
+Canonical: wizard-os releases/0.3.1029.json (release train). SHA256: `3785e8e39132be6c8db299c24b8ce44f3559bc3d62a2907fb59dcba6cd40bbd6`.
+Latest 0.3.1028 with Wizard UX 1e4eef4a -> 05f5aa00. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3425 Recommended fix: Settings shows "Updating WizardOS" with a spinner while WizardOS updates,. Stable stays 0.3.1028 until the installed upgrade test passes.
+Channel: on latest only.
+
+## stable 0.3.1029
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1999 (release train). `releases/stable` → 0.3.1029; `promotions/0.3.1029.json` sha256 `697509afa81d8f870f9eb817926c22bbaec1f5e93d418fa1616f06a8447a68d8`.
+Fast-tracked as **feature** after 0h 34m on For testers (2027-01-01T07:31:39Z → 2027-01-01T08:06:24Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1029.json`. Installed upgrade 0.3.1028 → 0.3.1029 passed: wizard-os docs/acceptance/promote-0.3.1029.md.
