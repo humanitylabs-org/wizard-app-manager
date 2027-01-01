@@ -19,7 +19,8 @@ It runs on the hourly app-update tick, and at once from `wam human-handoff --ens
 
 Only for a host agent (a `hermes` on this box: alongside boxes). On a fresh box the agent is the stock Hermes
 container, which can't run a host browser takeover; that engine is not changed here (James, 30 Nov, option A), so
-the state says so and nothing is installed there.
+the state says so and nothing is installed there. The same goes for a box that switched from alongside to standard
+(#1961): its old host Hermes may still be on the disk, but it is off and wam/host_leftovers.py clears it away.
 """
 from __future__ import annotations
 
@@ -194,7 +195,8 @@ def _ensure(home, run, which) -> dict:
     st = load(home)
     p = paths()
     base = {"release": TAG, "commit": COMMIT}
-    if not host_agent():                              # keeps what an earlier run installed (nothing to remove to)
+    from .host_leftovers import switched
+    if not host_agent() or switched(_home(home)):     # keeps what an earlier run installed (nothing to remove to)
         keep = {k: st[k] for k in ("installed_by_wam", "commit") if k in st}
         return _save(home, {**base, **keep, "state": "no-host-agent",
                             "note": "this box's agent is the stock Hermes container; Human Handoff runs only next to "

@@ -166,6 +166,28 @@ def test_stays_when_something_was_added_after_the_switch(box, what):
     assert what == "log" or "added to it after the switch" in res["left"][0]
 
 
+def test_human_handoff_installed_after_the_switch_is_wizardos_s(box):
+    """#1961: the hourly tick used to install it into the switched-off Hermes."""
+    skill = box.old / "skills/human-browser-handoff/SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("skill\n")
+    os.utime(skill, (T0 + DAY, T0 + DAY))
+    for kind in ("service", "timer"):
+        (box.units / f"hermes-human-handoff-cleanup.{kind}").write_text("[Unit]\n")
+    assert not any("not WizardOS's" in x for x in run(box, 1)["left"])
+    run(box, 5)
+    assert aside(box) and not hl.load(box.home)["hermes"]["only_here"]
+
+
+def test_what_the_owner_put_beside_the_handoff_skill_still_counts(box):
+    mine = box.old / "skills/human-browser-handoff/my-notes.md"
+    mine.parent.mkdir(parents=True)
+    mine.write_text("mine\n")
+    os.utime(mine, (T0 + DAY, T0 + DAY))
+    run(box, 1)
+    assert "my-notes.md" in run(box, 5)["left"][0] and box.old.is_dir()
+
+
 @pytest.mark.parametrize("change", [{"kind": "import"}, {"activated_at": None}, {"status": "undone"}])
 def test_only_a_finished_move_counts(box, change):
     journal(box, **change)
