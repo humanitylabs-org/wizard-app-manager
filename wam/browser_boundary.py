@@ -297,6 +297,14 @@ def owner_headers(home=None) -> dict:
     return {HEADER: got} if _HEX64.fullmatch(got) else {}
 
 
+def service_headers(origin: str, home=None) -> dict:
+    """What `wam` sends the Agent Service at `origin` as the owner: the shell token and the owner proof, whichever this
+    box has. Without either the Service answers 401 on a box that has one (wizard-agent-service#1083)."""
+    from .feature_switches import OWNER_PROOF_HEADER, owner_proof
+    proof = owner_proof(home, origin)
+    return {**owner_headers(home), **({OWNER_PROOF_HEADER: proof} if proof else {})}
+
+
 def ensure_token(home, minted: list | None = None) -> "Path":
     """Mint the token once (32 random bytes, lowercase hex). The folder is 0700, so no other host user can reach
     it; the file itself is 0644 so a container user other than the owner's mapped uid can read its own mount."""

@@ -356,6 +356,7 @@ def shared_value(c: Config, var: str, uses: list[str]) -> str | None:
 def shell_origins(c: Config) -> set[str]:
     """Existing private HTTPS shell mounts, never inferred from a request Origin."""
     from . import links, store_install
+    from .root_origin import browser_origin
     try:
         host = json.loads((c.home / "links.json").read_text()).get("host") or ""
         port = int(((alongside.load(c.home) or {}).get("shell") or {}).get("port") or 0)
@@ -364,8 +365,8 @@ def shell_origins(c: Config) -> set[str]:
         # Also support CLI-only boxes without the Store listener mount.
         for authority, site in config.get("Web", {}).items():
             if authority.rsplit(":", 1)[0] == host and port and site.get("Handlers", {}).get("/", {}).get("Proxy") == f"http://127.0.0.1:{port}":
-                origins.add(f"https://{authority}")
-        return {o for o in origins if not config.get("AllowFunnel", {}).get(o.removeprefix("https://"))}
+                origins.add(browser_origin(authority))
+        return origins - {browser_origin(a) for a, on in (config.get("AllowFunnel") or {}).items() if on}
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return set()
 
@@ -824,7 +825,7 @@ def trusted_origin_env(c: Config, app_id: str, app_port: int | None = None) -> d
     if host and re.fullmatch(r"[A-Za-z0-9.-]+", host):
         # #1584: no shell port found (no Runtipi shell in apps.json, no alongside.json, e.g. a Hermes agent box):
         # still trust the tailnet name and the shell's Serve ports below, instead of nothing.
-        at = f"{host}:{port}" if port else host
+        at = f"{host}:{port}" if port and port != 443 else host   # WAM#1923: a browser never names port 443
         hosts, origins = list(dict.fromkeys([at, host])), [f"https://{at}"]
         # Every owner-configured alias of the shell (another tailnet HTTPS port fronting the same shell) opens apps
         # too; trusting only the first one answers 403 inside the others.
@@ -834,8 +835,9 @@ def trusted_origin_env(c: Config, app_id: str, app_port: int | None = None) -> d
         except Exception:
             aliases = []
         for p in aliases:
-            hosts.append(f"{host}:{p}")
-            origins.append(f"https://{host}:{p}")
+            name = f"{host}:{p}" if p != 443 else host
+            hosts += [name] if name not in hosts else []
+            origins += [f"https://{name}"] if f"https://{name}" not in origins else []
         if own:
             hosts.insert(1, f"{host}:{own}")
             origins.append(f"https://{host}:{own}")
@@ -2225,6 +2227,8 @@ def _bootstrap(c: Config) -> dict:
         failed.setdefault(app_id, why)
     for app_id, why in ((left or {}).get("errors") or {}).items():
         failed.setdefault(app_id, f"not switched out of alongside mode: {why}"[:200])
+    from . import root_origin
+    readdressed = root_origin.heal(c, rt)   # #1923: apps that were saved the root address as https://<host>:443
     relink_fresh_agent(c, rt)
     runtime = switched_agent_runtime(c, rt)   # #1917: after the release moved the Agent Service it is wired to
     if mode and mode.get("notice") == "pending":   # Notifications may have been installed just now
@@ -2248,6 +2252,8 @@ def _bootstrap(c: Config) -> dict:
         out["agent_dashboard"] = dash["restarted"]
     if old:
         out["host_leftovers"] = old
+    if readdressed:
+        out["root_address_corrected"] = readdressed
     if fresh:
         out["fresh_install_apps"] = fresh
     if runtime:

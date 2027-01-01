@@ -134,6 +134,27 @@ def test_fresh_box_container_agent_is_not_touched(box, monkeypatch):
     assert run.calls == []
 
 
+@pytest.mark.parametrize("before", ["never installed", "an older release"])
+def test_a_box_that_switched_to_standard_gets_nothing_in_its_old_hermes(box, before):
+    """#1961: the old host Hermes is still found after the switch, but it is not the box's agent any more."""
+    box["wiz"].mkdir()
+    if before == "an older release":
+        hh.ensure(run=Fake(), which=all_there)
+        st = json.loads((box["wiz"] / hh.STATE).read_text())
+        (box["wiz"] / hh.STATE).write_text(json.dumps({**st, "commit": "0" * 40}))
+        hh.paths()["skill"].write_text("older\n")
+    (box["wiz"] / "alongside-host.json").write_text(json.dumps({"hermes_home": str(box["home"] / ".hermes")}))
+    run = Fake()
+    assert hh.ensure(run=run, which=all_there)["state"] == "no-host-agent"
+    assert run.calls == []
+    assert not hh.paths()["skill"].exists() if before == "never installed" else \
+        hh.paths()["skill"].read_text() == "older\n"
+    # alongside again: the host Hermes is the agent again
+    (box["wiz"] / "alongside.json").write_text('{"mode": "alongside"}')
+    assert hh.ensure(run=run, which=all_there)["state"] == "ready"
+    assert hh.paths()["skill"].read_text() == "skill\n"
+
+
 def test_losing_the_host_agent_never_loses_the_record(box, monkeypatch):
     hh.ensure(run=Fake(), which=all_there)
     monkeypatch.setattr(hh, "host_agent", lambda: None)
