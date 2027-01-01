@@ -1,0 +1,16 @@
+{
+  "version": "0.3.1046",
+  "latest_since": "2027-01-01T21:54:07Z",
+  "promoted_at": "2027-01-01T22:31:09Z",
+  "upgrade_test": {
+    "from": "0.3.1045",
+    "to": "0.3.1046",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.1046.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-app-manager#2001 Recommended fix: encrypt data drives after the owner's yes, and show every disk's encrypti; humanitylabs-org/wizard-app-manager#2010 Recommended fix: A failed Store install cleans up also when Runtipi is too busy to answer). Installed upgrade 0.3.1045 -> 0.3.1046 passed on a disposable KVM guest (public os.sh): 306 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#3448 [feature] Strong suggestion: the open chat's bar and fill are on for everyone (switch wiza; wizard-app-manager#2001 [fix] Recommended fix: encrypt data drives after the owner's yes, and show every disk'; wizard-app-manager#2010 [fix] Recommended fix: A failed Store install cleans up also when Runtipi is too busy ; wizard-app-manager#2011 [maintenance] Maintenance: mirror WizardOS 0.3.1043 onto latest (release train); wizard-app-manager#2012 [maintenance] Maintenance: mirror WizardOS stable 0.3.1043 (release train, fix); wizard-app-manager#2014 [maintenance] Maintenance: mirror WizardOS 0.3.1044 onto latest (release train); wizard-app-manager#2015 [maintenance] Maintenance: mirror WizardOS stable 0.3.1044 (release train, feature); wizard-app-manager#2017 [maintenance] Maintenance: mirror WizardOS 0.3.1045 onto latest (release train); wizard-app-manager#2020 [maintenance] Maintenance: mirror WizardOS stable 0.3.1045 (release train, feature). Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
