@@ -75,8 +75,9 @@ Only a box that made this switch is touched.
   the date it will be deleted: 14 days after that notification. This happens only after `move-agent` and `activate`. It
   stays in its place when anything still uses it (a program, service, cron job, container, app setting, other command, link or mount)
   or when something was added to it after `activate`. It is never deleted by itself when it holds a chat or file from
-  after the copy, which the main agent does not have (`config.yaml` and `.env` don't count: `wizard unlink` rewrites them): the notification names it, and `wam host-leftovers --delete` is
-  your yes. `--keep` keeps it, `--put-back` also returns it. It returns by itself when the move is undone or the box runs
+  after the copy, which the main agent does not have (`config.yaml` and `.env` don't count: `wizard unlink` rewrites them; nor do the marker files a gateway leaves when it stops or
+  restarts, #1996): the notification names it, and `wam host-leftovers --delete` is
+  your yes. When nothing like that is left in it any more, you get a new notification with a date, 14 days later. `--keep` keeps it, `--put-back` also returns it. It returns by itself when the move is undone or the box runs
   alongside again.
 - **The Backup app's host helper** (`~/.local/share/wizard-backup-bridge`) gets the files of the installed Backup release.
 - **Drop-ins** of WizardOS's own services (`~/.config/systemd/user/wizard-*.d/`) are taken out.

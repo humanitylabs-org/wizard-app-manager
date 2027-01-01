@@ -218,9 +218,33 @@ def test_what_only_the_old_one_has_is_not_deleted_without_a_yes(box):
     assert aside(box) is None
 
 
+def test_one_kept_for_hermes_own_marker_goes_after_the_owner_is_told(box, monkeypatch):
+    """#1996: set aside by a version that took the marker of `hermes gateway stop` for the owner's."""
+    marker = box.old / ".gateway-planned-stop.json"
+    marker.write_text("{}")
+    os.utime(marker, (T0 - 100, T0 - 100))
+    with monkeypatch.context() as m:
+        m.setattr(hl, "NOT_OWN", hl.NOT_OWN - {marker.name})
+        run(box, 1)
+        run(box, 5)
+        run(box, 30)
+        assert "not deleted by itself" in box.sent[0]
+        assert "only it has .gateway-planned-stop.json" in hl.doctor_row(box.home)[2]
+    assert "deleted after" in run(box, 31)["left"][0] and aside(box)
+    assert len(box.sent) == 2 and "deleted on" in box.sent[1]
+    run(box, 44)
+    assert aside(box) and len(box.sent) == 2
+    run(box, 45.1)
+    assert aside(box) is None
+
+
 def test_what_a_stopping_gateway_writes_does_not_count(box):
     for name in ("channel_directory.json", "state/gateway.heartbeat", "cron/ticker_heartbeat", "gateway_state.json",
-                 "installs/x/lib/a.py", "profiles/work/state/gateway.heartbeat", "skills/mine/__pycache__/a.pyc"):
+                 "installs/x/lib/a.py", "profiles/work/state/gateway.heartbeat", "skills/mine/__pycache__/a.pyc",
+                 ".gateway-planned-stop.json", "profiles/work/.gateway-planned-stop.json", ".gateway-takeover.json",
+                 ".restart_pending.json", ".restart_notify.json", ".restart_last_processed.json",
+                 ".restart_failure_counts", "skills/.bundled_manifest",
+                 "profiles/work/skills/.bundled_references.json"):
         p = box.old / name
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text("x")
@@ -471,3 +495,25 @@ def test_users_sees_a_real_program(box, monkeypatch):
     finally:
         p.kill()
         p.wait()
+
+
+def test_an_app_that_only_says_the_path_in_its_code_does_not_hold_it(box, monkeypatch):
+    """#1996: an app in a container runs its code from the command line; help text in it names `~/.hermes`."""
+    import subprocess
+    monkeypatch.undo()
+    monkeypatch.setenv("HOME", str(box.user))
+    real, group = hl._text, ["0::/system.slice/docker-" + "a" * 64 + ".scope\n"]
+    monkeypatch.setattr(hl, "_text", lambda p: group[0] if p.name == "cgroup" else real(p))
+
+    def held(says):
+        p = subprocess.Popen(["sh", "-c", f"sleep 30; : {says}"])
+        try:
+            time.sleep(0.2)
+            return any(f"pid {p.pid}" in x for x in hl._processes(hl._names(box.old)))
+        finally:
+            p.kill()
+            p.wait()
+    assert not held("write it to ~/.hermes/.env")
+    assert held(f"--home {box.old}")                              # a container may still have the folder itself
+    group[0] = "0::/user.slice/user-1000.slice\n"
+    assert held("~/.hermes/.env")
