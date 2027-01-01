@@ -355,12 +355,13 @@ def disks() -> list[dict]:
     return found
 
 
+# `value` stays two or three words: on a phone it shares one line with the label. How a disk unlocks goes in `detail`.
 def _data_row(d: dict, vps: bool) -> dict:
     row = {"key": f"disk-encryption-{d['id']}", "label": f"Data drive {d['name']}"}
     if d["encrypted"] is True:
-        how = {"chip": "unlocks with the security chip", "key-file": "unlocks with a key file on the system disk",
-               "passphrase": "asks for a passphrase"}.get(d["unlock"] or "")
-        return {**row, "status": "ok", "value": "encrypted" + (f", {how}" if how else ""), "detail": ""}
+        how = {"chip": "Unlocks with this box's security chip.", "key-file": "Unlocks with a key file on the system disk.",
+               "passphrase": "Asks for a passphrase."}.get(d["unlock"] or "", "")
+        return {**row, "status": "ok", "value": "encrypted", "detail": how}
     if vps:
         return {**row, "status": "ok", "value": "not encrypted by Wizard", "detail": LINES["vps"][0] + "."}
     return {**row, "status": "warn", "value": "partly encrypted" if d["encrypted"] else "not encrypted", "detail": TAKEN}
@@ -380,13 +381,11 @@ def _system_row(res: dict, system: list[dict]) -> dict | None:
     if state in ("sealed", "sealed-wizard-data", "passphrase") and any(d["encrypted"] == "partly" for d in system):
         return {**row, "status": "warn", "value": "partly encrypted",
                 "detail": "Part of this disk (for example its swap space) is not encrypted. " + REINSTALL}
-    value = {"sealed": "encrypted, unlocks with the security chip", "mac-on": "encrypted by FileVault",
-             "sealed-wizard-data": "encrypted, unlocks with the security chip",
-             "passphrase": "encrypted, asks for a passphrase", "chip-mismatch": "encrypted, security chip no longer matches",
-             "not-protected-yet": "not protected yet", "vps": "not encrypted by Wizard",
-             "mac-off": "not encrypted"}.get(state, "encryption could not be checked")
     if state == "passphrase" and any(d["unlock"] == "key-file" for d in system):
-        value, detail = "encrypted, unlocks with a key file", "Disk encrypted, unlocks with a key file."
+        detail = "Disk encrypted, unlocks with a key file."
+    value = {"sealed": "encrypted", "sealed-wizard-data": "encrypted", "passphrase": "encrypted", "mac-on": "encrypted",
+             "chip-mismatch": "chip no longer matches", "not-protected-yet": "not protected yet",
+             "vps": "not encrypted by Wizard", "mac-off": "not encrypted"}.get(state, "not checked")
     return {**row, "status": "ok" if state == "vps" else LINES[state][1], "value": value, "detail": detail}
 
 
@@ -408,7 +407,7 @@ def describe(res: dict) -> str:
     if res.get("platform") in ("mac", "mac-guest"):
         out.append(f"  FileVault: {res.get('filevault')}")
         return "\n".join(out)
-    rows = [f"  {r['label']}: {r['value']}" for r in res.get("disks") or []]
+    rows = [f"  {r['label']}: {r['value']}. {r.get('detail') or ''}".rstrip() for r in res.get("disks") or []]
     if "chip" not in res:                     # "unknown": nothing more could be read
         return "\n".join(out + rows)
     chip_ = res["chip"]

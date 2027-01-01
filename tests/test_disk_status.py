@@ -298,7 +298,7 @@ def test_unreadable_disk_state_on_a_dedicated_box_is_unknown_not_a_guess(box, mo
     (box.d / "install.key").write_text("k")
     r = disk.status()
     assert r["state"] == "unknown" and r["line"] == "Couldn't check disk encryption on this box"
-    assert disk.describe({**r, "disks": [{"label": "System disk", "value": "x"}]}).endswith("System disk: x")
+    assert disk.describe({**r, "disks": [{"label": "System disk", "value": "x"}]}).endswith("System disk: x.")
 
 
 # --- every disk in Health (wizard-os#2018) ------------------------------------------------------------------------------
@@ -330,7 +330,9 @@ def health(box, monkeypatch, tmp_path):
         (tmp_path / "fstab").write_text(fstab)
         monkeypatch.setattr(disk, "_run", lambda cmd, timeout=10: (0, json.dumps({"blockdevices": tops}))
                             if cmd[0] == "lsblk" and "-s" not in cmd else other(cmd, timeout))
-        return [(r["label"], r["status"], r["value"]) for r in disk.health_rows(tmp_path)], disk.health_rows(tmp_path)
+        full = disk.health_rows(tmp_path)
+        assert all(len(r["value"]) < 24 for r in full), "on a phone a longer value pushes the label out"
+        return [(r["label"], r["status"], r["value"]) for r in full], full
     return rows
 
 
@@ -350,10 +352,9 @@ def test_a_box_from_an_install_disk_before_encryption_is_told_plainly(box, healt
 
 def test_the_wizard_data_volumes_seal_says_nothing_about_the_system_disk(box, health):
     box.fake["luks"] = True; box.chip_present(); box.secure_boot(); box.sealed(scope="wizard-data")
-    assert health(ROOT_LUKS, crypttab="nvme0n1p3_crypt UUID=u-1 none luks\n")[0] == [
-        ("System disk", "ok", "encrypted, asks for a passphrase")]
-    assert health(ROOT_LUKS, crypttab="nvme0n1p3_crypt UUID=u-1 none luks,tpm2-device=auto\n")[0] == [
-        ("System disk", "ok", "encrypted, unlocks with the security chip")]
+    for option, how in (("luks", "asks for a passphrase"), ("luks,tpm2-device=auto", "unlocks with this box's security chip")):
+        short, full = health(ROOT_LUKS, crypttab=f"nvme0n1p3_crypt UUID=u-1 none {option}\n")
+        assert short == [("System disk", "ok", "encrypted")] and how in full[0]["detail"]
 
 
 def test_an_encrypted_box_and_its_data_drives(box, health):
@@ -362,18 +363,20 @@ def test_an_encrypted_box_and_its_data_drives(box, health):
         ROOT_LUKS, _disk("sda", _part("sda1", "crypto_LUKS", uuid="AB-2", children=PHOTOS), vendor="Samsung", model="T7"),
         _disk("sdb", _part("sdb1", "ext4", ["/mnt/more"]), vendor="ATA     ", model="WDC"),
         crypttab="# data\nphotos UUID=ab-2 /etc/wizard/photos.key luks,nofail\n")
-    assert short == [("System disk", "ok", "encrypted, unlocks with the security chip"),
-                     ("Data drive Samsung T7", "ok", "encrypted, unlocks with a key file on the system disk"),
+    assert short == [("System disk", "ok", "encrypted"), ("Data drive Samsung T7", "ok", "encrypted"),
                      ("Data drive WDC", "warn", "not encrypted")]
+    assert [r["detail"].rstrip(".") for r in full[:2]] == ["Disk encrypted, unlocks with this box's security chip",
+                                                           "Unlocks with a key file on the system disk"]
     assert len({r["key"] for r in full}) == 3
 
 
-@pytest.mark.parametrize("line,value", [("photos UUID=u-2 none luks\n", "encrypted, asks for a passphrase"),
-                                        ("x UUID=u-2 none luks,tpm2-device=auto\n", "encrypted, unlocks with the security chip"),
-                                        ("", "encrypted")])
-def test_how_a_data_drive_unlocks(box, health, line, value):
+@pytest.mark.parametrize("line,how", [("photos UUID=u-2 none luks\n", "Asks for a passphrase."),
+                                        ("x UUID=u-2 none luks,tpm2-device=auto\n", "Unlocks with this box's security chip."),
+                                        ("", "")])
+def test_how_a_data_drive_unlocks(box, health, line, how):
     drive = _disk("sda", _part("sda1", "crypto_LUKS", uuid="u-2", children=PHOTOS))
-    assert health(ROOT_PLAIN, drive, crypttab=line)[0][1] == ("Data drive sda", "ok", value)
+    short, full = health(ROOT_PLAIN, drive, crypttab=line)
+    assert short[1] == ("Data drive sda", "ok", "encrypted") and full[1]["detail"] == how
 
 
 def test_plain_swap_beside_an_encrypted_root_is_only_partly(box, health):
