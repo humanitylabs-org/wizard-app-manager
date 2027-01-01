@@ -6740,3 +6740,8 @@ Fast-tracked as **feature** after 0h 41m on For testers (2027-01-01T20:11:23Z �
 Canonical: wizard-os releases/0.3.1045.json (release train). SHA256: `eefbfa8827c67ad7ef0dee5ef3687e095603eccaf7e5e718642d3cb3fbe1a9bb`.
 Latest 0.3.1044 with Wizard UX f71f069e -> 9d094ab3, ai-connection 0.2.28 -> 0.2.29, claude-subscription 0.2.33 -> 0.2.34. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3446 Recommended fix: a link to an item in an open app no longer fails with "Failed to fetch". Stable stays 0.3.1044 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.1045
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2044 (release train). `releases/stable` → 0.3.1045; `promotions/0.3.1045.json` sha256 `62c7f403280f1944445398a39119d557b3c70a610c668b7240b265a2506118cd`.
+Fast-tracked as **feature** after 0h 43m on For testers (2027-01-01T21:00:24Z → 2027-01-01T21:44:15Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1045.json`. Installed upgrade 0.3.1044 → 0.3.1045 passed: wizard-os docs/acceptance/promote-0.3.1045.md.
