@@ -6495,3 +6495,9 @@ Channel: on latest only.
 
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/1979 (release train). `releases/stable` → 0.3.1020; `promotions/0.3.1020.json` sha256 `3bd8f28b4473135072950b335bd661536be0b55d8901ec82630d17773e604ddd`.
 Fast-tracked as **feature** after 0h 33m on For testers (2027-01-01T00:35:26Z → 2027-01-01T01:08:40Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1020.json`. Installed upgrade 0.3.1019 → 0.3.1020 passed: wizard-os docs/acceptance/promote-0.3.1020.md.
+
+## 0.3.1021 provenance
+
+Canonical: wizard-os releases/0.3.1021.json (release train). SHA256: `c6b8ab35c660f7538e671460937fa041f38e0472188632ad2437bfd7d9ba02a6`.
+Latest 0.3.1020 with App Manager 3a6a63f6 -> 3f858d84. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-app-manager#1948 Recommended fix: the update retires hand-written app overrides on a standard box (#1919). Stable stays 0.3.1020 until the installed upgrade test passes.
+Channel: on latest only.
