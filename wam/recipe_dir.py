@@ -47,6 +47,11 @@ def staging(dst: Path) -> Path:
     return Path(tempfile.mkdtemp(prefix=".wizard-recipe-")) / dst.name
 
 
+def discard(new: Path, dst: Path) -> None:
+    """Drop a folder from `staging` that never became `dst`."""
+    shutil.rmtree(new if own(dst) else new.parent, ignore_errors=True)
+
+
 def _tar(folder: Path) -> bytes:
     def plain(info: tarfile.TarInfo) -> tarfile.TarInfo:   # root's, readable by wam and the apps like the rest
         info.uid = info.gid = 0

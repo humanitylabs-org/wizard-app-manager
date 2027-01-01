@@ -252,9 +252,10 @@ def resolve_link(repo: str, commit: str, app_id: str) -> dict:
 
 
 def prepare(runtipi_root: Path, store: str, repo: str, tok: str | None = None, *, release: dict | None = None,
-            expected_id: str | None = None, source_pin: dict | None = None, source: str | None = None) -> dict:
+            expected_id: str | None = None, source_pin: dict | None = None, source: str | None = None,
+            stock: bool = False) -> dict:
     """Fetch `repo` (owner/name) at its newest commit into the Wizard store folder and pull its images.
-    Returns an index-like record: {id, repo, uses, private: True, install: {commit}}."""
+    Returns an index-like record: {id, repo, uses, private: True, install: {commit}}. `stock`: see write_recipe."""
     source = source or os.environ.get('WAM_INSTALL_SOURCE') or ('standard' if source_pin else 'owner-private')
     if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,63}', source):
         raise PrivateError('invalid install source')
@@ -376,7 +377,8 @@ def prepare(runtipi_root: Path, store: str, repo: str, tok: str | None = None, *
         write_recipe(runtipi_root, store, src, d, wtext, cfg_p, compose, commit,
                      source_url=f"https://github.com/{repo}",
                      source_doc={"repo": repo, "git": f"https://github.com/{repo}", "private": True, "source": source},
-                     selection={"repo": repo, "commit": commit} if (release or source_pin) else None)
+                     selection={"repo": repo, "commit": commit} if (release or source_pin) else None,
+                     stock=stock)
     return rec
 
 

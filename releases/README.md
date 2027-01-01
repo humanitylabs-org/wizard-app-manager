@@ -6678,3 +6678,37 @@ Fast-tracked as **feature** after 0h 40m on For testers (2027-01-01T13:56:42Z �
 Canonical: wizard-os releases/0.3.1038.json (release train). SHA256: `77b6e1a8cb7cdb58a1bf07ab7fa3fe2e32b207d08242b22347ea1eb0c3a3adf9`.
 Latest 0.3.1037 with App Manager bb212994 -> f0a11be3. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-app-manager#1994 Recommended fix: Human Handoff leaves the switched-off host Hermes alone after alongside -. Stable stays 0.3.1037 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.1038
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2026 (release train). `releases/stable` → 0.3.1038; `promotions/0.3.1038.json` sha256 `8a35a24559ddc9d67fb55e891d32e5e6d948fc52b324380f622bda0d43cdeb80`.
+Fast-tracked as **fix** after 0h 28m on For testers (2027-01-01T14:43:56Z → 2027-01-01T15:12:55Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1038.json`. Installed upgrade 0.3.1037 → 0.3.1038 passed: wizard-os docs/acceptance/promote-0.3.1038.md.
+
+## 0.3.1039 provenance
+
+Canonical: wizard-os releases/0.3.1039.json (release train). SHA256: `6800a55301b2a98e4bc516ebe947a5ddba4564bbedfece67f6670a76f4de2c8f`.
+Latest 0.3.1038 with Wizard UX 8e8fb6aa -> 387c106a, secrets 0.1.1 -> 0.1.2, notifications 2.29.0-wizard29 -> 2.29.0-wizard44, voice 0.2.2-rc1.app1 -> 0.2.2-rc1.app17. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3442 Recommended fix: one share picker with every Messenger chat, the people you share to first. Stable stays 0.3.1038 until the installed upgrade test passes.
+Channel: on latest only.
+
+## 0.3.1040 provenance
+
+Canonical: wizard-os releases/0.3.1040.json (release train). SHA256: `0e28b8703da6d94ccd50827bf462c89b7ac01117f7255645ec3837215d08d81b`.
+Latest 0.3.1039 with App Manager f0a11be3 -> c5b8d5cc. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3442 Recommended fix: one share picker with every Messenger chat, the people you share to first. Stable stays 0.3.1038 until the installed upgrade test passes.
+Channel: on latest only.
+
+## stable 0.3.1040
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2032 (release train). `releases/stable` → 0.3.1040; `promotions/0.3.1040.json` sha256 `230222abd88635e0d912e7dcc0c0832d56c5ec8067a889c8a0c26cafa32fcfc1`.
+Fast-tracked as **feature** after 0h 30m on For testers (2027-01-01T16:03:13Z → 2027-01-01T16:34:05Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1040.json`. Installed upgrade 0.3.1038 → 0.3.1040 passed: wizard-os docs/acceptance/promote-0.3.1040.md.
+
+## 0.3.1041 provenance
+
+Canonical: wizard-os releases/0.3.1041.json (release train). SHA256: `114de558927a4f55b1ee46c88b13a807ddd659cbebb3bc32369f0192c441bcb1`.
+Latest 0.3.1040 with Wizard UX 387c106a -> 64ffafe9, App Manager c5b8d5cc -> 76b68ca3. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3444 Recommended fix: a photo still uploading stays with the unsent message it was added to; humanitylabs-org/wizard-app-manager#1973 Recommended fix: the owner's own apps come along when a box moves to stock Runtipi. Stable stays 0.3.1040 until the installed upgrade test passes.
+Channel: on latest only.
+
+## 0.3.1042 provenance
+
+Canonical: wizard-os releases/0.3.1042.json (release train). SHA256: `f265eb769e7bed3ea12304d509dabd4c12cbb086716f573902152c2c6eb54634`.
+Latest 0.3.1041 with Wizard UX 64ffafe9 -> fb32ce7f. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3444 Recommended fix: a photo still uploading stays with the unsent message it was added to; humanitylabs-org/wizard-app-manager#1973 Recommended fix: the owner's own apps come along when a box moves to stock Runtipi. Stable stays 0.3.1040 until the installed upgrade test passes.
+Channel: on latest only.
