@@ -46,7 +46,8 @@ Alongside, the apps that sign in through the agent's dashboard (Claude, ChatGPT,
 by `wizard-host-dashboard.service`. `--off` removes that service and takes its address and login out of those apps'
 settings. They then use the Hermes Agent app (`http://hermes-agent:9119`) with its login, and restart. This happens as
 soon as that app is installed: in `--off` when it already is, else in `wam bootstrap`. Every later update checks it
-again, and `wam app update <app>` does it for one app (#1921). An address you set yourself is left alone.
+again, and `wam app update <app>` does it for one app (#1921). An address or login you set yourself is left alone. On a
+box that still runs alongside, `wam app update <app>` points that app at the host's dashboard, as `wam alongside` does.
 
 What is not done yet is kept in `~/.wizard-os/alongside-off.json`. The next `wam bootstrap` or `wam app update <app>`
 finishes it, for example when the App Manager was down or a disk was full. A box switched off by an older version has no

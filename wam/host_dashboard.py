@@ -20,6 +20,7 @@ cli.standard_dashboard put the apps on the Hermes Agent app's dashboard (#1921).
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import re
 import secrets
@@ -180,6 +181,11 @@ def clear(wizard_home: Path, runtipi_root: Path, store: str, only: str | None = 
     return out
 
 
+def own_login(runtipi_root: Path, store: str, app_id: str) -> str | None:
+    """The dashboard password in the app's user-config. It wins over the saved settings."""
+    return read_env(runtipi_root / "user-config" / store / app_id / "app.env").get(PASSWORD_VAR)
+
+
 def settings(runtipi_root: Path, store: str, app_id: str) -> dict[str, str]:
     """What Runtipi starts the app with: its saved settings, then the user-config ones."""
     from .runtipi import read_env as generated
@@ -194,7 +200,7 @@ def carries_other(runtipi_root: Path, store: str, app_id: str, url_vars: list[st
     """A running container of the app still has another dashboard address or login than the Hermes Agent app's."""
     keys = PASSWORD_USE.findall((runtipi_root / "apps" / store / app_id / "docker-compose.yml").read_text())
     want = {**{v: STANDARD_URL for v in url_vars}, **{k: password for k in keys}}
-    return stale_running(app_id, store, want)
+    return any(k in env and env[k].rstrip("/") != v for env in running_env(app_id, store) or [] for k, v in want.items())
 
 
 def answers(url: str, wait: float = ANSWER_WAIT) -> bool:
@@ -207,7 +213,7 @@ def answers(url: str, wait: float = ANSWER_WAIT) -> bool:
                 return True
         except urllib.error.HTTPError as e:
             return e.code < 500
-        except (OSError, ValueError):
+        except (OSError, ValueError, http.client.HTTPException):      # the last: something else is on that port
             if time.monotonic() >= end:
                 return False
             time.sleep(1)

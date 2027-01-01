@@ -1,5 +1,6 @@
 """#1921: after alongside -> standard the apps that sign in through the agent's dashboard kept the host dashboard's
 address, and `wam alongside`, which their hint named, took the box back to a Hermes that no longer runs."""
+import socket
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from types import SimpleNamespace
@@ -99,6 +100,19 @@ def test_an_address_the_owner_set_stays(box):
     assert f.read_text() == before and "importer" not in box.did("save")
 
 
+def test_a_login_the_owner_set_stays_and_never_restarts_the_app(box):
+    f = box.root / "user-config" / STORE / "importer" / "app.env"
+    f.write_text(f"{hd.PASSWORD_VAR}=their-login\n")
+    assert cli.standard_dashboard(box.c, box.rt)["restarted"] == ["wizard-claude"]
+    assert cli.standard_dashboard(box.c, box.rt) is None and f.read_text() == f"{hd.PASSWORD_VAR}=their-login\n"
+
+
+def test_a_default_address_with_a_slash_is_the_same_address(box):
+    cli.standard_dashboard(box.c, box.rt)
+    box.containers["importer"]["WIZARD_IMPORTER_HERMES_URL"] += "/"
+    assert cli.standard_dashboard(box.c, box.rt) is None
+
+
 def test_our_lines_go_after_the_box_got_another_tailnet_address(box, monkeypatch):
     monkeypatch.setattr(hd, "tailnet_ip", lambda: None)
     cli.standard_dashboard(box.c, box.rt)
@@ -140,6 +154,17 @@ def test_an_update_of_one_app_sets_only_that_one_right_and_leaves_the_restart_to
     assert box.did("save") == ["importer"] and box.did("restart") == []
     assert "WIZARD_IMPORTER_HERMES_URL" not in box.env("importer")
     assert box.env("wizard-claude")["WIZARD_CLAUDE_HERMES_URL"] == HOST     # the next update's, with its restart
+
+
+def test_an_update_on_an_alongside_box_points_that_app_at_the_host(box, monkeypatch):
+    alongside.save(box.home, {"mode": "alongside", "agent": {"origin": HOST, "hermes_home": "/h"}})
+    monkeypatch.setattr(alongside, "api_up", lambda origin, timeout=3: True)
+    monkeypatch.setattr(alongside, "hermes_binary", lambda: "/usr/bin/hermes")
+    for app, var in VARS.items():
+        write(box.root / "user-config" / STORE / app / "app.env", f"{var}_HERMES_URL=old\n")
+    cli.connect_dashboard(box.c, box.rt, "importer")
+    assert box.env("importer")["WIZARD_IMPORTER_HERMES_URL"] == HOST and box.env("importer")[hd.PASSWORD_VAR] == OURS
+    assert box.env("wizard-claude")["WIZARD_CLAUDE_HERMES_URL"] == "old" and box.did("restart") == []
 
 
 def test_off_connects_the_apps_and_starts_an_agent_app_that_was_stopped(box, monkeypatch):
@@ -205,6 +230,18 @@ def test_any_page_of_the_dashboard_is_an_answer(code, ok):
         srv.shutdown()
         srv.server_close()
     assert REAL_ANSWERS(url, 0) is False
+
+
+def test_something_else_on_the_port_is_not_an_answer():
+    srv = socket.create_server(("127.0.0.1", 0))
+
+    def talk():
+        with srv.accept()[0] as s:
+            s.recv(1000)
+            s.sendall(b"not http\r\n\r\n")
+    threading.Thread(target=talk, daemon=True).start()
+    with srv:
+        assert REAL_ANSWERS(f"http://127.0.0.1:{srv.getsockname()[1]}", 0) is False
 
 
 @pytest.mark.parametrize("apply", [True, False])
