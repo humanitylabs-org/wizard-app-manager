@@ -1,9 +1,9 @@
 """`wam disk reseal`: seal the disk to this box's security chip again after a deliberate firmware or Secure Boot change.
 
 wizard-os spec/DISK_ENCRYPTION.md (decision #112). For the chip-sealed root volume a wizard-os-iso install makes.
-Run as root at the box's own screen: the owner types the recovery key into systemd-cryptenroll's own prompt (never
-an argument, a file or an agent), a fresh chip slot sealed to PCR 7 replaces the old one, and the new slot is tested
-token-only before the state is updated. Status: wam/disk.py.
+Run at the box's own screen, by the owner himself (it goes on under sudo): he types the recovery key into
+systemd-cryptenroll's own prompt (never an argument, a file or an agent), a fresh chip slot sealed to PCR 7 replaces the
+old one, and the new slot is tested token-only before the state is updated. Status: wam/disk.py.
 """
 from __future__ import annotations
 
@@ -137,7 +137,7 @@ def sealed_device(box: Box, st: dict) -> str:
 def reseal(box: Box | None = None) -> int:
     box = box or Box()
     if os.geteuid() != 0:
-        raise Refused("needs root: run `sudo wam disk reseal` at this box")
+        raise Refused("needs root")
     local_console(box=box)
     st = load_state(box)
     dev = sealed_device(box, st)
@@ -159,17 +159,23 @@ def reseal(box: Box | None = None) -> int:
         st.update(stage="reseal-failed", reason="chip-test-failed")   # status: "run wam disk reseal"
         save_state(box, st)
         raise Refused("the new chip slot does not open the disk, so the next start asks for the recovery key "
-                      "(it still works). Run `sudo wam disk reseal` here again")
+                      "(it still works). Run `wam disk reseal` here again")
     st.update(boot_facts(box), stage="sealed", reason="", sealed_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
               pcrs=[7], secure_boot=disk.secure_boot() is True)
     save_state(box, st)
     print("Done: the disk is sealed to this box's security chip again. Restart now to confirm. If it asks for the "
-          "recovery key, type it and run `sudo wam disk reseal` here again.")
+          "recovery key, type it and run `wam disk reseal` here again.")
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     try:
+        if argv:
+            raise Refused(f"takes no options (got {' '.join(argv)}). Run `wam disk reseal` at this box")
+        if os.geteuid() != 0:
+            local_console()                  # refused here already, before sudo may ask for a password
+            from .drive_encrypt import as_root
+            return as_root("reseal", [])
         return reseal()
     except Refused as e:
         print(e.code, file=__import__("sys").stderr)
