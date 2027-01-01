@@ -641,7 +641,7 @@ def _copy(c, record: dict) -> None:
     opens = "Your library in Photos still opens." if record["library_opens"] else \
         "Photos didn't answer just now, so open it once to see that your library is there."
     new, before = record["copied"], record["skipped"]
-    read = f"All {good} were read back and match." if not before else \
+    read = "Every one was read back and matches." if not before else \
         f"New this time: {new}, read back and matching. The other {before} were checked when they were copied." if new else \
         "They were read back and matched when they were copied, and nothing was new."
     raise Stop("done", f"All {good} photos and videos are on the drive. {read} {opens} Nothing was deleted from Photos or from "
