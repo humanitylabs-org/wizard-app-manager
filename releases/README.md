@@ -6751,3 +6751,8 @@ Fast-tracked as **feature** after 0h 43m on For testers (2027-01-01T21:00:24Z �
 Canonical: wizard-os releases/0.3.1046.json (release train). SHA256: `7186e9a765cbb7c56324eb4e2f462819cbb76a8405dc63d5c5517432129511e9`.
 Latest 0.3.1045 with Wizard UX 9d094ab3 -> cfe4ff01, App Manager c305869c -> c1b4cd2f. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-app-manager#2001 Recommended fix: encrypt data drives after the owner's yes, and show every disk's encrypti; humanitylabs-org/wizard-app-manager#2010 Recommended fix: A failed Store install cleans up also when Runtipi is too busy to answer. Stable stays 0.3.1045 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.1046
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2047 (release train). `releases/stable` → 0.3.1046; `promotions/0.3.1046.json` sha256 `fc9499115b305919803d6eea4207cefc512ca535680d1df051b4217a988b60e0`.
+Fast-tracked as **feature** after 0h 37m on For testers (2027-01-01T21:54:07Z → 2027-01-01T22:31:09Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1046.json`. Installed upgrade 0.3.1045 → 0.3.1046 passed: wizard-os docs/acceptance/promote-0.3.1046.md.
