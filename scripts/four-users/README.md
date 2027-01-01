@@ -21,6 +21,10 @@ Nothing here runs unless someone asks for it:
 - Existing fresh-mode box (rootful Docker, Hermes in the `hermes-agent` app), as root:
   `bash scripts/four-users/migrate.sh`, check with `bash scripts/four-users/verify.sh` (exit code = failures),
   undo with `bash scripts/four-users/rollback.sh`. Alongside boxes and rootless Docker are refused.
+  An owner not called `wizard` is named with `OLD_USER=<name>`. A migration that fails or is interrupted puts the box
+  back itself; after a power cut, run it again or run `rollback.sh`.
+- The owner account becomes `wizard-apps`. If it was in the `sudo` group it stays there unless `APPS_SUDO=drop` is given
+  (refused when nobody else could administer the machine); `verify.sh` fails until it is out.
 
 wam acts on the layout only when root has written `/etc/wizard-users/layout` (`wam/agent_user.py four_users_box()`);
 on every other box its code paths are the ones it had before.

@@ -14,6 +14,12 @@ read -r OLD _ < "$BK/owner.txt" || true
 T0=$(date +%s); step() { printf '\n[%3ss] == %s\n' "$(( $(date +%s) - T0 ))" "$*"; }
 if id "$APPS" >/dev/null 2>&1; then CUR=$APPS; else CUR=$OLD; fi
 AUID=$(id -u "$CUR"); AHOME=$(getent passwd "$CUR" | cut -d: -f6)
+# This stops every process of the owner account. Started from inside its own session or one of its services (a nightly
+# timer, `sudo` in its SSH login), it would end itself half way.
+if [ "$CUR" = "$APPS" ] && grep -q "/user-$AUID\.slice/" "${SELF_CGROUP:-/proc/self/cgroup}"; then
+  echo "start this outside $CUR's own session, so that it survives: systemd-run --collect --pipe --wait bash $(realpath "$0")" >&2; exit 2
+fi
+AGENT_UIDS=$(for u in $APPACC $NOAPP $MACHINE; do id -u "$u" 2>/dev/null || true; done)
 RT=$AHOME/runtipi HAPP=$RT/app-data/$STORE/hermes-agent OVR=$RT/user-config/$STORE/hermes-agent/docker-compose.yml
 as_apps() { local u; u=$(id -un "$AUID"); runuser -u "$u" -- env -i HOME="$AHOME" USER="$u" LOGNAME="$u" \
   XDG_RUNTIME_DIR="/run/user/$AUID" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$AUID/bus" \
@@ -27,7 +33,12 @@ if [ -L "$HAPP/data" ]; then
   src=$(readlink "$HAPP/data"); rm "$HAPP/data"; mv "$src" "$HAPP/data"
 fi
 setfacl -bR "$HAPP/data" 2>/dev/null || true
-for d in Inbox Imported Downloads; do setfacl -bR "$RT/media/$d" 2>/dev/null || true; done
+# what the agent saved there while it had its own account goes to the owner: that account is about to be removed
+for d in Inbox Imported Downloads; do
+  [ -d "$RT/media/$d" ] || continue
+  setfacl -bR "$RT/media/$d" 2>/dev/null || true
+  for i in $AGENT_UIDS; do find "$RT/media/$d" -uid "$i" -exec chown -h "$AUID:$AUID" {} +; done
+done
 chown -R "$AUID:$AUID" "$HAPP/data"; chmod 777 "$HAPP/data"
 [ -f "$BK/hermes-override.yml" ] && install -o "$AUID" -g "$AUID" -m 644 "$BK/hermes-override.yml" "$OVR"
 
@@ -59,6 +70,14 @@ step "5. sudoers as they were"
 rm -f /etc/sudoers.d/90-wizard-* /etc/sudoers.d/wizard-os-maintenance
 cp -a "$BK/sudoers.d/." /etc/sudoers.d/
 visudo -cq
+if [ -f "$BK/admin-groups" ]; then   # APPS_SUDO=drop took the account out of these
+  while read -r g; do usermod -aG "$g" "$OLD"; done < "$BK/admin-groups"
+fi
+[ -s "$BK/home-mode" ] && chmod "$(cat "$BK/home-mode")" "$AHOME"
+# Tailscale knows its operator by name (migrate.sh changed it with the rename)
+if command -v tailscale >/dev/null && [ "$(tailscale debug prefs 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("OperatorUser") or "")' 2>/dev/null)" = "$APPS" ]; then
+  tailscale set --operator="$OLD" && echo "tailscale operator: $APPS -> $OLD" || true
+fi
 
 step "6. new accounts"
 if [ "${KEEP_USERS:-0}" != 1 ]; then

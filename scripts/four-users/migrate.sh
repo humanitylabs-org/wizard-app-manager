@@ -21,6 +21,13 @@ STATE=/var/lib/wizard-users
 BK=$STATE/backup
 CONF=/etc/wizard-users
 STORE=wizardapps
+# A box whose owner is also in a sudo group (an account made by hand; the installer's own `wizard` is not): after the
+# rename wizard-apps could still run anything with its password. APPS_SUDO=drop takes it out of the group, and is
+# refused when nothing else could administer the machine. The default keeps it and says so; verify.sh reports it.
+APPS_SUDO=${APPS_SUDO:-keep}
+case "$APPS_SUDO" in keep|drop) ;; *) echo "APPS_SUDO must be keep or drop" >&2; exit 2 ;; esac
+# A re-run after an interrupted one: the account's old name is in the record, whatever OLD_USER says now.
+if [ -s "$BK/owner.txt" ]; then read -r was _ < "$BK/owner.txt" || true; [ "${was:-$APPS}" = "$APPS" ] || OLD=$was; fi
 T0=$(date +%s)
 step() { printf '\n[%3ss] == %s\n' "$(( $(date +%s) - T0 ))" "$*"; }
 
@@ -42,6 +49,28 @@ fi
 if [ -S "/run/user/$AUID/docker.sock" ] || ! [ -S /var/run/docker.sock ]; then
   echo "rootless (or no system) Docker; the four-user migration supports rootful Docker only" >&2; exit 2
 fi
+# This stops every process of the owner account. Started from inside its own session or one of its services (a nightly
+# timer, `sudo` in its SSH login), it would end itself half way.
+if [ "$OWNER" = "$OLD" ] && grep -q "/user-$AUID\.slice/" "${SELF_CGROUP:-/proc/self/cgroup}"; then
+  echo "start this outside $OWNER's own session, so that it survives: systemd-run --collect --pipe --wait bash $(realpath "$0")" >&2; exit 2
+fi
+admin_groups() { local g; for g in sudo wheel admin; do id -nG "$1" | tr ' ' '\n' | grep -x "$g" || true; done; }
+other_admin() {  # a way to administer the machine that is not $OWNER: prints it, or fails
+  local g u
+  for g in sudo wheel admin; do
+    for u in $(getent group "$g" | cut -d: -f4 | tr ',' ' '); do
+      case "$u" in "$OWNER"|"$OLD"|"$APPS"|"$APPACC"|"$NOAPP"|"$MACHINE") continue ;; esac
+      [ "$(passwd -S "$u" 2>/dev/null | awk '{print $2}')" = P ] && { echo "$u (group $g, has a password)"; return 0; }
+    done
+  done
+  if [ -s /root/.ssh/authorized_keys ] && sshd -T 2>/dev/null | grep -qE '^permitrootlogin (yes|without-password|prohibit-password)$'; then
+    echo "root by SSH key"; return 0; fi
+  [ "$(passwd -S root 2>/dev/null | awk '{print $2}')" = P ] && { echo "root's password"; return 0; }
+  return 1
+}
+if [ "$APPS_SUDO" = drop ] && [ -n "$(admin_groups "$OWNER")" ] && ! other_admin >/dev/null; then
+  echo "APPS_SUDO=drop: $OWNER is the only account that can administer this machine. Set up another way first; nothing was changed." >&2; exit 2
+fi
 install -d -m 700 "$STATE" "$BK"
 
 as_apps() {  # run a command as the apps owner with its user bus
@@ -57,8 +86,26 @@ if [ ! -f "$BK/done" ]; then
   [ -f "$OVR" ] && cp -a "$OVR" "$BK/hermes-override.yml"
   ls /var/lib/systemd/linger > "$BK/linger.txt" 2>/dev/null || true
   echo "$OWNER $AUID $AHOME" > "$BK/owner.txt"
+  stat -c %a "$AHOME" > "$BK/home-mode"
   touch "$BK/done"
 fi
+# A migration that fails or is interrupted part way puts the single-user box back itself. Not on a box that already
+# finished one: there a failed re-run only makes sure the services run. After a power cut nothing can run here: run
+# this script again (it continues), or rollback.sh.
+put_back() {
+  local rc=$?; trap - EXIT INT TERM HUP
+  [ "$rc" -eq 0 ] && return 0
+  if [ -f "$STATE/complete" ]; then
+    echo "migrate.sh failed (exit $rc) on a box that is already migrated: starting its services again" >&2
+    systemctl start docker.socket docker.service "user@$AUID.service" || true
+  else
+    echo "migrate.sh failed (exit $rc): putting the single-user box back" >&2
+    if bash "$(dirname "$0")/rollback.sh"; then echo "migrate.sh: the box is back as it was before; nothing was migrated" >&2
+    else echo "migrate.sh: putting it back failed too; run rollback.sh again" >&2; fi
+  fi
+  exit "$rc"
+}
+trap put_back EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
 
 step "1. the three new accounts (homes 0700, no extra groups)"
 mkuser() {  # mkuser name: system-wide normal account, home 0700, no sudo/docker groups
@@ -80,9 +127,6 @@ fi
 step "3. rename $OLD -> $APPS (same uid $AUID, same home $AHOME); needs every uid-$AUID process stopped"
 if [ "$OWNER" = "$OLD" ]; then
   echo "downtime starts: $(date +%T)"
-  # any later failure must not leave the box without Docker or the apps owner's services
-  trap 'echo "migrate.sh failed: starting Docker and the apps user manager again" >&2;
-        systemctl start docker.socket docker.service; systemctl start "user@$AUID.service"' ERR
   systemctl stop docker.socket docker.service
   systemctl stop "user@$AUID.service" || true
   pkill -u "$AUID" || true; sleep 2; pkill -9 -u "$AUID" || true
@@ -104,6 +148,13 @@ step "4. sudoers: no NOPASSWD:ALL for anyone; apps keeps the os-patch allowlist;
 rm -f "/etc/sudoers.d/90-wizard-$OLD" "/etc/sudoers.d/90-wizard-$APPS"
 if [ -f /etc/sudoers.d/wizard-os-maintenance ] && grep -q "^$OLD " /etc/sudoers.d/wizard-os-maintenance; then
   sed -i "s/^$OLD /$APPS /" /etc/sudoers.d/wizard-os-maintenance
+fi
+AG=$(admin_groups "$APPS")
+if [ -n "$AG" ] && [ "$APPS_SUDO" = drop ]; then
+  for g in $AG; do grep -qx "$g" "$BK/admin-groups" 2>/dev/null || echo "$g" >> "$BK/admin-groups"; gpasswd -d "$APPS" "$g" >/dev/null; done
+  echo "$APPS left the group(s) $(echo $AG); this machine is administered through: $(other_admin)"
+elif [ -n "$AG" ]; then
+  echo "note: $APPS is still in the group(s) $(echo $AG): with its password it can run anything as root. APPS_SUDO=drop takes it out."
 fi
 install -d -m 755 /usr/local/sbin
 cat > /usr/local/sbin/wizard-machine-access-ctl.new <<EOF
@@ -297,4 +348,5 @@ step "10. shared root half (four-users-root.sh finish): /proc hidepid, Tailscale
 # The same script get.sh runs on new boxes; idempotent. Its copy next to this script (from the fork).
 FUR=${FOUR_USERS_ROOT:-$(dirname "$0")/../four-users-root.sh}
 if [ -f "$FUR" ]; then bash "$FUR" finish "$APPS"; else echo "note: $FUR missing; /proc and Tailscale left as they are" >&2; fi
+touch "$STATE/complete"
 printf '\nmigrate.sh done in %ss\n' "$(( $(date +%s) - T0 ))"
