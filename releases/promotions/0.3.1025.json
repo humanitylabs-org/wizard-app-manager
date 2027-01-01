@@ -1,0 +1,16 @@
+{
+  "version": "0.3.1025",
+  "latest_since": "2027-01-01T04:25:15Z",
+  "promoted_at": "2027-01-01T05:07:15Z",
+  "upgrade_test": {
+    "from": "0.3.1024",
+    "to": "0.3.1025",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.1025.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (none: forced proof run). Installed upgrade 0.3.1024 -> 0.3.1025 passed on a disposable KVM guest (public os.sh): 336 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#3416 [maintenance] Maintenance: background chats stay in Inbox or Sent for everyone (switch removed; wizard-ux#3418 [feature] Strong suggestion: Reply to one task on for everyone, switch removed; wizard-agent-service#1077 [maintenance] Maintenance: background chats stay in the chat list for everyone (switch removed. Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
