@@ -7001,3 +7001,8 @@ Fast-tracked as **fix** after 0h 31m on For testers (2027-01-02T16:38:54Z → 20
 Canonical: wizard-os releases/0.3.1071.json (release train). SHA256: `70e832bf5de5e54835cf826b6321416ba66c4316315c6ee9799fe6bd6b80be9c`.
 Latest 0.3.1070 with Wizard UX 02d01d90 -> 0cfb5d62, Agent Service 92d8c789 -> 5e6aa294, App Manager c3f6954b -> 0f0ba4f1. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3480 Recommended fix: a running download shows its progress in Wizard and in Android's tray (Ph; humanitylabs-org/wizard-ux#3486 Recommended fix: the Interrupted card names the model that failed; humanitylabs-org/wizard-agent-service#1111 Recommended fix: a chat's Interrupted card goes away once the chat has its answer; humanitylabs-org/wizard-app-manager#2078 Recommended fix: the old Hermes' schedules stay off after a switch to standard. Stable stays 0.3.1070 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.1071
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2105 (release train). `releases/stable` → 0.3.1071; `promotions/0.3.1071.json` sha256 `7d5c67914bfd23679d628636c2ea232516d216fd9a6b5caabe818915f148f8f9`.
+Fast-tracked as **fix** after 0h 35m on For testers (2027-01-02T17:21:20Z → 2027-01-02T17:57:05Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1071.json`. Installed upgrade 0.3.1070 → 0.3.1071 passed: wizard-os docs/acceptance/promote-0.3.1071.md.
