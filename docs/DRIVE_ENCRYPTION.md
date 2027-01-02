@@ -7,7 +7,8 @@ itself is the install disk's job (wizard-os `spec/DISK_ENCRYPTION.md`) and is ne
     wam disk drive encrypt /mnt/photos          encrypt an ext4 drive in place; its files stay
     wam disk drive setup /dev/sdb /mnt/photos   erase a drive and set it up encrypted
 
-Home > Resources > Health names an unencrypted data drive and points here. Nothing encrypts a drive by itself.
+Home > Resources > Health names an unencrypted data drive and points here. Settings > Network & security names
+every data drive after the system disk, with how it unlocks. Nothing encrypts a drive by itself.
 
 ## The owner's yes
 
@@ -34,9 +35,11 @@ up to that point. No option skips this. The key is not printed anywhere else, lo
 4. A drive that is being encrypted takes no second key, so until then the key file holds the recovery key. At the end the
    service gives the box a key of its own, tests it and replaces the file. From then on the recovery key is on no disk.
 
-A failed step, or a box that goes off, before the header is written: everything is put back and the drive is as it was. After
-it: the drive opens at the next start and the service goes on where it was. Unplugged while it runs: plug it in and restart
-the box.
+A failed step, or a box that goes off, before the header is written: the drive is as it was, and the key, crypttab line
+and service are taken away (after a power cut the fstab line stays as written; it mounts the same drive at the same
+place). After it: the drive opens at the next start and the service goes on where it was. Either way the apps that were
+stopped start again once the drive is back and Docker answers; until then the service keeps trying. Unplugged while it
+runs: plug it in and restart the box.
 
 The service runs `/usr/local/lib/wizard/drive_worker.py`, a copy only root can change.
 

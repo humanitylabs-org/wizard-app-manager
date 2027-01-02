@@ -3441,7 +3441,7 @@ class StoreHandler(BaseHTTPRequestHandler):
             if method != "GET":
                 return self._json(405, {"error": "GET only"})
             from . import disk
-            return self._json(200, disk.public(disk.status(c.home, allow_sudo=False)))
+            return self._json(200, disk.settings(c.home))
         if app_id == MAIN_COMPARE_PATH:   # Settings → About: how far this shell is from main (main_compare.py)
             if method != "GET":
                 return self._json(405, {"error": "GET only"})

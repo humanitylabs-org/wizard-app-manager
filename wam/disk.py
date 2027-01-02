@@ -356,6 +356,10 @@ ENCRYPT_DRIVE = ("You can encrypt it and keep its files: run `wam disk drive` in
                  "It asks before it changes anything.")
 DRIVES = Path("/etc/wizard/drives")              # drive_worker.py: <name>.json while a drive is being encrypted
 TAKEN = "Anyone who takes this disk can read everything on it."
+UNLOCKS = {"chip": "unlocks with this box's security chip", "key-file": "unlocks with a key file on the system disk",
+           "passphrase": "asks for a passphrase"}
+SETTINGS_MAX = 300                               # the shell's disk-status.js cuts the line there
+MORE_DRIVES = " More drives: Home > Resources > Health."
 
 
 def _lines(p: Path) -> list[list[str]]:
@@ -385,7 +389,8 @@ def disks() -> list[dict]:
         tops = json.loads(out).get("blockdevices") or [] if rc == 0 else []
     except ValueError:
         tops = []
-    kept = {f[1] for f in _lines(FSTAB) if len(f) > 1}
+    from .drive_encrypt import _unescape
+    kept = {_unescape(f[1]) for f in _lines(FSTAB) if len(f) > 1}
     found = []
     for disk in tops:
         if disk.get("type") != "disk" or str(disk.get("kname")).startswith("zram"):
@@ -437,9 +442,9 @@ def _data_row(d: dict, vps: bool) -> dict:
                 "detail": f"{d['name']}. It is being encrypted while you use it, and goes on by itself after a restart. "
                           "Leave it plugged in."}
     if d["encrypted"] is True:
-        how = {"chip": "Unlocks with this box's security chip.", "key-file": "Unlocks with a key file on the system disk.",
-               "passphrase": "Asks for a passphrase."}.get(d["unlock"], "")
-        return {**row, "status": "ok", "value": "encrypted", "detail": f"{d['name']}. {how}".strip()}
+        how = UNLOCKS.get(d["unlock"], "")
+        return {**row, "status": "ok", "value": "encrypted",
+                "detail": f"{d['name']}. {how[:1].upper()}{how[1:]}{'.' if how else ''}".strip()}
     if vps:
         return {**row, "status": "ok", "value": "not encrypted by Wizard", "detail": f"{d['name']}. {LINES['vps'][0]}."}
     return {**row, "status": "warn", "value": "partly encrypted" if d["encrypted"] else "not encrypted",
@@ -481,6 +486,28 @@ def health_rows(home: Path) -> list[dict]:
         return []
 
 
+def settings(home: Path) -> dict:
+    """What Settings → Network & security shows: the system disk's line, then each data drive (wizard-os#2025)."""
+    res = status(Path(home), allow_sudo=False)
+    if res["platform"] in ("mac", "mac-guest"):        # its line already names the drives
+        return public(res)
+    try:
+        drives = [(d, _data_row(d, res["platform"] == "vps")) for d in disks() if not d["system"]]
+    except Exception as e:  # noqa: BLE001 (the system disk's line must not go with it)
+        print(f"note: data drives not checked ({type(e).__name__}: {str(e)[:160]})", file=sys.stderr, flush=True)
+        drives = []
+    line = res["line"]
+    for d, row in sorted(drives, key=lambda x: x[1]["status"] == "ok"):       # one that needs the owner first
+        how = UNLOCKS.get(d["unlock"]) if row["value"] == "encrypted" else None
+        more = f". Data drive {d['name'][:40]}: {row['value']}" + (f", {how}" if how else "")
+        if len(line) + len(more) + len(MORE_DRIVES) > SETTINGS_MAX:
+            line = line.rstrip(".") + "." + MORE_DRIVES
+            break
+        line = line.rstrip(".") + more
+    level = "warn" if res["level"] == "ok" and any(row["status"] != "ok" for _, row in drives) else res["level"]
+    return public({**res, "line": line, "level": level})
+
+
 def describe(res: dict) -> str:
     out = [res["line"]]
     if res.get("platform") in ("mac", "mac-guest"):
@@ -504,7 +531,7 @@ def describe(res: dict) -> str:
 
 
 def public(res: dict) -> dict:
-    """What the Settings route returns: the line and the yes/no facts, nothing about devices or hashes."""
+    """What the Settings route returns (see `settings`): the line and the yes/no facts, no paths, ids or hashes."""
     keep = ("platform", "state", "line", "level", "encrypted", "secure_boot", "temporary_key_present", "filevault")
     out = {k: res.get(k) for k in keep if k in res}
     if "chip" in res:

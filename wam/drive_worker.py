@@ -85,12 +85,16 @@ def note(name: str, job: dict) -> None:
 def start_apps(job: dict) -> bool:
     """Start what was stopped for the drive (stopped by hand, it stays down after a restart of the box), once the drive is at
     its folder. Without it an app would begin afresh in the empty folder on the system disk. `restart`: one that something
-    else started meanwhile has that empty folder."""
+    else started meanwhile has that empty folder. False: not yet, and `apps` still names them for the next try."""
     if not os.path.ismount(job["mount"]):
         run("mount", job["mount"], ok=False)
     if not os.path.ismount(job["mount"]):
         return False
     if job.get("apps"):
+        try:
+            run("docker", "version")         # no answer: keep the names, or nothing knows which apps to start
+        except Failed:
+            return False
         run("docker", "restart", *job["apps"], ok=False)
         job["apps"] = []
     return True
@@ -108,7 +112,8 @@ def forget(name: str, uuid: str = "") -> None:
     """Take away what was written for a drive that is not encrypted after all."""
     if CRYPTTAB.exists():
         save(CRYPTTAB, [x for x in CRYPTTAB.read_text().splitlines() if x.split()[:1] != [name]])
-    (DIR / f"{name}.key").unlink(missing_ok=True)
+    for key in (f"{name}.key", f"{name}.key.new"):
+        (DIR / key).unlink(missing_ok=True)
     (DIR / f"LUKS2-temp-{uuid}.new").unlink(missing_ok=True)      # cryptsetup's own, when it was cut off
     done(name)
 
@@ -134,6 +139,7 @@ def work(name: str) -> int:
     if not Path(device).exists():
         if plain(name, job["fs"]):           # the box went off before the encryption began
             if not start_apps(job):
+                print(f"waiting for {job['mount']} and Docker", flush=True)
                 return 75
             forget(name, job["uuid"])
             print("the encryption had not started; the drive is as it was", flush=True)
@@ -147,6 +153,7 @@ def work(name: str) -> int:
         p = subprocess.Popen(["cryptsetup", "reencrypt", "--resume-only", "--active-name", name, "--key-file", str(key),
                               "--batch-mode"], env=ENV, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
         while True:
+            started = started or start_apps(job)
             note(name, {**job, "percent": percent(device)})
             try:
                 p.wait(timeout=60)
@@ -156,7 +163,7 @@ def work(name: str) -> int:
         if p.returncode or encrypting(device):
             return p.returncode or 1
     if not (started or start_apps(job)):
-        print(f"encrypted, but not at {job['mount']} yet", flush=True)
+        print(f"encrypted; waiting for {job['mount']} and Docker", flush=True)
         return 75
     own_key(name, device)
     done(name)

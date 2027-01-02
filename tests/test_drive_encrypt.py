@@ -103,7 +103,7 @@ def test_encrypt_keeps_the_files_and_comes_back_at_the_same_place(photos):
     assert de.main(["encrypt", photos.spot]) == 0
     order = [f"{a[0]} {a[1]}" for a in photos.log if a[0] in ("docker", "umount", "e2fsck", "resize2fs", "cryptsetup", "mount")]
     assert order == ["docker stop", f"umount {photos.spot}", "e2fsck -f", "resize2fs /dev/sda1", "cryptsetup reencrypt",
-                     f"mount {photos.spot}", "docker restart"]
+                     f"mount {photos.spot}", "docker version", "docker restart"]
     init = photos.ran("cryptsetup reencrypt")[0]
     assert "--type luks2 --cipher aes-xts-plain64 --key-size 512" in init and "--reduce-device-size 32M" in init
     kib = int(photos.ran("resize2fs")[0].split()[-1].rstrip("K"))
@@ -191,6 +191,13 @@ def test_an_error_after_the_header_was_written_keeps_the_key(photos, monkeypatch
     monkeypatch.setattr(de, "run", run)
     assert de.main(["encrypt", photos.spot]) == 0
     assert list(photos.drives.glob("*.key")) and "wizard_" in (photos.etc / "crypttab").read_text()
+
+
+def test_docker_that_does_not_answer_leaves_the_apps_to_the_service(photos):
+    photos.fail["docker version"] = "no answer"
+    assert de.main(["encrypt", photos.spot]) == 0
+    assert "start by themselves once it does: photos-1" in photos.out[-1]
+    assert json.loads(next(photos.drives.glob("*.json")).read_text())["apps"] == ["photos-1"]
 
 
 def test_a_drive_that_stops_answering_keeps_its_key(photos):
@@ -356,6 +363,38 @@ def test_the_service_starts_no_app_without_the_drive(started):
     started.stays_away = True
     assert dw.work("w") == 75 and not started.ran("docker restart")
     assert json.loads((started.drives / "w.json").read_text())["apps"] == ["photos-1"]
+
+
+def test_apps_are_remembered_until_docker_answers(started, monkeypatch):
+    """After a power cut Docker may not be there yet: the apps stayed down, and nothing knew which they were."""
+    (dw.BY_UUID / FS).touch()
+    started.fail["docker version"] = "no answer"
+    assert dw.work("w") == 75 and not started.ran("docker restart")
+    assert json.loads((started.drives / "w.json").read_text())["apps"] == ["photos-1"]
+    started.fail.clear()
+    assert dw.work("w") == 0 and started.ran("docker restart") == ["docker restart photos-1"]
+
+
+def test_apps_come_back_while_the_drive_is_still_being_encrypted(started, monkeypatch):
+    (dw.BY_UUID / "L").touch()
+    left = [True, False]
+    monkeypatch.setattr(dw, "encrypting", lambda device: left.pop(0))
+    monkeypatch.setattr(dw, "percent", lambda device: 5)
+    started.fail["docker version"] = "no answer"
+
+    class P:
+        returncode, waits = None, 0
+
+        def wait(self, timeout):
+            self.waits += 1
+            if self.waits == 1:
+                assert json.loads((started.drives / "w.json").read_text())["apps"] == ["photos-1"]
+                started.fail.clear()
+                raise subprocess.TimeoutExpired("cryptsetup", timeout)
+            assert started.ran("docker restart") == ["docker restart photos-1"], "not only after days of encrypting"
+            self.returncode = 0
+    monkeypatch.setattr(dw.subprocess, "Popen", lambda argv, **kw: P())
+    assert dw.work("w") == 0 and len(started.ran("docker restart")) == 1
 
 
 def test_it_goes_on_says_how_far_and_then_replaces_the_key(started, monkeypatch):
