@@ -502,6 +502,7 @@ SERIOUS_KEYS = ("command", "entrypoint", "build")
 # Unmarked additions the App Manager makes to the agent's engine (wam/agent_link.py, wam/builder_bundle.py)
 WAM_TARGETS = ("/opt/wizard-os/skills", "/opt/wizard-files", "/opt/wizard-builder", "/media/Inbox")
 WAM_ENV = ("WIZARD_FILES_ROOT", "WIZARD_BUILDER_ROOT")
+AGENT_LOGIN_MARK = "x-wizard-agent-claude-login"   # ops/agent-runtime/agent_runtime.py in wizard-agent-service
 LEFT = "reported only: the owner's agent retires it (move the file aside, then `wam app update <app>`)"
 LEFT_STANDARD = "the next WizardOS update (or `wam hand-overrides`) puts the app back on its released version"
 LEFT_FILES = "kept: without it the app no longer sees these files of the owner"
@@ -519,10 +520,32 @@ def _vol_parts(v) -> tuple[str, str]:
     return (parts[0], parts[1]) if len(parts) > 1 else ("", parts[0])
 
 
+def _strip_agent_login(doc: dict) -> None:
+    """The container beside a Claude agent that keeps its copy of the Claude sign-in (wizard-agent-service#1092: the
+    agent runtime helper writes it). The agent's own mount and variable are in the mark like every other block's."""
+    mark = doc.get(AGENT_LOGIN_MARK)
+    svcs, tops = doc.get("services"), doc.get("volumes")
+    if not isinstance(mark, dict) or not isinstance(svcs, dict):
+        return
+    seeder, agent = str(mark.get("seeder")), svcs.get(mark.get("service"))
+    svcs.pop(seeder, None)
+    if isinstance(agent, dict) and isinstance(agent.get("depends_on"), (list, dict)) and seeder in agent["depends_on"]:
+        agent["depends_on"] = {k: v for k, v in agent["depends_on"].items() if k != seeder} \
+            if isinstance(agent["depends_on"], dict) else [s for s in agent["depends_on"] if s != seeder]
+        if not agent["depends_on"]:
+            agent.pop("depends_on")
+    if isinstance(tops, dict):
+        for name in mark.get("logins") or []:
+            tops.pop(name, None)
+        if not tops:
+            doc.pop("volumes")
+
+
 def _strip_wam(doc: dict) -> dict:
     """The override without what the App Manager wrote into it (its marked blocks and its known mounts)."""
     from . import browser_boundary, network
     network.strip_overlay(doc)
+    _strip_agent_login(doc)
     for key in [k for k in doc if isinstance(k, str) and k.startswith("x-wizard-") and isinstance(doc[k], dict)
                 and isinstance(doc[k].get("service"), str)]:   # browser boundary, owner proof, private first, ...
         browser_boundary._strip(doc, key)
