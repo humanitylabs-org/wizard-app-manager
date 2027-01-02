@@ -443,3 +443,90 @@ xargs() {{ cat >/dev/null; {f"rm -f {up}" if docker_stops else "true"}; }}"""
     r = subprocess.run(["bash", "-c", f"set -euo pipefail\n{stub}\n{body}\nif agent_up; then stop_agent; fi\necho MOVES"], capture_output=True, text=True)
     assert ("MOVES" in r.stdout) is ok and (r.returncode == 0) is ok, r.stdout + r.stderr
     assert ("stopping its containers directly" in r.stdout) is not wam_stops
+
+
+def _home_step(tmp_path, script: str, moved: bool, at_old: str, at_new: bool) -> subprocess.CompletedProcess:
+    """The lines that move the agent's home, run on real folders. at_old: none | empty | full | link."""
+    bk, happ, home = tmp_path / "bk", tmp_path / "happ", tmp_path / "home"
+    for d in (bk, happ, home / "acc"):
+        d.mkdir(parents=True)
+    ph = home / "acc" / ".hermes"
+    if moved:
+        (bk / "agent-home-moved").touch()
+    if at_new:
+        ph.mkdir(); (ph / "state.db").write_text("real")
+    if at_old in ("empty", "full"):
+        (happ / "data").mkdir()
+    if at_old == "full":
+        (happ / "data" / "state.db").write_text("real" if not at_new else "other")
+    if at_old == "link":
+        (happ / "data").symlink_to(ph)
+    end = {"migrate.sh": 'chown -R "$PUID', "rollback.sh": 'setfacl -bR "$HAPP/data"'}[script]
+    body = _between(script, "PH=/home/$APPACC/.hermes", end).replace("/home/", f"{home}/")
+    return subprocess.run(["bash", "-euc", f"APPACC=acc BK={bk} HAPP={happ}\n{body}"], capture_output=True, text=True)
+
+
+@pytest.mark.parametrize("moved,at_old,at_new", [
+    (False, "full", False),   # cut off before the move
+    (True, "full", False),    # noted, not moved yet
+    (True, "none", True),     # moved, no link yet
+    (True, "empty", True),    # ... and something made the folder again
+    (True, "link", True),     # moved and linked
+])
+def test_the_agents_home_is_found_wherever_the_cut_left_it(tmp_path, moved, at_old, at_new):
+    back, on = tmp_path / "back", tmp_path / "on"
+    r = _home_step(back, "rollback.sh", moved, at_old, at_new)
+    assert r.returncode == 0, r.stderr
+    assert not (back / "happ/data").is_symlink() and (back / "happ/data/state.db").read_text() == "real"
+    assert not (back / "home/acc/.hermes").exists()      # nothing of the agent's left where the account is deleted
+    r = _home_step(on, "migrate.sh", moved, at_old, at_new)
+    assert r.returncode == 0, r.stderr
+    assert (on / "happ/data").is_symlink() and (on / "home/acc/.hermes/state.db").read_text() == "real"
+
+
+@pytest.mark.parametrize("script", ["migrate.sh", "rollback.sh"])
+def test_two_agent_homes_are_never_chosen_between(tmp_path, script):
+    r = _home_step(tmp_path, script, True, "full", True)
+    assert r.returncode == 1 and "nothing was moved or deleted" in r.stderr
+    assert (tmp_path / "happ/data/state.db").read_text() == "other" and (tmp_path / "home/acc/.hermes/state.db").read_text() == "real"
+
+
+def test_rollback_stops_when_there_is_no_agent_home_at_all(tmp_path):
+    assert _home_step(tmp_path, "rollback.sh", False, "none", False).returncode == 1
+
+
+@pytest.mark.parametrize("script,start,end,frm,to", [
+    ("migrate.sh", "# on their own: an earlier run", 'loginctl enable-linger', "alex", "wizard-apps"),
+    ("rollback.sh", "# on their own: this script", '\nstep "5.', "wizard-apps", "alex"),
+])
+@pytest.mark.parametrize("left", ["from", "to"])
+def test_the_group_is_renamed_also_after_a_cut_between_user_and_group(tmp_path, script, start, end, frm, to, left):
+    linger = tmp_path / "linger"; linger.mkdir(); (linger / frm).touch()
+    (tmp_path / "linger.txt").write_text("alex\n")
+    there = frm if left == "from" else to
+    body = _between(script, start, end).replace("/var/lib/systemd/linger", str(linger))
+    r = subprocess.run(["bash", "-euc", f"""OLD=alex APPS=wizard-apps BK={tmp_path}
+getent() {{ [ "$2" = {there} ]; }}; groupmod() {{ echo "groupmod $*"; }}
+{body}"""], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == (f"groupmod -n {to} {frm}\n" if left == "from" else "")
+    assert not (linger / frm).exists() and (script == "migrate.sh" or (linger / "alex").exists())
+
+
+def test_a_second_signal_does_not_stop_the_undo(tmp_path):
+    (tmp_path / "rollback.sh").write_text("kill -TERM $PPID; kill -TERM $$; sleep 0.2; echo UNDONE\n")
+    m = tmp_path / "migrate.sh"
+    m.write_text(f"set -euo pipefail\nSTATE={tmp_path}\nAUID=1\n" + _between("migrate.sh", "put_back() {", "\nstep \"1.") + "\nkill -TERM $$\necho NOT-REACHED\n")
+    r = subprocess.run(["bash", str(m)], capture_output=True, text=True)
+    assert r.returncode == 143 and r.stdout == "UNDONE\n" and "the box is back" in r.stderr
+
+
+def test_a_backup_cut_off_half_way_is_taken_again(tmp_path):
+    bk = tmp_path / "bk"; (bk / "sudoers.d").mkdir(parents=True); (bk / "sudoers.d" / "half").touch()
+    etc = tmp_path / "etc"; (etc / "sudoers.d").mkdir(parents=True); (etc / "sudoers.d" / "90-owner").write_text("rule\n")
+    for n in ("passwd", "group", "shadow", "gshadow", "fstab"):
+        (etc / n).write_text("x\n")
+    body = _between("migrate.sh", 'if [ ! -f "$BK/done" ]', "# A migration that fails").replace("/etc/", f"{etc}/")
+    for _ in range(2):
+        subprocess.run(["bash", "-euc", f"BK={bk} OVR=/nope OWNER=alex AUID=1000 AHOME={tmp_path}\n{body}"], check=True)
+    assert [p.name for p in (bk / "sudoers.d").iterdir()] == ["90-owner"] and (bk / "done").exists()

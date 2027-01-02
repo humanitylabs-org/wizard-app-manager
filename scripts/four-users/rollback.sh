@@ -39,9 +39,16 @@ step "1. stop the Hermes app"
 if agent_up; then stop_agent; fi   # Docker down (a migration cut off half way): nothing runs, nothing to stop
 
 step "2. Hermes home back into app-data, owned by uid $AUID; override restored"
+PH=/home/$APPACC/.hermes
 if [ -L "$HAPP/data" ]; then
-  src=$(readlink "$HAPP/data"); rm "$HAPP/data"; mv "$src" "$HAPP/data"
+  PH=$(readlink "$HAPP/data"); touch "$BK/agent-home-moved"; rm "$HAPP/data"; mv "$PH" "$HAPP/data"
+elif [ -f "$BK/agent-home-moved" ] && [ -d "$PH" ]; then
+  # cut off between the move and the link (either direction). An empty folder in the old place is not the home.
+  [ ! -e "$HAPP/data" ] || rmdir "$HAPP/data" ||
+    { echo "two agent homes, $PH and $HAPP/data: nothing was moved or deleted" >&2; exit 1; }
+  mv "$PH" "$HAPP/data"
 fi
+[ -d "$HAPP/data" ] || { echo "the agent's home is neither in $HAPP/data nor in $PH; nothing was deleted" >&2; exit 1; }
 setfacl -bR "$HAPP/data" 2>/dev/null || true
 # what the agent saved there while it had its own account goes to the owner: that account is about to be removed
 for d in Inbox Imported Downloads; do
@@ -77,9 +84,12 @@ if [ "$CUR" = "$APPS" ]; then
   systemctl stop docker.socket docker.service
   systemctl stop "user@$AUID.service" || true
   pkill -u "$AUID" || true; sleep 2; pkill -9 -u "$AUID" || true
-  usermod -l "$OLD" "$APPS"; groupmod -n "$OLD" "$APPS"
-  [ -e "/var/lib/systemd/linger/$APPS" ] && mv "/var/lib/systemd/linger/$APPS" "/var/lib/systemd/linger/$OLD"
+  usermod -l "$OLD" "$APPS"
 fi
+# on their own: this script or migrate.sh can have been cut off right after the user's own rename
+if getent group "$APPS" >/dev/null && ! getent group "$OLD" >/dev/null; then groupmod -n "$OLD" "$APPS"; fi
+rm -f "/var/lib/systemd/linger/$APPS"
+if grep -qx "$OLD" "$BK/linger.txt" 2>/dev/null; then touch "/var/lib/systemd/linger/$OLD"; fi
 
 step "5. sudoers as they were"
 rm -f /etc/sudoers.d/90-wizard-* /etc/sudoers.d/wizard-os-maintenance

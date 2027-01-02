@@ -96,6 +96,7 @@ agent_up() { docker ps --format '{{.Names}}' | grep -q "^hermes-agent_$STORE-"; 
 
 step "0. backup of sudoers, passwd/group, override (once)"
 if [ ! -f "$BK/done" ]; then
+  rm -rf "$BK"; install -d -m 700 "$BK"   # a copy cut off half way is taken again
   cp -a /etc/sudoers.d "$BK/sudoers.d"
   cp -a /etc/passwd /etc/group /etc/shadow /etc/gshadow "$BK/"
   [ -f "$OVR" ] && cp -a "$OVR" "$BK/hermes-override.yml"
@@ -103,13 +104,13 @@ if [ ! -f "$BK/done" ]; then
   echo "$OWNER $AUID $AHOME" > "$BK/owner.txt"
   stat -c %a "$AHOME" > "$BK/home-mode"
   grep -E '^proc[[:space:]]+/proc[[:space:]]' /etc/fstab > "$BK/fstab-proc" || true
-  touch "$BK/done"
+  sync -f "$BK"; touch "$BK/done"; sync -f "$BK"   # "done" must never survive a power cut that the copies did not
 fi
 # A migration that fails or is interrupted part way puts the single-user box back itself. Not on a box that already
 # finished one: there a failed re-run only makes sure the services run. After a power cut nothing can run here: run
 # this script again (it continues), or rollback.sh.
 put_back() {
-  local rc=$?; trap - EXIT INT TERM HUP
+  local rc=$?; trap - EXIT; trap '' INT TERM HUP   # a second signal must not stop the undo half way
   [ "$rc" -eq 0 ] && return 0
   if [ -f "$STATE/complete" ]; then
     echo "migrate.sh failed (exit $rc) on a box that is already migrated: starting its services again" >&2
@@ -147,11 +148,12 @@ if [ "$OWNER" = "$OLD" ]; then
   systemctl stop "user@$AUID.service" || true
   pkill -u "$AUID" || true; sleep 2; pkill -9 -u "$AUID" || true
   usermod -l "$APPS" "$OLD"
-  groupmod -n "$APPS" "$OLD"
-  [ -e "/var/lib/systemd/linger/$OLD" ] && mv "/var/lib/systemd/linger/$OLD" "/var/lib/systemd/linger/$APPS"
   OWNER=$APPS
   RENAMED=1
 fi
+# on their own: an earlier run can have been cut off right after the line above
+if getent group "$OLD" >/dev/null && ! getent group "$APPS" >/dev/null; then groupmod -n "$APPS" "$OLD"; fi
+rm -f "/var/lib/systemd/linger/$OLD"
 loginctl enable-linger "$APPS" 2>/dev/null || touch "/var/lib/systemd/linger/$APPS"
 usermod -aG docker "$APPS"
 # Tailscale remembers its operator by NAME: a box whose operator was `wizard` must name wizard-apps now, or wam's
@@ -211,8 +213,13 @@ visudo -cq
 
 step "5. Hermes home -> /home/$APPACC/.hermes (0700, uid $PUID); app path becomes a symlink; engine runs as $PUID"
 PH=/home/$APPACC/.hermes
+# cut off between the move and the link: the home is already in $PH; an empty folder in its old place is not the home
+if [ -f "$BK/agent-home-moved" ] && [ -d "$PH" ] && [ ! -L "$HAPP/data" ] && [ -d "$HAPP/data" ]; then
+  rmdir "$HAPP/data" || { echo "two agent homes, $PH and $HAPP/data: nothing was moved or deleted" >&2; exit 1; }
+fi
 if [ -d "$HAPP/data" ] && [ ! -L "$HAPP/data" ]; then
   [ -e "$PH" ] && mv "$PH" "$PH.empty-$(date +%s)"
+  touch "$BK/agent-home-moved"; sync -f "$BK"   # from here on rollback.sh looks for the agent's home in $PH as well
   mv "$HAPP/data" "$PH"
   ln -s "$PH" "$HAPP/data"
 fi
