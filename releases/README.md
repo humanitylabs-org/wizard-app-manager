@@ -6933,3 +6933,9 @@ Channel: on latest only.
 
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2085 (release train). `releases/stable` → 0.3.1063; `promotions/0.3.1063.json` sha256 `03b6b1a4925d0280fbec80b3608b5050c6dcbbf6dcffcdab1095f79ad4d9c328`.
 Fast-tracked as **feature** after 0h 42m on For testers (2027-01-02T11:06:39Z → 2027-01-02T11:49:12Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1063.json`. Installed upgrade 0.3.1062 → 0.3.1063 passed: wizard-os docs/acceptance/promote-0.3.1063.md.
+
+## 0.3.1064 provenance
+
+Canonical: wizard-os releases/0.3.1064.json (release train). SHA256: `481a33a3558105b33763b543126855761b901041c8e455052e07dc84404c4d7c`.
+Latest 0.3.1063 with Agent Service cf226e0b -> daf53336, App Manager c14d1d99 -> be5f71c1. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-agent-service#1105 Recommended fix: an agent's tool list holds only what that agent may use. Stable stays 0.3.1063 until the installed upgrade test passes.
+Channel: on latest only.
