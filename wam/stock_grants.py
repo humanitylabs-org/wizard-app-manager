@@ -568,7 +568,11 @@ def _provider_folders(app: dict, apps: list[dict], f: dict, files: Files) -> Non
             continue
         rel = f"data/{share.get('path')}"
         full = Path(p["data"]) / rel
-        if full.is_dir():
+        try:
+            there = full.is_dir()
+        except PermissionError:   # the data folder of a `private_data` app the App Manager installed is root's alone
+            there = files.rt().stat(full) is not None
+        if there:
             continue
         try:
             files.folder(Path(p["data"]), rel, 0o700)
