@@ -79,8 +79,7 @@ def store(monkeypatch, tmp_path):
     for name in HANDLERS:
         monkeypatch.setattr(cli.StoreHandler, name, lambda self, *a, _n=name: self._json(299, {"reached": _n}))
     from wam import disk, main_compare, recommended
-    monkeypatch.setattr(disk, "status", lambda *a, **k: {})
-    monkeypatch.setattr(disk, "public", lambda s: {"reached": "disk"})
+    monkeypatch.setattr(disk, "settings", lambda home: {"reached": "disk"})
     monkeypatch.setattr(main_compare, "compare", lambda c: {"reached": "main-compare"})
     monkeypatch.setattr(recommended, "listing", lambda c: {"reached": "recommended"})
     monkeypatch.setattr(cli.StoreHandler, "cfg", SimpleNamespace(home=tmp_path, index="x"), raising=False)
