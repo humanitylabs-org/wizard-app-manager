@@ -70,7 +70,8 @@ export class AppLifecycleCommand {
     }
 
     // Set permissions
-    if (!options.preservePermissions) await appFilesManager.setAppDataDirPermissions(appUrn);
+    if (options.preservePermissions) await appFilesManager.closePrivateFolder(appUrn);
+    else await appFilesManager.setAppDataDirPermissions(appUrn);
   }
 
   protected handleAppError = async (err: unknown, appId: string, event: string): Promise<{ success: false; message: string }> => {
