@@ -5,8 +5,8 @@ every entry, a socket can't be opened (ENXIO), and one socket fails the whole up
 sockets; stock Runtipi has no setting for it. Extra agents keep running while the Agent Service is stopped, so their
 `ingress.sock` is alive at that moment and deleting it would cut the agent off until it restarts. A rename keeps a live
 socket working, so each one is moved beside the app's data (same disk, `<app-data>/.wam-aside-sockets/<store>/<app>`)
-and moved back to its own path when the copy is done. One nobody listens on any more is a leftover, not data: it is not
-put back, because an app that cleans up when it stops may not start with it there.
+and moved back to its own path when the copy is done. Only one whose program ended meanwhile (the app's own: it was
+stopped for the copy) stays away: that program could not clean up after itself, and may not start with it there.
 
 One helper in the runtipi container does the moving as root (the files are the agents' own). It puts everything back
 when wam ends the conversation or dies.
@@ -72,13 +72,13 @@ const sockets = () => quiet(() => {
   const fd = open(data);
   try { return look(fd, '', []); } finally { fs.closeSync(fd); }
 }) || [];
-let count = 0;
+let count = 0, before = null;   // before: the names bound when the helper started
 function park(rel) {
   quiet(() => inside(rel, (from) => {
     if (!fs.lstatSync(from).isSocket()) return;
     fs.mkdirSync(aside, { recursive: true, mode: 0o700 });
     const to = path.join(aside, `${process.pid}-${Date.now()}-${count++}`);
-    fs.writeFileSync(`${to}.json`, JSON.stringify(rel));
+    fs.writeFileSync(`${to}.json`, JSON.stringify({ rel, live: !!before && before.has(path.basename(rel)) }));
     try {
       fs.renameSync(from, to);
       if (!fs.lstatSync(to).isSocket()) { fs.renameSync(to, from); throw new Error('no longer a socket'); }
@@ -97,18 +97,22 @@ function bound() {
       if (['ENOENT', 'ESRCH', 'EINVAL'].includes(e.code)) continue;   // ended meanwhile
       return null;
     }
-    for (const line of text.split('\n')) if (line.includes('/')) names.add(path.basename(line));
+    for (const line of text.split('\n')) {   // Num RefCount Protocol Flags Type St Inode Path
+      const at = /^(?:\S+\s+){7}(.+)$/.exec(line.trimStart());
+      if (at) names.add(path.basename(at[1]));
+    }
   }
   return names;
 }
 function back() {
-  const waiting = quiet(() => fs.readdirSync(aside)) || [], alive = waiting.length ? bound() : null;
+  const waiting = quiet(() => fs.readdirSync(aside)) || [], now = waiting.length ? bound() : null;
   for (const name of waiting) {
     if (!name.endsWith('.json')) continue;
     const record = path.join(aside, name), from = record.slice(0, -5);
     try {
-      const rel = JSON.parse(fs.readFileSync(record, 'utf8'));
-      if (fs.existsSync(from) && (!alive || alive.has(path.basename(rel)))) {
+      const { rel, live } = JSON.parse(fs.readFileSync(record, 'utf8'));
+      const ended = live && now && !now.has(path.basename(rel));
+      if (fs.existsSync(from) && !ended) {
         // a link never replaces what the app made there meanwhile
         quiet(() => inside(rel, (to) => {
           try { fs.linkSync(from, to); } catch (e) { if (e.code !== 'EEXIST') throw e; }
@@ -128,7 +132,7 @@ process.stdin.on('error', () => { ended = true; });
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 (async () => {
   back();   // what an interrupted update left aside
-  try { known = sockets(); } catch (e) { note('not looked through', e); }
+  try { before = bound(); known = sockets(); } catch (e) { note('not looked through', e); }
   console.log('ready');
   let parked = false;
   while (!ended) {

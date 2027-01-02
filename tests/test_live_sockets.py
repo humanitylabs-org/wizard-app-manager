@@ -9,6 +9,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -49,9 +50,10 @@ def box(tmp_path, monkeypatch):
     b = Box()
     b.data, b.serve, b.started = data, serve, []
     b.aside = base / live_sockets.ASIDE
-    b.live, b.dead = gateway / "ingress.sock", gateway / f"left-{os.getpid()}.sock"   # a name no other process on this machine has
-    b.server = serve(b.live)
-    serve(b.dead).close()
+    # the agent's (its container runs on), the app's own (ends with the app; a name nothing else here has), a leftover
+    b.live, b.own, b.left = gateway / "ingress.sock", gateway / f"own-{os.getpid()}.sock", gateway / "left.sock"
+    b.server, b.app = serve(b.live), serve(b.own)
+    serve(b.left).close()
 
     def answers(path: Path) -> bool:
         with socket.socket(socket.AF_UNIX) as s:
@@ -99,16 +101,17 @@ def until(ok, seconds=10):
         real_sleep(0.02)
 
 
-def test_a_live_socket_comes_back_as_it_was_and_a_leftover_does_not(box):
+def test_all_come_back_as_they_were_but_the_stopped_app_s_own(box):
     inode = box.live.stat().st_ino
     p = live_sockets._start(URN)
     live_sockets._say(p, "park")
     until(lambda: not sockets(box.data))
     box.serve(box.data / "data/tick.sock")       # an agent makes another one during the copy
     until(lambda: not sockets(box.data))
+    box.app.close()
     live_sockets._say(p, "back")
     until(lambda: not box.aside.exists())
-    assert sockets(box.data) == ["data/agents/one/gateway/ingress.sock", "data/tick.sock"]
+    assert sockets(box.data) == [f"data/agents/one/gateway/{n}.sock" for n in ("ingress", "left")] + ["data/tick.sock"]
     assert box.live.stat().st_ino == inode
     assert not box.visited()             # looking whether it is alive is never a connection to it
     assert box.answers(box.live)
@@ -149,14 +152,35 @@ def test_a_newer_socket_in_its_place_is_kept(box):
     assert box.live.stat().st_ino == inode and not box.aside.exists()
 
 
+@pytest.mark.parametrize("renamed", [False, True])
+def test_a_live_socket_bound_by_another_name_comes_back(box, renamed):
+    """Bound by its file name alone, or bound under a first name and renamed into place."""
+    code = ("import os, socket, sys, time\ns = socket.socket(socket.AF_UNIX)\ns.bind(sys.argv[1])\ns.listen(5)\n"
+            "os.rename(sys.argv[1], 'odd.sock')\nprint('up', flush=True)\ntime.sleep(60)")
+    agent = subprocess.Popen([sys.executable, "-c", code, "first.sock" if renamed else "odd.sock"],
+                             cwd=box.data, stdout=subprocess.PIPE)
+    try:
+        assert agent.stdout.readline() == b"up\n"
+        p = live_sockets._start(URN)
+        live_sockets._say(p, "park")
+        until(lambda: not sockets(box.data))
+        live_sockets._end(p, URN)
+        assert box.answers(box.data / "odd.sock")
+    finally:
+        agent.kill()
+        agent.wait()
+        agent.stdout.close()
+
+
 def test_where_the_kernel_cannot_be_asked_every_socket_goes_back(box):
     box.proc[0] = "/nowhere"
     before = sockets(box.data)
     p = live_sockets._start(URN)
     live_sockets._say(p, "park")
     until(lambda: not sockets(box.data))
+    box.app.close()
     live_sockets._end(p, URN)
-    assert sockets(box.data) == before and len(before) == 2
+    assert sockets(box.data) == before and len(before) == 3
 
 
 # ---- Runtipi's job --------------------------------------------------------------------------------------------------
@@ -265,7 +289,7 @@ def test_an_app_with_sockets_in_its_data_updates_on_stock_runtipi(box, tmp_path,
     out = _update(tmp_path, monkeypatch, rt)
     assert not out.get("error") and out["version"] == 2 and rt.updates == 1
     assert rt.copied == ["chat.json"]
-    assert sockets(box.data) == ["data/agents/one/gateway/ingress.sock"] and box.answers(box.live)
+    assert len(sockets(box.data)) == 3 and box.answers(box.live)
     assert not box.aside.exists()
 
 
