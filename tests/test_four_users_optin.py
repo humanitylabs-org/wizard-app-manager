@@ -530,3 +530,27 @@ def test_a_backup_cut_off_half_way_is_taken_again(tmp_path):
     for _ in range(2):
         subprocess.run(["bash", "-euc", f"BK={bk} OVR=/nope OWNER=alex AUID=1000 AHOME={tmp_path}\n{body}"], check=True)
     assert [p.name for p in (bk / "sudoers.d").iterdir()] == ["90-owner"] and (bk / "done").exists()
+
+
+@pytest.mark.parametrize("env", [
+    "      WIZARD_FILES_ROOT: /opt/wizard-files\n",                                                  # never migrated
+    '      HERMES_UID: "1000"\n      HERMES_GID: "1000"\n      WIZARD_FILES_ROOT: /opt/wizard-files\n',   # ids set before
+    "      WIZARD_FILES_ROOT: /opt/wizard-files\n      HERMES_GID: '1000'\n      HERMES_UID: 1000\n",
+])
+def test_the_agents_uid_is_written_once_however_often_migrate_runs(tmp_path, env):
+    ovr = tmp_path / "docker-compose.yml"
+    other = '  hermes-agent:\n    environment:\n      HERMES_UID: "7"\n'
+    ovr.write_text("services:\n  hermes-agent-engine:\n    volumes: []\n    environment:\n" + env
+                   + "    networks: !override\n      wizard-core: null\n" + other)
+    ovr.chmod(0o640)
+    edit = _between("migrate.sh", 'python3 - "$OVR"', '\nstep "5b.')
+    texts = []
+    for _ in range(3):
+        subprocess.run(["bash", "-euc", f"OVR={ovr} PUID=1001 PGID=1001\n{edit}"], check=True, capture_output=True)
+        texts.append(ovr.read_text())
+    assert texts[0] == texts[1] == texts[2]
+    engine, rest = texts[0].split("  hermes-agent:\n")
+    assert engine.count("HERMES_UID") == engine.count("HERMES_GID") == 1
+    assert 'HERMES_UID: "1001"' in engine and 'HERMES_GID: "1001"' in engine and "WIZARD_FILES_ROOT" in engine
+    assert rest == other.split("\n", 1)[1]              # another service's own setting is left alone
+    assert ovr.stat().st_mode & 0o777 == 0o640 and [x.name for x in tmp_path.iterdir()] == ["docker-compose.yml"]

@@ -235,7 +235,7 @@ chmod o-rwx "$PH"
 # HERMES_UID/GID in the engine's environment (the release compose says 1000). Text edit: the file has !override
 # tags that a plain YAML loader refuses, and wam keeps the parts of this file it did not write.
 python3 - "$OVR" "$PUID" "$PGID" <<'PY'
-import re, sys
+import os, re, sys
 p, uid, gid = sys.argv[1:]
 lines = open(p).read().split("\n")
 out, in_eng, in_env, done = [], False, False, False
@@ -244,14 +244,18 @@ for i, l in enumerate(lines):
         in_eng = l.strip() == "hermes-agent-engine:"; in_env = False
     elif re.match(r"^\S", l):
         in_eng = in_env = False
-    if in_eng and re.match(r"^      HERMES_[UG]ID:", l) and not done:
-        continue                                     # rewritten below
+    if in_eng and re.match(r"^      HERMES_[UG]ID:", l):
+        continue    # written below; also the ones an earlier, cut off run wrote (a key twice and Docker refuses the file)
     out.append(l)
     if in_eng and l == "    environment:" and not done:
         out += [f'      HERMES_UID: "{uid}"', f'      HERMES_GID: "{gid}"']; done = True
 if not done:
     sys.exit("no environment: block under hermes-agent-engine in " + p)
-open(p, "w").write("\n".join(out))
+st, tmp = os.stat(p), p + ".four-users-tmp"
+with open(tmp, "w") as f:                            # whole or not at all, also when the power goes
+    f.write("\n".join(out)); f.flush(); os.fsync(f.fileno())
+os.chown(tmp, st.st_uid, st.st_gid); os.chmod(tmp, st.st_mode & 0o7777)
+os.replace(tmp, p)
 print("override: HERMES_UID/GID =", uid, gid)
 PY
 
