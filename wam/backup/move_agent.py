@@ -203,7 +203,7 @@ def _active(stage: Path) -> dict:
     def read(rel: str) -> bytes | None:
         p = stage / rel
         return p.read_bytes() if p.is_file() else None
-    return agentlib.active_record(*(read(rel) for rel in agentlib.ACTIVE_FILES))
+    return agentlib.active_of_home(read, {p.name for p in stage.glob("profiles/*")})
 
 
 def _hand_over(box: Box, target: Agent, stage: Path) -> None:
@@ -299,7 +299,8 @@ def _swap(box: Box, r, target: Agent, stage: Path, hold) -> dict:
     # this box's wiring wins over the host's settings, messaging off, cron paused (as after an import)
     rep = {"replaced_env_keys": agentlib.env_merge(target.home, agentlib.wizard_env_lines(before))}
     wiring = agentlib.wizard_wiring(before)
-    rep.update(agentlib.last_json_line(box.runner.python(target, agentlib.POST_IMPORT, json.dumps(wiring))))
+    rep.update(agentlib.in_every_home(box.runner, target, agentlib.POST_IMPORT, wiring))
+    rep["notes"] = agentlib.profile_notes(MAIN_AGENT, rep, agentlib.NOT_PAUSED)
     r.step(kind="agent_imported", agent=MAIN_AGENT)
     hold.release()                         # the data is in place: the watches may give the agent its networks again
     restore._start_agent(box, target)

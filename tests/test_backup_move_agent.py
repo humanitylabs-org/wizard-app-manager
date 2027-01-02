@@ -310,6 +310,32 @@ def test_activate_retires_the_old_schedules_and_undo_gives_them_back(scheduled):
     assert _on(b.main) == set()
 
 
+def test_a_named_profile_waits_for_activate_too(scheduled):
+    """#2079: one gateway runs the jobs and messaging of every profile, so none of them may start before activate."""
+    b = scheduled
+    _schedules(b.coder, [{"id": "p1", "enabled": True}, {"id": "p2", "enabled": False, "state": "paused"},
+                         {"id": "p3", "enabled": True, "run_at": "past"}])
+    _w(b.hermes / "profiles/coder/.env", "TELEGRAM_BOT_TOKEN=coder-token\n")
+    _w(b.hermes / "profiles/plain/config.yaml", "model: {}  # mine\n")
+    _w(b.hermes / "profiles/broken/cron/jobs.json", "{not json")
+    copy = b.agent / "profiles"
+    code, res = run(b, "move-agent", "--yes")
+    assert code == 0, res
+    assert _on(copy / "coder/cron/jobs.json") == set() and _on(b.agent / "cron/jobs.json") == set()
+    assert yaml.safe_load((copy / "coder/config.yaml").read_text())["platforms"]["telegram"]["enabled"] is False
+    assert (copy / "plain/config.yaml").read_text() == "model: {}  # mine\n"
+    assert len(res["agent"]["notes"]) == 1 and "profile broken" in res["agent"]["notes"][0]
+    assert _on(b.coder) == {"p1", "p3"}                                     # the host's own run on until activate
+    (b.hermes / "profiles/broken/cron/jobs.json").unlink()
+    (copy / "broken/cron/jobs.json").unlink()
+    code, res = run(b, "activate", "--old-is-off")
+    assert code == 0 and res["notes"] == [], res
+    coder = res["agents"]["hermes"]["profiles"]["coder"]
+    assert coder["resumed_jobs"] == ["p1"] and coder["expired_jobs"] == ["p3"]
+    assert _on(copy / "coder/cron/jobs.json") == {"p1"} and _on(b.coder) == set()
+    assert yaml.safe_load((copy / "coder/config.yaml").read_text())["platforms"]["telegram"]["enabled"] is True
+
+
 def test_activate_resumes_nothing_when_the_old_schedules_cannot_be_paused(scheduled):
     b = scheduled
     assert run(b, "move-agent", "--yes")[0] == 0
@@ -366,8 +392,9 @@ def test_a_second_switch_after_an_import_takes_over_what_the_first_one_paused(sc
     assert _on(b.main) == _on(b.coder) == set()
     code, res = run(b, "move-agent", "--yes")
     assert code == 0 and res["active_before"]["cron"] == ["j1", "old"], res
-    assert _on(b.main) == set() and _on(b.agent / "profiles/coder/cron/jobs.json") == {"p1"}
-    assert run(b, "activate", "--old-is-off")[0] == 0
+    coder = b.agent / "profiles/coder/cron/jobs.json"
+    assert res["active_before"]["profiles"]["coder"]["cron"] == ["p1"] and _on(b.main) == _on(coder) == set()
+    assert run(b, "activate", "--old-is-off")[0] == 0 and _on(coder) == {"p1"}
     assert _on(b.agent / "cron/jobs.json") == {"j1", "old"} and _on(b.main) == set()
     assert run(b, "undo")[0] == 0 and _on(b.main) == set()                  # the agent of the first switch runs them
     host_schedules.settle(b.box(), host_runs=True)

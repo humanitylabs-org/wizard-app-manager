@@ -112,6 +112,8 @@ HERMES_MODS = {
         def pause_job(job_id, reason=None):
             _upd(job_id, enabled=False, state="paused", paused_at="now", paused_reason=reason)
         def resume_job(job_id):
+            if any(j["id"] == job_id and j.get("run_at") == "past" for j in load_jobs()):
+                raise ValueError("Cannot resume: one-shot time is in the past")
             _upd(job_id, enabled=True, state="scheduled", paused_at=None, paused_reason=None)
     ''',
     "gateway/__init__.py": "",
@@ -119,12 +121,11 @@ HERMES_MODS = {
         from enum import Enum
         class Platform(Enum):
             LOCAL = "local"; TELEGRAM = "telegram"; DISCORD = "discord"; SLACK = "slack"
-            API_SERVER = "api_server"; WEBHOOK = "webhook"; SIGNAL = "signal"
+            API_SERVER = "api_server"; WEBHOOK = "webhook"; SIGNAL = "signal"; RELAY = "relay"
     ''',
     "gateway/config_env.py": '''
         from gateway.config import Platform
-        _ENV_ENABLE_CREDENTIALS = {Platform.TELEGRAM: ("TELEGRAM_BOT_TOKEN",), Platform.DISCORD: ("DISCORD_BOT_TOKEN",),
-                                   Platform.SLACK: ("SLACK_BOT_TOKEN",)}
+        _ENV_ENABLE_CREDENTIALS = {Platform.RELAY: ("GATEWAY_RELAY_URL",)}      # the rest are plugins since v0.23
     ''',
 }
 

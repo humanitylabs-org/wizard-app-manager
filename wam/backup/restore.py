@@ -220,7 +220,7 @@ def summary(m: dict) -> dict:
             "agents": [a.get("id") for a in m.get("agents", [])],
             "apps": [{"id": a.get("id"), "version": a.get("version"), "commit": a.get("commit")} for a in m.get("apps", [])],
             "files": m.get("files"),
-            "active": {"agents": {k: {"messaging": len(v.get("messaging", [])), "cron": len(v.get("cron", []))}
+            "active": {"agents": {k: agentlib.active_counts(v)
                                   for k, v in (m.get("active", {}).get("agents") or {}).items()},
                        "schedule": (m.get("active") or {}).get("schedule")},
             # what the backup left out when it was made (#885: a host Hermes main agent): verify and import say so
@@ -288,13 +288,15 @@ def _data_missing(a: dict, stage: Path | None) -> dict:
 
 def _active_from_archives(m: dict, stage: Path) -> dict:
     """The manifest's `active` record. Scheduled backups made before #1854 say nothing was on in any agent: an agent
-    with an empty record gets the one its staged archive shows (also empty when really nothing was on)."""
+    with an empty record gets the one its staged archive shows (also empty when really nothing was on). Backups made
+    before #2079 never name what was on in a named profile: that comes from the archive too."""
     active = m.get("active") or {}
     agents = dict(active.get("agents") or {})
     for a in m.get("agents") or []:
         got = agents.get(a["id"]) or {}
-        if not got.get("messaging") and not got.get("cron"):
-            agents[a["id"]] = agentlib.active_from_zip(stage / "agents" / a["id"] / "hermes-backup.zip")
+        if "profiles" not in got:
+            shown = agentlib.active_from_zip(stage / "agents" / a["id"] / "hermes-backup.zip")
+            agents[a["id"]] = {**shown, **got} if got.get("messaging") or got.get("cron") else shown
     return {**active, "agents": agents}
 
 
@@ -1185,6 +1187,7 @@ def _apply(box: Box, r: _Restore, p: dict, current_agents: list[Agent], hold: re
             _start_agent(box, a)
         except (RuntipiError, HermesError) as e:
             notes.append(f"agent {k}: start failed: {e}")
+    notes += [n for rep in agent_reports.values() for n in rep.get("notes") or []]
     datafs.rmtree(stage, ignore_errors=True)
     datafs.rmtree(r.froot / "stage", ignore_errors=True)
     kept = sorted(n for n in PER_MACHINE if (box.home / n).exists())
@@ -1354,7 +1357,7 @@ def _import_agent(box: Box, r: _Restore, k: str, a: Agent, existing: dict, insta
     if wiring.get("present"):
         rep["replaced_env_keys"] = agentlib.env_merge(a.home, env_lines)
     try:
-        out = box.runner.python(a, agentlib.POST_IMPORT, json.dumps(wiring))
+        done = agentlib.in_every_home(box.runner, a, agentlib.POST_IMPORT, wiring)
     except (HermesError, OSError) as e:
         if not rep.get("app_not_installed"):
             raise
@@ -1363,7 +1366,8 @@ def _import_agent(box: Box, r: _Restore, k: str, a: Agent, existing: dict, insta
             f"agent {k}: its home is restored, but this box's Wizard settings were not applied to it yet ({e})"[:600])
         r.step(kind="agent_imported", agent=k)
         return rep
-    rep.update(agentlib.last_json_line(out))
+    rep.update(done)
+    rep["notes"] = agentlib.profile_notes(k, rep, agentlib.NOT_PAUSED)
     rep["wiring_kept"] = bool(wiring.get("present"))
     r.step(kind="agent_imported", agent=k)
     return rep
@@ -1920,8 +1924,9 @@ def activate(box: Box, old_is_off: bool) -> dict:
         want = (active.get("agents") or {}).get(k) or {"messaging": [], "cron": []}
         a = Agent(k, v.get("main", False), Path(v["home"]), v["runtime"], v.get("urn"),
                   Path(v["folder"]) if v.get("folder") else None)
-        rep = agentlib.last_json_line(box.runner.python(a, agentlib.ACTIVATE, json.dumps(want)))
+        rep = agentlib.in_every_home(box.runner, a, agentlib.ACTIVATE, want)
         out["agents"][k] = rep
+        out["notes"] += agentlib.profile_notes(k, rep, "its schedules and messaging were not all turned on")
         try:
             if a.runtime == "host":
                 box.runner.gateway(a, "restart")
