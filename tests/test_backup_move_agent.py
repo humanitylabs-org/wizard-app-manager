@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 from backup_fakes import _w, hermes_home, make_fresh, write_tools  # noqa: E402
 from wam import alongside_off, restore_lock  # noqa: E402
+from wam.backup.capture import box_name  # noqa: E402
 from wam.backup import cli as bcli, host_schedules, move_agent, restore  # noqa: E402
 
 GB = 1 << 30
@@ -352,3 +353,33 @@ def test_alongside_gets_the_schedules_back_and_leaving_it_retires_them_again(sch
     (b.home / "host-leftovers.json").unlink()
     host_schedules.settle(b.box())
     assert _on(b.main) == _on(b.coder) == set()
+
+
+def test_a_second_switch_after_an_import_takes_over_what_the_first_one_paused(scheduled):
+    """A switch by export and import, back with `wam alongside`, and then by `move-agent`."""
+    b = scheduled
+    first = b.home / "restores/20260101-000000-aaaaaa/journal.json"
+    source = {"mode": "alongside", "hermes_home": str(b.hermes), "paths": {"wizard_home": str(b.home)}}
+    _w(first, json.dumps({"kind": "import", "status": "restored", "activated_at": 1_790_000_000,
+                          "manifest": {"name": box_name(b.box()), "source": source}}))
+    host_schedules.settle(b.box())                                          # `wam alongside --off`
+    assert _on(b.main) == _on(b.coder) == set()
+    code, res = run(b, "move-agent", "--yes")
+    assert code == 0 and res["active_before"]["cron"] == ["j1", "old"], res
+    assert _on(b.main) == set() and _on(b.agent / "profiles/coder/cron/jobs.json") == {"p1"}
+    assert run(b, "activate", "--old-is-off")[0] == 0
+    assert _on(b.agent / "cron/jobs.json") == {"j1", "old"} and _on(b.main) == set()
+    assert run(b, "undo")[0] == 0 and _on(b.main) == set()                  # the agent of the first switch runs them
+    host_schedules.settle(b.box(), host_runs=True)
+    assert _on(b.main) == {"j1", "old"} and _on(b.coder) == {"p1"}
+
+
+def test_a_copy_that_waits_for_activate_leaves_the_schedules_to_the_host(scheduled):
+    b = scheduled
+    _w(b.home / "restores/20260101-000000-aaaaaa/journal.json", json.dumps({
+        "kind": "agent-move", "status": "restored", "activated_at": 1_790_000_000,
+        "manifest": {"source": {"mode": "alongside", "hermes_home": str(b.hermes)}}}))
+    last = b.home / "restores/last.json"
+    assert not last.exists() and run(b, "move-agent", "--yes")[0] == 0
+    host_schedules.settle(b.box())
+    assert _on(b.main) == {"j1", "old"}

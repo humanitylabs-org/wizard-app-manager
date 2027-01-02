@@ -134,31 +134,54 @@ def retire(box: Box, j: dict, save, before: float | None = None) -> int:
     return count
 
 
-def give_back(box: Box, j: dict, save) -> None:
+def _resume(path: Path, was: dict) -> None:
     """Every schedule `retire` paused is again what it was. One the owner changed there since stays as he left it."""
+    if not path.is_file():
+        return
+    with _locked(path.parent):
+        data, rows = _read(path)
+        mine = [r for r in rows if _id(r) in was and r.get("paused_reason") == REASON]
+        for r in mine:
+            for k in FIELDS:
+                r.pop(k, None)
+            r.update(was[_id(r)])
+            # A time that passed meanwhile was the container agent's run. Without one Hermes takes the next.
+            if (r.get("schedule") or {}).get("kind") in ("cron", "interval") \
+                    and (_time(r.get("next_run_at")) or 0) < time.time():
+                r["next_run_at"] = None
+        if mine:
+            _write(path, data)
+
+
+def give_back(box: Box, j: dict, save) -> None:
     rec = j.get(KEY)
     if not rec:
         return
     folder = _folder(box, rec["home"])
     for rel, was in rec["files"].items():
-        path = folder / rel
-        if not path.is_file():
-            continue
-        with _locked(path.parent):
-            data, rows = _read(path)
-            mine = [r for r in rows if _id(r) in was and r.get("paused_reason") == REASON]
-            for r in mine:
-                for k in FIELDS:
-                    r.pop(k, None)
-                r.update(was[_id(r)])
-                # A time that passed meanwhile was the container agent's run. Without one Hermes takes the next.
-                if (r.get("schedule") or {}).get("kind") in ("cron", "interval") \
-                        and (_time(r.get("next_run_at")) or 0) < time.time():
-                    r["next_run_at"] = None
-            if mine:
-                _write(path, data)
+        _resume(folder / rel, was)
     del j[KEY]
     save()
+
+
+def _journals(box: Box) -> list[tuple[Path, dict]]:
+    out = []
+    for p in sorted((Path(box.home) / "restores").glob("*/journal.json")):
+        with contextlib.suppress(OSError, ValueError):
+            j = json.loads(p.read_text())
+            if isinstance(j, dict):
+                out.append((p, j))
+    return out
+
+
+def resume_copy(box: Box, home: Path, stage: Path) -> None:
+    """A new copy of a host Hermes that an earlier switch paused: in the copy they are what they were, so `activate`
+    knows which ones to start. The host's own stay paused."""
+    for _, j in _journals(box):
+        rec = j.get(KEY) or {}
+        if rec.get("home") == str(home):
+            for rel, was in rec["files"].items():
+                _resume(Path(stage) / rel, was)
 
 
 def settle(box: Box, host_runs: bool | None = None) -> None:
@@ -166,17 +189,14 @@ def settle(box: Box, host_runs: bool | None = None) -> None:
     the agent this box uses now."""
     from .restore import _write_json
     host_runs = box.mode() == "alongside" if host_runs is None else host_runs
-    for p in sorted((Path(box.home) / "restores").glob("*/journal.json")):
-        try:
-            j = json.loads(p.read_text())
-        except (OSError, ValueError):
-            continue
-        if not isinstance(j, dict):
-            continue
-
+    journals = _journals(box)
+    # Only the newest switch says who runs them: a new copy that waits for `activate` leaves them to the host.
+    newest = next((p for p, j in reversed(journals) if j.get("status") == "restored"
+                   and original_home(box, j.get("manifest") or {}, j.get("kind"))), None)
+    for p, j in journals:
         def save(p=p, j=j):
             _write_json(p, j)
         if host_runs or j.get("status") == "undone":
             give_back(box, j, save)
-        elif j.get("status") == "restored" and j.get("activated_at") and not (j.get(KEY) or {}).get("done"):
+        elif p == newest and j.get("activated_at") and not (j.get(KEY) or {}).get("done"):
             retire(box, j, save, before=j["activated_at"])

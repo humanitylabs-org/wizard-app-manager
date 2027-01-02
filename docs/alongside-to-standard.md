@@ -1,8 +1,9 @@
 # From alongside to standard mode (#1839)
 
 An alongside box runs WizardOS next to the owner's own Hermes. This moves such a box to standard mode, where the main
-agent is the `hermes-agent` app in a container. These steps never change or delete the host Hermes' files; later
-updates tidy them up ([What is left on the host](#what-is-left-on-the-host)).
+agent is the `hermes-agent` app in a container. These steps never delete the host Hermes' files, and change only its
+settings (`wizard unlink`) and its schedules, which step 5 pauses; later updates tidy them up
+([What is left on the host](#what-is-left-on-the-host)).
 
 ```sh
 wam alongside --off                  # 1. apps get their data back under their own user and restart

@@ -571,18 +571,17 @@ def back_for_alongside(c) -> None:
     """`wam alongside` needs the host Hermes where it was."""
     with _only_one(c.home) as mine:
         st = load(c.home)
+        if not mine:
+            raise SystemExit("an update is looking at the host Hermes right now: try again in a few minutes")
+        if (st.get("hermes") or {}).get("stage") in ("moving", "aside"):
+            try:
+                _put_back(c, st)
+            except (OSError, Stays) as e:
+                raise SystemExit(f"the host Hermes was set aside at {st['hermes'].get('aside')} and could not be put "
+                                 f"back: {e}") from None
         why = schedules(c, host_runs=True)
         if why:
             raise SystemExit(f"nothing was changed: the host Hermes' schedules could not be given back: {why}")
-        if (st.get("hermes") or {}).get("stage") not in ("moving", "aside"):
-            return
-        try:
-            if not mine:
-                raise Stays("an update is looking at it right now")
-            _put_back(c, st)
-        except (OSError, Stays) as e:
-            raise SystemExit(f"the host Hermes was set aside at {st['hermes'].get('aside')} and could not be put back: "
-                             f"{e}") from None
 
 
 def delete_now(c, rt, now: float | None = None) -> dict | None:
