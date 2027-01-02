@@ -6945,3 +6945,8 @@ Channel: on latest only.
 Canonical: wizard-os releases/0.3.1065.json (release train). SHA256: `312a8fa069ff21ebb6d0c2ab4d4da853da8c27edd98e87923b34904c134ab5ea`.
 Latest 0.3.1064 with App Manager be5f71c1 -> 18d777a1. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-agent-service#1105 Recommended fix: an agent's tool list holds only what that agent may use; humanitylabs-org/wizard-app-manager#2068 Recommended fix: an app update that adds a one-shot job no longer fails on stock Runtipi. Stable stays 0.3.1063 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.1065
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2090 (release train). `releases/stable` → 0.3.1065; `promotions/0.3.1065.json` sha256 `158fc7104d7bb0c740c6d5a503f41a73e0006bfa21d94002ad0172240ca6f453`.
+Fast-tracked as **feature** after 0h 41m on For testers (2027-01-02T12:35:36Z → 2027-01-02T13:17:27Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1065.json`. Installed upgrade 0.3.1063 → 0.3.1065 passed: wizard-os docs/acceptance/promote-0.3.1065.md.
