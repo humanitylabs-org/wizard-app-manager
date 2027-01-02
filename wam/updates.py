@@ -616,7 +616,9 @@ def status(home: Path | None = None, base: str | None = None, fresh: bool = Fals
             "impact": (imp := _box_impact(hermes_promotion.widen(home, impact_of(have, want, base, quick), want, base))
                        if newer or retry is not None else None),
             # What applying it now would cut off: the owner sees these names before Update now / a heads-up.
-            "waiting_for": _waiting_for(home, imp),
+            "waiting_for": (waiting := _waiting_for(home, imp)),
+            # That check has had no answer for hours, so updates are stuck on it: {since, what, why}, else None.
+            "check_stuck": _check_stuck(home, waiting),
             # "Update when they finish": the waiting request, and whether its 6 hours are up (ask the owner again).
             "when_idle": when_idle(home),
             # The shell reads behind / move_to / can_update here (wizard-os#1485).
@@ -784,8 +786,7 @@ def _gateway_draining(home: Path | None, now: float) -> bool:
     """Hermes says it is draining for a restart (gateway_state.json, refreshed every 30 s while it waits)."""
     from datetime import datetime
     from . import work
-    hh = work.hermes_home(home)
-    st = _read_status(hh / "gateway_state.json") if hh else None
+    st = work.gateway_state(home, now)
     if not isinstance(st, dict) or st.get("gateway_state") != "draining" or st.get("restart_requested") is not True:
         return False
     try:
@@ -855,6 +856,37 @@ def _waiting_for(home: Path | None, imp: dict | None) -> list[dict]:
     except Exception as e:   # noqa: BLE001 - a broken probe must never read as "nothing running"
         return [{"kind": "unknown", "name": "Couldn't check what is running", "source": "work",
                  "stops_at": "hermes", "since": None, "why": str(e)[:200]}]
+
+
+CHECK_STUCK = "work-check.json"
+CHECK_STUCK_SECONDS = 2 * 3600
+CHECK_STUCK_EVERY = 10 * 60     # failed checks closer together than this count as one
+CHECK_STUCK_COUNT = 3
+
+
+def _check_stuck(home: Path | None, waiting: list[dict], now: float | None = None) -> dict | None:
+    """Whether updates wait because what is running can't be read (an `unknown` item), and have for hours: Settings
+    then tells the owner why nothing installs. The first failure and the number of failures since are kept in
+    CHECK_STUCK; one check that answers clears it."""
+    now = time.time() if now is None else now
+    path = _home(home) / CHECK_STUCK
+    unread = [w for w in waiting if w.get("kind") == "unknown"]
+    try:
+        if not unread:
+            path.unlink(missing_ok=True)
+            return None
+        old = _read_status(path) or {}
+        since, last, count = (old.get(k) for k in ("since", "last", "count"))
+        if not all(isinstance(v, (int, float)) for v in (since, last, count)) or not since <= last <= now:
+            since, last, count = now, 0, 0
+        if now - last >= CHECK_STUCK_EVERY:
+            last, count = now, count + 1
+            _write_doc(path, {"since": since, "last": last, "count": count})
+    except OSError:
+        return None
+    if now - since < CHECK_STUCK_SECONDS or count < CHECK_STUCK_COUNT:
+        return None
+    return {"since": int(since), "what": str(unread[0].get("name") or ""), "why": str(unread[0].get("why") or "")}
 
 
 def impact_of(have: str | None, want: str | None, base: str | None, quick: bool = False) -> dict:
@@ -1071,11 +1103,11 @@ def last_activity(home: Path) -> float | None:
     write-ahead log: every message, reply and scheduled job), an app the owner opened (owner-activity, WAM owner
     edge) and the last overnight check that found something running (night.json busy_at). None: no sign at all."""
     from . import work
-    stamps = []
-    hh = work.hermes_home(home)
-    files = [hh / n for n in ("state.db", "state.db-wal")] if hh else []
+    wrote = work.last_write(home)
+    stamps = [float(wrote)] if isinstance(wrote, (int, float)) else []
+    files = []
     try:
-        files += [p for p in (home / "owner-activity").iterdir() if p.is_file()]
+        files = [p for p in (home / "owner-activity").iterdir() if p.is_file()]
     except OSError:
         pass
     for f in files:
