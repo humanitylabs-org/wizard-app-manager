@@ -9,7 +9,8 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from wam import agent_files, agent_link, agent_runtime, builder_bundle as bb, network, work_engine
+from wam import (agent_builds as ab, agent_files, agent_link, agent_runtime, builder, builder_bundle as bb, cli, network,
+                 store_selection as ss, work_engine)
 
 pytestmark = pytest.mark.skipif(os.geteuid() == 0, reason="root reads every folder")
 
@@ -211,3 +212,87 @@ def test_the_running_work_check_still_calls_a_restarting_agent_unknown(box):
     box.docker([engine("restarting")])
     with pytest.raises(work_engine.Unreadable, match="restarting"):
         work_engine._read(box.agent, 0)
+
+
+# --- #2071: the apps the agent built --------------------------------------------------------------------------------
+
+DEV = "home/.wizard-os/dev"
+
+
+@pytest.fixture
+def built(box, monkeypatch):
+    """The agent built galaxy-calc in its closed folder; only the Runtipi lifecycle is stubbed."""
+    def new(folder):
+        src = builder.new_app("galaxy-calc", folder / DEV, "plus/minus calculator", name="Galaxy Calc")
+        box.sha = builder.source_hash(src)
+    box.inside(new)
+    box.home.mkdir(exist_ok=True)
+    box.index, box.runtipi, box.installs = "https://index.test", lambda: None, []
+    monkeypatch.setattr(ab, "_told", {})
+    monkeypatch.setattr(ab, "_pullable", lambda compose: [])
+    monkeypatch.setattr(cli, "installed_ids", lambda rt: set())
+    monkeypatch.setattr(cli, "install", lambda c, app, **kw: box.installs.append(app) or {"status": "running"})
+    return box
+
+
+def _selection(box):
+    return ss.resolve(box, "galaxy-calc", {"source": "build", "build": "galaxy-calc", "sha256": box.sha,
+                                           "operation": "install"})
+
+
+@pytest.mark.parametrize("containers", [None, []])   # running; stopped: a one-off container
+def test_a_build_in_a_closed_folder_is_found_checked_and_installed(built, containers):
+    built.docker(containers)
+    got = ab.describe(built, "galaxy-calc")
+    assert (got["agent"], got["name"], got["sha256"], got["check"]) == ("hermes-agent", "Galaxy Calc", built.sha, "ok")
+    ab.precheck(built, _selection(built))
+    ss.execute(built, "galaxy-calc", _selection(built))
+    assert built.installs == ["galaxy-calc"]
+    recipe = built.runtipi_root / "repos/wizardapps/apps/galaxy-calc"
+    assert json.loads((recipe / ".wizard-source").read_text())["sha256"] == built.sha
+    assert built.agent.stat().st_mode & 0o777 == 0                   # its permissions are left alone
+
+
+def test_a_build_in_a_closed_folder_is_refused_for_the_same_reasons_as_in_an_open_one(built):
+    with pytest.raises(ab.BuildError, match="No agent on this Wizard has built"):
+        ab.describe(built, "other-app")
+    built.inside(lambda f: (f / DEV / "linked-app").symlink_to(f / DEV / "galaxy-calc"))
+    with pytest.raises(ab.BuildError, match="not a plain folder"):
+        ab.describe(built, "linked-app")
+    built.inside(lambda f: (f / DEV / "galaxy-calc/web/later.css").write_text("a{}"))
+    with pytest.raises(ab.BuildError) as e:
+        ab.precheck(built, _selection(built))
+    assert (e.value.code, str(e.value)) == (409, ab.CHANGED)
+    built.inside(lambda f: (f / DEV / "galaxy-calc/.env").write_text("KEY=1"))
+    with pytest.raises(ab.BuildError, match="Not installed: Potential secret file excluded: .env"):
+        ab.precheck(built, _selection(built))
+
+
+def test_a_closed_folder_no_container_opens_is_not_called_no_build(built):
+    built.docker(down=True)
+    with pytest.raises(ab.BuildError) as e:
+        ab.describe(built, "galaxy-calc")
+    assert (e.value.code, str(e.value)) == (503, ab.CLOSED)
+
+
+def test_a_file_from_the_agents_container_never_lands_outside_the_copy(built, tmp_path, monkeypatch):
+    folder = ab.find(built, "galaxy-calc")[1]
+    for name in ("../out", str(tmp_path / "out")):
+        monkeypatch.setattr(agent_files, "do", lambda home, action, **kw: {name: "eA=="})
+        with pytest.raises(ab.BuildError, match="bad file name"):
+            ab.snapshot(folder, tmp_path / f"copy{len(name)}")
+    assert not list(tmp_path.rglob("out"))
+
+
+def test_the_link_marker_is_written_in_a_closed_folder_while_the_agent_runs(built, monkeypatch):
+    monkeypatch.setattr(ab, "shell_origin", lambda c: "https://box.example.ts.net")
+    built.docker([])
+    assert ab.sync_markers(built) == [] and "run" not in built.calls()     # never starts a container for it
+    built.docker()
+    assert ab.sync_markers(built) == [str(built.agent / DEV)]
+    assert built.inside(lambda f: builder.build_link(f / DEV / "galaxy-calc", f / "home/.wizard-os", env={}))[
+        "link"].startswith("https://box.example.ts.net/wizard-os-home/?view=install&build=galaxy-calc")
+    built.docker()
+    assert ab.sync_markers(built) == [] and not built.calls()              # the next minute asks nothing
+    monkeypatch.setattr(ab, "shell_origin", lambda c: "https://new.example.ts.net")
+    assert ab.sync_markers(built) == [str(built.agent / DEV)]

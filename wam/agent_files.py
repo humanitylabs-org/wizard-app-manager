@@ -1,8 +1,8 @@
-"""The agent app's config and skills when its data folder isn't this account's (wizard-app-manager#2058).
+"""The agent app's config, skills and builds when its data folder isn't this account's (wizard-app-manager#2058, #2071).
 
 The `hermes-agent` app's data belongs to the user inside its container: another uid on the host with rootless Docker,
 another account with separate accounts. Hermes closes the folder (0700) each time it saves a sign-in, so no mode or
-access entry on it lasts. The installer and doctor steps that need it (ACTIONS) therefore run inside the agent's
+access entry on it lasts. The steps that need it (ACTIONS) therefore run inside the agent's
 container as the folder's owner, and only their answer comes out. This account's own folder is used directly.
 """
 from __future__ import annotations
@@ -15,11 +15,13 @@ import subprocess
 import tarfile
 from pathlib import Path
 
+from . import agent_builds
+
 TIMEOUT = 300     # a stopped agent's image may have to be downloaded again
 
 # What the actions need of wam, sent along: the container has no copy of this version yet.
 _SENT = ("__init__.py", "agent_files.py", "builder_bundle.py", "builder_legacy.json", "builder_local_copy.json",
-         "_vendor")
+         "agent_builds.py", "build_source.py", "_vendor")
 
 # Root in the container steps down to the owner first, so what it writes stays the agent's own.
 _BOOT = """import json, os, pwd, sys, tarfile, tempfile
@@ -82,7 +84,9 @@ def _make_dirs(home: Path, names: list[str]) -> dict:
     return {"made": made}
 
 
-ACTIONS = {"register": _register, "discovery": _discovery, "terminal": _terminal, "make_dirs": _make_dirs}
+ACTIONS = {"register": _register, "discovery": _discovery, "terminal": _terminal, "make_dirs": _make_dirs,
+           "find_build": agent_builds.look, "read_build": agent_builds.read_source,
+           "write_marker": agent_builds.write_marker}
 
 
 def answer(home: str, action: str, args: dict) -> dict:
@@ -111,6 +115,20 @@ def foreign(home: Path) -> bool:
         return True
 
 
+def running(home: Path) -> bool:
+    """Whether the agent's container runs, so `do` needs no one-off container."""
+    from . import network, work_engine
+    try:
+        return bool(work_engine._engine(network.docker_cmd(), _urn(home)))
+    except (OSError, ValueError, subprocess.SubprocessError, network.NetworkError, work_engine.Unreadable):
+        return False
+
+
+def _urn(home: Path) -> str:
+    from . import work_engine
+    return f"{work_engine.APP}:{home.parents[1].name}"
+
+
 @functools.cache
 def _code() -> bytes:
     out = io.BytesIO()
@@ -126,7 +144,7 @@ def _commands(home: Path, args: list[str]):
     the agent's own image with the folder mounted, as its owner."""
     from . import network, work_engine
     from .backup.box import MAIN_AGENT, Agent, Box, HermesRunner
-    urn = f"{work_engine.APP}:{home.parents[1].name}"
+    urn = _urn(home)
     docker = network.docker_cmd()
     try:
         engine = work_engine._engine(docker, urn)

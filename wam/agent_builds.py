@@ -25,6 +25,7 @@ it as its own copy `<id>-preview`, with its own address, port and data (wizard-h
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -35,7 +36,7 @@ import sys
 import tempfile
 import threading
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 SOURCE = "agent-build"
 SHA256 = re.compile(r"[a-f0-9]{64}")
@@ -45,6 +46,7 @@ ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 # is mounted at /opt/data); a shell whose HOME is /opt/data itself writes one level up.
 DEVS = (("data", "home", ".wizard-os", "dev"), ("data", ".wizard-os", "dev"))
 MARKER = ".install-agent-builds.json"            # in each agent's dev folder: what `wam build-link` reads
+CLOSED = "Your agent's files can't be read right now. Make sure your agent is running, then try again."
 CHANGED = "The app changed since your agent offered it. Ask it for a new link."
 CURRENT = "already current"
 
@@ -83,18 +85,25 @@ def _real_dir(path: Path) -> bool:
         return False
 
 
-def dev_folders(c, agent: str, *, create: bool = False) -> list[Path]:
-    """The agent's `.../.wizard-os/dev` folders (DEVS) whose every part below app-data is a real folder: a symlink
-    anywhere could point the App Manager at a folder outside the agent's own data. `create`: make the first one when
-    its home exists (sync_markers, so a fresh build finds its marker at once)."""
+def _data_folder(c, agent: str) -> Path | None:
+    """The agent app's data folder, when it and the app's folder are real ones."""
     from . import cli, packaging
     top = packaging.app_data_root(Path(c.runtipi_root)) / cli.STORE / agent
-    out = []
+    return top / "data" if _real_dir(top) and _real_dir(top / "data") else None
+
+
+# The next four work on an agent's data folder `data` as whoever may open it: agent_files.do runs them here, or inside
+# the agent's container when the folder is another account's (#2071). A folder that can't be entered raises
+# PermissionError, so "closed" never reads as "no build".
+
+def dev_folders(data: Path, *, create: bool = False) -> dict[int, Path]:
+    """The agent's `.../.wizard-os/dev` folders, by their place in DEVS, whose every part is a real folder: a symlink
+    anywhere could point the App Manager at a folder outside the agent's own data. `create`: make the first one when
+    its home exists (write_marker, so a fresh build finds its marker at once)."""
+    out = {}
     for n, parts in enumerate(DEVS):
-        p, ok = top, _real_dir(top)
-        for i, part in enumerate(parts):
-            if not ok:
-                break
+        p, ok = data, True
+        for i, part in enumerate(parts[1:], 1):
             p = p / part
             if create and n == 0 and i >= 2 and not os.path.lexists(p):
                 try:
@@ -102,10 +111,60 @@ def dev_folders(c, agent: str, *, create: bool = False) -> list[Path]:
                     p.chmod(0o777)   # like the rest of the agent's data folder: the agent's own user writes here
                 except OSError:
                     pass
-            ok = _real_dir(p)
+            try:
+                ok = stat.S_ISDIR(os.lstat(p).st_mode)
+            except (FileNotFoundError, NotADirectoryError):
+                ok = False
+            if not ok:
+                break
         if ok:
-            out.append(p)
+            out[n] = p
     return out
+
+
+def _plain(base: Path, build: str, uid: int | None = None) -> bool | None:
+    """Whether `base`/`build` is a plain folder inside `base` (of account `uid`); None when it isn't there."""
+    cand = base / build
+    try:
+        st = os.lstat(cand)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    return stat.S_ISDIR(st.st_mode) and cand.resolve().is_relative_to(base.resolve()) and uid in (None, st.st_uid)
+
+
+def look(data: Path, build: str) -> dict:
+    """{place in DEVS: is it a plain folder} of the agent's builds named `build`."""
+    found = {str(n): _plain(base, build) for n, base in dev_folders(data).items()}
+    return {n: plain for n, plain in found.items() if plain is not None}
+
+
+def read_source(data: Path, folder: str) -> dict:
+    """{file: its bytes as base64} of the build in `folder` (below `data`)."""
+    from .build_source import source_files
+    root = (data / folder).resolve()
+    return {p.relative_to(root).as_posix(): base64.b64encode(p.read_bytes()).decode() for p in source_files(root)}
+
+
+def write_marker(data: Path, body: str) -> dict:
+    """Write MARKER in the agent's dev folders; {"changed": [folder below `data`]}."""
+    return {"changed": [str(base.relative_to(data)) for base in dev_folders(data, create=True).values()
+                        if _write_marker(base, body)]}
+
+
+def _write_marker(base: Path, body: str) -> bool:
+    m = base / MARKER
+    try:
+        if os.path.islink(m):
+            m.unlink()
+        if m.is_file() and m.read_text() == body:
+            return False
+        tmp = base / f".{MARKER}.{os.getpid()}"
+        tmp.write_text(body)
+        tmp.chmod(0o644)
+        tmp.replace(m)
+        return True
+    except OSError:
+        return False
 
 
 def _host_agent(c) -> tuple[str, int, list[Path]] | None:
@@ -172,39 +231,37 @@ def host_dev_folders(c, *, create: bool = False) -> list[tuple[str, Path, int]]:
     return out
 
 
-def build_folders(c, *, create: bool = False) -> list[tuple[str, Path, int | None]]:
-    """Every place an agent of this Wizard keeps its builds: (agent, dev folder, owner uid the build must have or
-    None). The agent apps' data folders, plus the host Hermes of an alongside box (#1507)."""
-    out: list[tuple[str, Path, int | None]] = [(a, b, None) for a in agents(c)
-                                                for b in dev_folders(c, a, create=create)]
-    return out + host_dev_folders(c, create=create)
-
-
 def find(c, build: str) -> tuple[str, Path]:
     """(agent app, folder) of the build named `build`. Refuses an id no agent holds, a symlink, and the same id in
     two agents (which one the owner meant can't be told)."""
     if not isinstance(build, str) or not ID.fullmatch(build):
         raise BuildError("bad app id")
-    hits, links = [], []
-    for agent, base, uid in build_folders(c):
-        cand = base / build
+    from . import agent_files
+    hits, links, closed = [], [], False
+    for agent in agents(c):
+        data = _data_folder(c, agent)
         try:
-            st = os.lstat(cand)
-            mode = st.st_mode
-        except OSError:
+            seen = agent_files.do(data, "find_build", build=build) if data else {}
+        except (OSError, ValueError) as e:
+            print(f"WARNING: {agent}'s folder can't be searched for {build}: {str(e)[:200]}", file=sys.stderr)
+            closed = True
             continue
-        if stat.S_ISLNK(mode) or not stat.S_ISDIR(mode) or not cand.resolve().is_relative_to(base.resolve()) \
-                or (uid is not None and st.st_uid != uid):
-            links.append(agent)
-            continue
-        hits.append((agent, cand))
+        for n, parts in enumerate(DEVS):
+            if str(n) in seen:
+                (hits if seen[str(n)] else links).append((agent, data.joinpath(*parts[1:], build)))
+    for agent, base, uid in host_dev_folders(c):
+        plain = _plain(base, build, uid)
+        if plain is not None:
+            (hits if plain else links).append((agent, base / build))
     if len(hits) > 1:
         raise BuildError(f"Two copies of an app called {build} were built ({', '.join(a for a, _ in hits)}); "
                          f"ask the agent you meant to rename its copy.", 409)
     if not hits:
         if links:
-            raise BuildError(f"{build} in {links[0]} is not a plain folder of that agent (a link, or another "
+            raise BuildError(f"{build} in {links[0][0]} is not a plain folder of that agent (a link, or another "
                              f"account's); nothing installed.", 400)
+        if closed:
+            raise BuildError(CLOSED, 503)
         raise BuildError(f"No agent on this Wizard has built an app called {build}.", 404)
     return hits[0]
 
@@ -212,21 +269,34 @@ def find(c, build: str) -> tuple[str, Path]:
 # --- snapshot and checks ----------------------------------------------------------------------------------------
 
 def snapshot(folder: Path, into: Path) -> tuple[Path, str]:
-    """Copy the build's source files (builder.source_files: no symlinks, no secrets, size limits) into `into`;
+    """Copy the build's source files (build_source.source_files: no symlinks, no secrets, size limits) into `into`;
     returns (snapshot, its source hash). Everything after this reads only the snapshot."""
-    from . import builder
+    from . import agent_files, work_engine
+    from .build_source import source_files, source_hash
     snap = into / "source"
     snap.mkdir(parents=True)
+    data = next((p for p in folder.parents if work_engine.is_engine_home(p)), None)
     try:
-        files = builder.source_files(folder)
+        if data and agent_files.foreign(data):
+            files = agent_files.do(data, "read_build", folder=str(folder.relative_to(data)))
+            for name, content in files.items():   # the agent's container answered: nothing may land outside `snap`
+                if PurePosixPath(name).is_absolute() or ".." in PurePosixPath(name).parts:
+                    raise ValueError(f"bad file name {name!r}")
+                dest = snap / name
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(base64.b64decode(content))
+        else:
+            root = folder.resolve()
+            for p in source_files(folder):
+                dest = snap / p.relative_to(root)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(p, dest)
+        return snap, source_hash(snap)
+    except PermissionError as e:
+        print(f"WARNING: {folder.name} can't be read: {str(e)[:200]}", file=sys.stderr)
+        raise BuildError(CLOSED, 503) from None
     except ValueError as e:
         raise BuildError(f"Not installed: {e}") from None
-    root = folder.resolve()
-    for p in files:
-        dest = snap / p.relative_to(root)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(p, dest)
-    return snap, builder.source_hash(snap)
 
 
 def _errors(report: dict) -> list[str]:
@@ -719,23 +789,32 @@ def sync_markers(c) -> list[str]:
     origin to print; `previews` is always true now the owner's switch is on for everyone (humanitylabs-org/wizard-ux#2410).
     Returns the folders changed. A forged marker only changes the wording or origin of a link the Store route still
     checks."""
+    from . import agent_files
     body = json.dumps({"on": True, "origin": shell_origin(c), "previews": True}) + "\n"
-    changed = []
-    for _, base, _ in build_folders(c, create=True):
-        m = base / MARKER
+    changed = [str(base) for _, base, _ in host_dev_folders(c, create=True) if _write_marker(base, body)]
+    for agent in agents(c):
+        data = _data_folder(c, agent)
         try:
-            if os.path.islink(m):
-                m.unlink()
-            have = m.read_text() if m.is_file() else None
-            if have != body:
-                tmp = base / f".{MARKER}.{os.getpid()}"
-                tmp.write_text(body)
-                tmp.chmod(0o644)
-                tmp.replace(m)
-                changed.append(str(base))
-        except OSError:
+            if data and _marker_due(data, body):
+                done = agent_files.do(data, "write_marker", body=body)
+                _told[data] = (body, time.monotonic())
+                changed += [str(data / name) for name in done["changed"]]
+        except (OSError, ValueError):
             continue
     return changed
+
+
+_told: dict[Path, tuple[str, float]] = {}   # agent's data folder -> the marker last written through its container
+MARKER_AGAIN = 600.0
+
+
+def _marker_due(data: Path, body: str) -> bool:
+    """Another account's folder takes a step in its container each time: only while that runs, and not every minute."""
+    from . import agent_files
+    if not agent_files.foreign(data):
+        return True
+    said, at = _told.get(data, ("", 0.0))
+    return (said != body or time.monotonic() - at > MARKER_AGAIN) and agent_files.running(data)
 
 
 def start_watch(c, every: float = 60.0) -> None:
