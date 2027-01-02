@@ -6856,3 +6856,8 @@ Fast-tracked as **feature** after 0h 44m on For testers (2027-01-02T05:13:18Z �
 Canonical: wizard-os releases/0.3.1056.json (release train). SHA256: `5a91d8551be2985a2e515f7975284927555c235c8ea6b4fa1345bc69b8fd4e43`.
 Latest 0.3.1055 with Wizard UX 8dbf215d -> 4ebad302, App Manager a4e4e753 -> c14d1d99. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3465 Recommended fix: a steer shows once, as the steer receipt; humanitylabs-org/wizard-app-manager#2042 Recommended fix: the Claude sign-in folder stays private on every start and update. Stable stays 0.3.1055 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.1056
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2067 (release train). `releases/stable` → 0.3.1056; `promotions/0.3.1056.json` sha256 `3cdb0f85e179d0d0f45a0c4704dfa2b43c3c32638034618c781f30b745a3a4e1`.
+Fast-tracked as **feature** after 0h 40m on For testers (2027-01-02T06:08:02Z → 2027-01-02T06:48:19Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1056.json`. Installed upgrade 0.3.1055 → 0.3.1056 passed: wizard-os docs/acceptance/promote-0.3.1056.md.
