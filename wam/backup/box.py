@@ -62,7 +62,9 @@ PER_MACHINE = {"api-token", "mcp-token", "runtipi-operator.json", "agent-runtime
                "builder", "bin", "release.json", "release-pins.json", "install-outcome.json",
                # the agent's ssh key for a terminal on this box (Wizard for Mac), authorised only here
                "agent-ssh"}
-REGENERATED = {"apps.json", "skills", "system-skills", "cache", "dev", "staged-apps"}
+REGENERATED = {"apps.json", "skills", "system-skills", "cache", "dev", "staged-apps",
+               # since when this box could not see what is running (updates._check_stuck)
+               "work-check.json"}
 ENGINE = {"restores", "backup-work", "backup-status.json", "backup.lock", "agents"}
 NEVER_CAPTURE = PER_MACHINE | REGENERATED | ENGINE
 
