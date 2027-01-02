@@ -383,20 +383,23 @@ def encrypt(asked: str, spot: str = "") -> int:
         why = ""
     run("systemctl", "daemon-reload", ok=False)
     back = _mount_all(volume, spots, name if started else "")
-    if back and apps:                              # never on the empty folder (drive_worker.start_apps)
-        run("docker", "restart", *apps, ok=False)
+    job = {"uuid": uuid, "fs": volume["uuid"], "mount": spots[0], "apps": apps, "percent": 0}
+    up = back and worker.start_apps(job)           # never on the empty folder; what stays in job["apps"] is still down
     if not started:
         worker.save(FSTAB, fstab)
         run("systemctl", "daemon-reload", ok=False)
         raise Refused(f"{why}. The drive is not encrypted and your files are as they were; you don't need that recovery key"
-                      + ("" if back else ", but it could not be mounted again: restart this box." + _down(apps)))
+                      + (", but it could not be mounted again: restart this box." + _down(apps) if not back
+                         else "" if up else "." + _down(apps)))
     if back:
-        worker.note(name, {"uuid": uuid, "fs": volume["uuid"], "mount": spots[0], "apps": [], "percent": 0})
+        worker.note(name, job)                     # apps Docker didn't answer for: the service starts them
     run("systemctl", "start", worker.unit(name).name)
     if not back:
         raise Refused(f"the drive is being encrypted but is not back at {spots[0]} yet: restart this box. {why}" + _down(apps))
     say(f"\nThe drive is back at {spots[0]} and is being encrypted now. Home > Resources > Health shows how far it is.\n"
         "Leave it plugged in. You can close this window.")
+    if not up:
+        say(f"Docker doesn't answer. These start by themselves once it does: {', '.join(job['apps'])}.")
     return 0
 
 

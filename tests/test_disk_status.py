@@ -463,6 +463,36 @@ def test_a_stick_plugged_in_for_a_moment_is_not_the_boxs(box, health):
     assert len(health(ROOT_PLAIN, desk, fstab="UUID=1 /media/me/STICK vfat defaults 0 0\n")[0]) == 2
 
 
+def test_settings_names_the_data_drives_and_how_they_unlock(box, health, tmp_path):
+    """wizard-os#2025: Settings spoke of the system disk only, so an encrypted USB drive was nowhere on that page."""
+    box.fake["luks"] = True; box.chip_present(); box.secure_boot(); box.sealed()
+    t7 = _disk("sda", _part("sda1", "crypto_LUKS", uuid="u-2", children=PHOTOS), vendor="Samsung", model="T7")
+    crypttab = "photos UUID=u-2 /etc/wizard/drives/photos.key luks,nofail\n"
+    system = "Disk encrypted, unlocks with this box's security chip"
+    health(ROOT_LUKS)
+    assert disk.settings(tmp_path) == disk.public(disk.status()) and disk.settings(tmp_path)["line"] == system
+    health(ROOT_LUKS, t7, crypttab=crypttab)
+    res = disk.settings(tmp_path)
+    assert res["level"] == "ok"
+    assert res["line"] == f"{system}. Data drive Samsung T7: encrypted, unlocks with a key file on the system disk"
+    health(ROOT_LUKS, t7, _disk("sdb", _part("sdb1", "ext4", ["/mnt/more"]), model="WDC"), crypttab=crypttab)
+    res = disk.settings(tmp_path)
+    assert res["level"] == "warn" and res["line"].startswith(f"{system}. Data drive WDC: not encrypted. Data drive Sam")
+
+
+def test_settings_line_fits_and_says_where_the_other_drives_are(box, health, tmp_path):
+    box.chip_present()
+    many = [_disk(f"sd{x}", _part(f"sd{x}1", "ext4", [f"/mnt/{x}"]), model="Long Drive Name " * 5) for x in "abcdef"]
+    health(ROOT_PLAIN, *many)
+    line = disk.settings(tmp_path)["line"]
+    assert len(line) <= 300 and line.endswith("More drives: Home > Resources > Health.")
+
+
+def test_settings_keeps_the_system_line_when_the_drives_cannot_be_read(box, monkeypatch, tmp_path):
+    monkeypatch.setattr(disk, "disks", lambda: 1 / 0)
+    assert disk.settings(tmp_path)["line"] == disk.status()["line"]
+
+
 def test_a_vps_is_told_but_never_nagged(box, health):
     box.info.unlink(); box.fake["virt"] = "kvm"
     assert health(ROOT_PLAIN)[0] == [("System disk", "ok", "not encrypted by Wizard")]
