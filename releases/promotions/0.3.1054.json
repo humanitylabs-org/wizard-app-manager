@@ -1,0 +1,16 @@
+{
+  "version": "0.3.1054",
+  "latest_since": "2027-01-02T04:22:51Z",
+  "promoted_at": "2027-01-02T05:00:58Z",
+  "upgrade_test": {
+    "from": "0.3.1053",
+    "to": "0.3.1054",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.1054.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (none: forced proof run). Installed upgrade 0.3.1053 -> 0.3.1054 passed on a disposable KVM guest (public os.sh): 306 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#3449 [feature] Strong suggestion: pick an AI per kind of work in Settings (switch wizard/access; wizard-ux#3457 [feature] Strong suggestion: the phone's media player has a sleep timer that works with th. Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
