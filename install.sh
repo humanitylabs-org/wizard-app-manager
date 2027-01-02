@@ -76,6 +76,23 @@ else
   bash "$HERE/scripts/setup-private-access.sh"
 fi
 
+# Four users (opt-in; get.sh + scripts/four-users-root.sh write /etc/wizard-users/layout): the apps account has Docker
+# but no sudo, and root already did what the sudo calls below are for (Runtipi base, python3-yaml, git). as_root:
+# passwordless sudo where there is one; else a one-off root container (the Docker group is root-equivalent already)
+# for file ownership; never a prompt. Without the layout file this is plain `sudo`, exactly as before.
+FOUR_USERS=0; [ -f "${WIZARD_USERS_DIR:-/etc/wizard-users}/layout" ] && FOUR_USERS=1
+as_root() {
+  if [ "$FOUR_USERS" != 1 ] || sudo -n true 2>/dev/null; then sudo "$@"; return; fi
+  case "$1" in
+    chown|find|mkdir)
+      local img; img="$(docker ps --format '{{.Image}}' --filter name='^runtipi$' | head -1)"
+      [ -n "$img" ] || { echo "as_root: no sudo and no runtipi image to run '$1' with" >&2; return 1; }
+      docker run --rm --network none -u 0:0 -v "$RUNTIPI_ROOT:$RUNTIPI_ROOT" --entrypoint "$1" "$img" "${@:2}" ;;
+    *) echo "WizardOS: '$*' needs root and this account has no sudo. Run the installer as root (curl -fsSL aiwizards.com/os.sh | sudo bash)." >&2
+       return 1 ;;
+  esac
+}
+DOCKER0=(sudo docker); [ "$FOUR_USERS" = 1 ] && { docker info >/dev/null 2>&1 && DOCKER0=(docker); }
 # The Runtipi release this run needs as its base, or nothing when the image doesn't say. runtipi-cli must be the Runtipi
 # the App Manager image is built on (wizard-app-manager#867): a 4.12 runtipi-cli signs its tokens with 4.12's CLI key,
 # which a 4.10-based App Manager rejects, so every stock `runtipi-cli app stop/start` answered 401 on boxes whose image
@@ -129,7 +146,7 @@ YML
   # runtipi-cli start exits 0 (and so does the setup) when it could not pull its images: one dropped connection
   # (wizard-app-manager#868) left a base with nothing started, and starting it piecemeal later raced its proxy config.
   # Start it again, as Runtipi's own setup does, until its main container runs.
-  base_running() { [ "$(sudo docker ps --filter name='^runtipi$' --filter status=running --format '{{.Names}}' 2>/dev/null)" = runtipi ]; }
+  base_running() { [ "$("${DOCKER0[@]}" ps --filter name='^runtipi$' --filter status=running --format '{{.Names}}' 2>/dev/null)" = runtipi ]; }
   for i in 1 2 3; do
     base_running && break
     echo "The Runtipi base did not start (an image download failed?); starting it again (try $i of 3)." >&2
@@ -139,8 +156,8 @@ YML
   base_running || base_failed "its containers did not start (the lines above show why, often an image download)"
   rm -rf "$ENVF" "$SETUP_DIR"
   # Runtipi's setup runs as root; hand the install to this user (not data/, the database's own files).
-  sudo chown "$(id -u):$(id -g)" "$RUNTIPI_ROOT"
-  sudo find "$RUNTIPI_ROOT" -mindepth 1 -maxdepth 1 ! -name data -exec chown -R "$(id -u):$(id -g)" {} +
+  as_root chown "$(id -u):$(id -g)" "$RUNTIPI_ROOT"
+  as_root find "$RUNTIPI_ROOT" -mindepth 1 -maxdepth 1 ! -name data -exec chown -R "$(id -u):$(id -g)" {} +
 fi
 # The Python that runs wam needs PyYAML. Do not trust whichever python3 is first on PATH: a Hermes agent puts its own
 # bundled Python (no PyYAML) first for the commands it runs, and wam would then fail mid-install. Pick the first
@@ -152,9 +169,9 @@ pick_py() {
   done
   return 1
 }
-PY="$(pick_py)" || { sudo apt-get install -y python3-yaml >/dev/null; PY="$(pick_py)"; } \
+PY="$(pick_py)" || { as_root apt-get install -y python3-yaml >/dev/null; PY="$(pick_py)"; } \
   || { echo "WizardOS needs Python 3 with PyYAML (apt-get install -y python3-yaml), then run the command again." >&2; exit 1; }
-command -v git >/dev/null || sudo apt-get install -y git
+command -v git >/dev/null || as_root apt-get install -y git
 # A move the release asked for (not the owner) never stops the update: a refused or failed one is held for this
 # release (wam/stock_runtipi.py hold) and the box updates on the App Manager as before.
 release_move_held() {
@@ -210,9 +227,10 @@ fi
 # An existing sudo user who isn't in the docker group yet (Runtipi's setup installs Docker but doesn't add
 # the user) gets "permission denied" from plain `docker`. Use sudo for Docker then.
 DOCKER=(docker)
-docker info >/dev/null 2>&1 || DOCKER=(sudo docker)
+if [ "$FOUR_USERS" = 1 ]; then docker info >/dev/null 2>&1 || ! sudo -n true 2>/dev/null || DOCKER=(sudo docker)
+else docker info >/dev/null 2>&1 || DOCKER=(sudo docker); fi
 # Shared, read-only copy of apps.json for app containers (the Wizard shell mounts it).
-mkdir -p "$RUNTIPI_ROOT/app-data/wizard-os" 2>/dev/null || { sudo mkdir -p "$RUNTIPI_ROOT/app-data/wizard-os" && sudo chown "$(id -u):$(id -g)" "$RUNTIPI_ROOT/app-data/wizard-os"; }
+mkdir -p "$RUNTIPI_ROOT/app-data/wizard-os" 2>/dev/null || { as_root mkdir -p "$RUNTIPI_ROOT/app-data/wizard-os" && as_root chown "$(id -u):$(id -g)" "$RUNTIPI_ROOT/app-data/wizard-os"; }
 
 # 1) Run the Wizard App Manager image instead of Runtipi's (user-config override; survives Runtipi's own files).
 #    Stock (wizard-os#822): Runtipi's own image stays; only its containers are made sure to run. wam adds the store.

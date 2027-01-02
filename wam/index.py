@@ -96,7 +96,7 @@ def resolve(index: str, ref: str) -> dict:
     if len(hits) > 1:
         others = ", ".join(h["repo"] for h in hits[1:])
         print(f"note: '{ref}' is published by several repos; using {hits[0]['repo']} (others: {others}). "
-              f"Install a specific one with `wam install owner/repo`.")
+              f"Install a specific one with `wam install owner/repo`.", file=sys.stderr)
     return hits[0]
 
 

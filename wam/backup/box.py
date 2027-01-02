@@ -31,6 +31,7 @@ from .filesystem import Path
 from . import filesystem as datafs
 
 from .. import alongside, registry
+from ..agent_user import four_users_box as _four_users_box
 from ..runtipi import Runtipi, RuntipiError, read_env
 
 STORE = "wizardapps"
@@ -294,6 +295,13 @@ class Box:
             urn = f"{MAIN_APP}:{STORE}"
             if installed is None or urn in installed:
                 home = self.runtipi_root / "app-data" / STORE / MAIN_APP / "data"
+                # Four users (opt-in): the app's data folder is a symlink to the agent account's own home. The
+                # no-follow backup helper refuses to walk through it (ENOTDIR on .../data), so use the real folder.
+                try:
+                    if _four_users_box() and home.is_symlink():
+                        home = home.resolve(strict=True)
+                except OSError:
+                    pass
                 if installed is not None or home.is_dir():
                     out.append(Agent(MAIN_AGENT, True, home, "container", urn))
         root = self.agents_root()
@@ -1036,6 +1044,8 @@ class HermesRunner:
                                  [(out_zip.parent, "/work", False)])
             finally:
                 os.chmod(out_zip.parent, 0o700)
+            if _four_users_box():
+                self._own(agent, out_zip)
         if not out_zip.is_file():
             raise HermesError(f"hermes backup wrote no archive for agent {agent.id}")
         self._take_over(out_zip)
@@ -1051,6 +1061,20 @@ class HermesRunner:
             datafs.chown(out_zip, *me)
         except OSError as e:
             raise HermesError(f"could not take over the archive hermes backup wrote ({e})") from None
+
+    def _own(self, agent: Agent, path: Path) -> None:
+        """Four users: the agent home's owner (wizard-app-access) is not this account, so the archive its one-off
+        container wrote (mode 0600) is unreadable here. Hand it to this account with a root one-off container
+        (Docker group = root-equivalent already; no sudo). Nothing to do when this account owns the home."""
+        try:
+            st = os.stat(path)
+        except OSError:
+            return
+        if st.st_uid == os.getuid() or os.access(path, os.R_OK):
+            return
+        self._run([*docker(self.box.child_env), "run", "--rm", "--log-driver", "none", "--network", "none",
+                   "-u", "0:0", "-v", f"{path.parent}:/work", "--entrypoint", "chown", self.image(agent),
+                   f"{os.getuid()}:{os.getgid()}", f"/work/{path.name}"], timeout=120)
 
     def stream_dbs(self, agent: Agent, dbs: list[tuple[str, str]], work: Path) -> "DbStream":
         """Read the databases a deferred backup named ([(path in the agent's runtime, name)]) straight into the

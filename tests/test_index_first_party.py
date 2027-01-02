@@ -45,3 +45,14 @@ def test_owner_can_widen_or_disable(monkeypatch):
     assert len(index.search("x")) == 3
     monkeypatch.setenv("WAM_PUBLISHERS", "stranger")
     assert [a["id"] for a in index.search("x")] == ["evil"]
+
+
+def test_resolve_note_about_several_repos_goes_to_stderr(monkeypatch, capsys):
+    # `wam bootstrap` prints its result as JSON on stdout and install.sh parses it: a note on stdout (here for
+    # `browser`, published by two first-party repos) made a fresh install report "(unreadable bootstrap result)".
+    monkeypatch.delenv("WAM_PUBLISHERS", raising=False)
+    monkeypatch.setattr(index, "_get", fake([APPS[1], {**APPS[1], "repo": "humanitylabs-org/browser",
+                                                       "publisher": "humanitylabs-org"}]))
+    assert index.resolve("x", "browser")["repo"] == "oscarhenrycollins/browser"
+    out = capsys.readouterr()
+    assert out.out == "" and "published by several repos" in out.err

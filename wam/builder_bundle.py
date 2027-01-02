@@ -95,13 +95,22 @@ def _foreign(path):
 
 
 def _sudo(args, **kw):
-    """The fresh installer's passwordless sudo (the same fallback the Docker probe uses); never prompts."""
+    """Run a file command (cat/install/mv on the agent's files) as root without prompting: passwordless sudo where
+    the account has it (single-user fresh boxes), else, on a four-user box where the apps account has no sudo but
+    owns Docker, a one-off root container with only the named files' folders mounted (wam/root_files.py)."""
     try:
         return subprocess.run(['sudo', '-n', *args], capture_output=True, timeout=30, check=True, **kw)
     except (OSError, subprocess.SubprocessError) as e:
         detail = getattr(e, 'stderr', b'') or b''
         detail = detail.decode(errors='replace') if isinstance(detail, bytes) else str(detail)
-        raise PermissionError(f'{args[-1]} belongs to another user and sudo -n is unavailable: {detail.strip()[-200:] or e}')
+        from . import agent_user, root_files
+        if not agent_user.four_users_box():
+            raise PermissionError(f'{args[-1]} belongs to another user and sudo -n is unavailable: {detail.strip()[-200:] or e}')
+        try:
+            return root_files.run(args, **kw)
+        except (OSError, subprocess.SubprocessError) as e2:
+            raise PermissionError(f'{args[-1]} belongs to another user, sudo -n is unavailable ({detail.strip()[-120:] or e}) '
+                                  f'and Docker could not act for root: {str(e2)[-160:]}')
 
 
 def _read_bytes(path):
@@ -744,7 +753,8 @@ def runtime_health(c):
             command += [str(user) + '@' + str(host), '"$HOME/.wizard-os/bin/wam" builder-bundle doctor']
         else:
             raise ValueError(f'backend {backend!r} needs builder provisioning on its execution worker')
-        p = subprocess.run(docker + ['exec', '-u', '1000:1000', ids[0], *command],
+        from .agent_user import user_arg
+        p = subprocess.run(docker + ['exec', '-u', user_arg(), ids[0], *command],
                            capture_output=True, text=True, timeout=20)
         if p.returncode:
             raise ValueError(f'{backend} terminal cannot execute builder: {p.stderr[-250:]}')

@@ -325,6 +325,11 @@ else
   swap "$S/app-data" "$live"
 fi
 swap "$S/app" "$RT/apps/$STORE/$APP"
+# user-config/ is the box's own wiring: wam writes there as the account that owns Runtipi. A rootless box records that
+# account as root (uid 0); put back literally on rootful Docker, wam could not write that app's network override again.
+if [ -d "$S/user-config" ] && [ -d "$RT/user-config" ]; then
+  find "$S/user-config" -user 0 -exec chown -h "$(stat -c %u:%g "$RT/user-config")" {} +
+fi
 swap "$S/user-config" "$RT/user-config/$STORE/$APP"
 for v in $VOLS; do
   [ -d "$S/volumes/$v" ] || continue
