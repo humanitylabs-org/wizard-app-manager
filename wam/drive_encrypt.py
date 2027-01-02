@@ -198,10 +198,10 @@ def terminal() -> bool:
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 
-def as_root(argv: list[str]) -> int:
-    """The same command under sudo. `sudo wam` itself finds nothing: wam lives in the owner's ~/.local/bin."""
+def as_root(what: str, argv: list[str]) -> int:
+    """`wam disk <what>` again, under sudo. `sudo wam` itself finds nothing: wam is in the owner's ~/.local/bin."""
     return subprocess.run(["sudo", "env", f"PYTHONPATH={Path(__file__).resolve().parent.parent}", sys.executable, "-m",
-                           "wam", "disk", "drive", *argv]).returncode
+                           "wam", "disk", what, *argv]).returncode
 
 
 def need_terminal() -> None:
@@ -489,7 +489,7 @@ def main(argv: list[str]) -> int:
     if argv:
         need_terminal()
     if os.geteuid() != 0:
-        return as_root(argv)
+        return as_root("drive", argv)
     if not argv:
         return show()
     try:

@@ -4576,7 +4576,7 @@ def main(argv: list[str] | None = None) -> int:
     if argv and argv[0] == "views":
         from .views import main as views_main
         return views_main(argv[1:])
-    if argv[:2] == ["disk", "reseal"]:   # wizard-os spec/DISK_ENCRYPTION.md: at the box, as root
+    if argv[:2] == ["disk", "reseal"]:   # wizard-os spec/DISK_ENCRYPTION.md: at the box, asks for root itself
         from . import disk_reseal
         return disk_reseal.main(argv[2:])
     if argv[:2] == ["disk", "drive"]:    # docs/DRIVE_ENCRYPTION.md: the owner himself, in a terminal, as root
@@ -4718,7 +4718,7 @@ def main(argv: list[str] | None = None) -> int:
     al.add_argument("--refresh-mounts", action="store_true",
                     help="remount Hermes's session files in the Agent Service if Hermes replaced them (the timer)")
     dk = sub.add_parser("disk", help="disk encryption: status (read-only: encrypted, sealed to the security chip, "
-                                     "recovery key); reseal (sudo, at the box, after a deliberate firmware or Secure "
+                                     "recovery key); reseal (at the box, after a deliberate firmware or Secure "
                                      "Boot change). drive (in a terminal: encrypt a data drive, or set up a new "
                                      "one). wizard-os spec/DISK_ENCRYPTION.md. space: how full the "
                                      "disk is and what uses it")
