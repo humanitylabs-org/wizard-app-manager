@@ -6801,3 +6801,8 @@ Fast-tracked as **feature** after 0h 36m on For testers (2027-01-02T00:42:51Z �
 Canonical: wizard-os releases/0.3.1051.json (release train). SHA256: `90fdc79e48c4ee3d87b0d9823b354d32a06b16289efd3a575dae7bb2854ef9ec`.
 Latest 0.3.1050 with Wizard UX 73104c22 -> 5802d4da, App Manager e031fc56 -> ecc061a9. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3455 Recommended fix: the urgent alert strip over Inbox opens its alert and can be dismissed; humanitylabs-org/wizard-app-manager#2028 Recommended fix: wam disk reseal works as the owner types it; humanitylabs-org/wizard-app-manager#2030 Recommended fix: Settings names each data drive and how it unlocks; its apps come back onc; humanitylabs-org/wizard-app-manager#2031 Recommended fix: an app update that could not reach the image registry is tried again on t. Stable stays 0.3.1050 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.1051
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2057 (release train). `releases/stable` → 0.3.1051; `promotions/0.3.1051.json` sha256 `68914f69da530ef4e6bb5008f7162187311843d10e32e2ad3e06c201c09ec9e0`.
+Fast-tracked as **fix** after 0h 38m on For testers (2027-01-02T01:27:54Z → 2027-01-02T02:06:17Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1051.json`. Installed upgrade 0.3.1050 → 0.3.1051 passed: wizard-os docs/acceptance/promote-0.3.1051.md.
