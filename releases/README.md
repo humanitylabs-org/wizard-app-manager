@@ -6823,3 +6823,8 @@ Fast-tracked as **feature** after 0h 40m on For testers (2027-01-02T02:40:34Z �
 Canonical: wizard-os releases/0.3.1053.json (release train). SHA256: `21c011895cedbbea943aaac35327e6fe987b4981abd6d5d398cb1631df13997f`.
 Latest 0.3.1052 with Wizard UX 098c6348 -> 38a873da, App Manager ecc061a9 -> 57a7c158. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3458 Recommended fix: Settings says when updates are on hold and why; humanitylabs-org/wizard-app-manager#2038 Recommended fix: automatic updates start again when the agent's folder belongs to another . Stable stays 0.3.1052 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.1053
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2061 (release train). `releases/stable` → 0.3.1053; `promotions/0.3.1053.json` sha256 `f38e5656eb2cd871956c14809a885827118619a6fff221771210e87124858653`.
+Fast-tracked as **fix** after 0h 36m on For testers (2027-01-02T03:30:57Z → 2027-01-02T04:07:54Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1053.json`. Installed upgrade 0.3.1052 → 0.3.1053 passed: wizard-os docs/acceptance/promote-0.3.1053.md.

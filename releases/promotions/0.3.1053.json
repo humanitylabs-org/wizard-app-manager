@@ -1,0 +1,16 @@
+{
+  "version": "0.3.1053",
+  "latest_since": "2027-01-02T03:30:57Z",
+  "promoted_at": "2027-01-02T04:07:54Z",
+  "upgrade_test": {
+    "from": "0.3.1052",
+    "to": "0.3.1053",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.1053.md"
+  },
+  "fast_track": {
+    "classification": "fix",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-ux#3458 Recommended fix: Settings says when updates are on hold and why; humanitylabs-org/wizard-app-manager#2038 Recommended fix: automatic updates start again when the agent's folder belongs to another ). Installed upgrade 0.3.1052 -> 0.3.1053 passed on a disposable KVM guest (public os.sh): 306 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#3458 [fix] Recommended fix: Settings says when updates are on hold and why; wizard-app-manager#2035 [maintenance] Maintenance: mirror WizardOS stable 0.3.1050 (release train, feature); wizard-app-manager#2036 [maintenance] Maintenance: mirror WizardOS 0.3.1051 onto latest (release train); wizard-app-manager#2037 [maintenance] Maintenance: mirror WizardOS stable 0.3.1051 (release train, fix); wizard-app-manager#2038 [fix] Recommended fix: automatic updates start again when the agent's folder belongs t; wizard-app-manager#2039 [maintenance] Maintenance: mirror WizardOS 0.3.1052 onto latest (release train); wizard-app-manager#2040 [maintenance] Maintenance: mirror WizardOS stable 0.3.1052 (release train, feature). Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
