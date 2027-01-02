@@ -30,6 +30,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import subprocess
 from pathlib import Path
 
@@ -292,8 +293,15 @@ def skills_mount(c, store='wizardapps'):
             'target': SKILLS_TARGET, 'read_only': True}
 
 
-def add_skills_mount(c, store='wizardapps'):
-    """Additive user-config override on the agent's engine service. True when it changed."""
+def _has_skills(docker, svc):
+    """Whether the Agent Service wrote its skills folder, asked in its own container `svc`."""
+    return subprocess.run(docker + ['exec', svc, 'sh', '-c', 'test -d "${WIZARD_OS_HOME:-/state/wizard-os}/skills"'],
+                          capture_output=True, timeout=30).returncode == 0
+
+
+def add_skills_mount(c, store='wizardapps', has_skills=None):
+    """Additive user-config override on the agent's engine service. True when it changed. `has_skills()` answers for
+    a skills folder this account may not see: with rootless Docker it is the service's user's (#2058)."""
     from .builder_bundle import _atomic
     from .network import dump_yaml, load_yaml
     override = Path(c.runtipi_root) / 'user-config' / store / AGENT_APP / 'docker-compose.yml'
@@ -309,7 +317,15 @@ def add_skills_mount(c, store='wizardapps'):
             raise ValueError(f'{SKILLS_TARGET} mount collision in {override}; preserving override')
     if mount in vols:
         return False
-    if not Path(mount['source']).is_dir():
+    try:
+        there = stat.S_ISDIR(os.stat(mount['source']).st_mode)
+    except FileNotFoundError:
+        there = False
+    except PermissionError:
+        if has_skills is None:
+            raise
+        there = has_skills()
+    if not there:
         raise ValueError(f"{mount['source']} is missing: start the Agent Service once so it writes its skills")
     vols.append(mount)
     _atomic(override, dump_yaml(doc))
@@ -467,7 +483,7 @@ def link(c, store='wizardapps', restart=True):
         chat_files_changed = add_chat_files_mount(c, store)
     except Exception as e:  # noqa: BLE001 - as above
         chat_files_changed, files_error = False, files_error or str(e)[:200]
-    mount_changed = add_skills_mount(c, store) or files_changed or chat_files_changed
+    mount_changed = add_skills_mount(c, store, lambda: _has_skills(docker, svc)) or files_changed or chat_files_changed
     try:   # the ChatGPT app's sign-ins; the gateway link above never waits on it
         plugin = ensure_plugin(docker, _container(docker, AGENT_APP + '-engine')[0])
     except (ValueError, OSError, subprocess.SubprocessError) as e:

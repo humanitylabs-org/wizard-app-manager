@@ -34,6 +34,10 @@ class Unreadable(Exception):
     """Nobody could say what the agent is doing (never the same as idle)."""
 
 
+class NotRunning(Unreadable):
+    """The agent's container is there but restarting or paused."""
+
+
 _cache: dict[str, tuple[float, dict | None]] = {}
 
 
@@ -61,7 +65,7 @@ def _engine(docker: list[str], urn: str) -> str | None:
         return states["running"]
     odd = sorted(str(s) for s in set(states) - {"created", "exited", "dead", "removing"})
     if odd:
-        raise Unreadable(f"the agent's container is {odd[0]}")
+        raise NotRunning(f"the agent's container is {odd[0]}")
     return None
 
 
