@@ -480,6 +480,23 @@ def test_an_app_met_while_starting_is_looked_at_again_on_the_next_poll(tmp_path,
     assert rt.restarted == ["messenger:wizardapps"]
 
 
+def test_an_update_that_adds_a_job_leaves_the_override_alone_until_it_is_done(tmp_path, monkeypatch):
+    """Claude 0.2.34 -> 0.2.36 (adds a data-init job): Runtipi lays the new recipe in place while it pulls, then puts
+    the old one back to stop and back up the app. The override named the job by then: Compose refused the old recipe."""
+    root, home = tmp_path / "runtipi", tmp_path / "home"
+    monkeypatch.setenv("WIZARD_OS_HOME", str(home))
+    messenger_like(root)                                       # the new recipe, in place during the pull
+    Docker(monkeypatch, set())
+    override = root / "user-config" / "wizardapps" / "messenger" / "docker-compose.yml"
+    rt = StatusRt(["messenger"], "updating")
+    assert sg.tick(root, rt, home, now=1000.0)["busy"] is True
+    assert not override.exists() and rt.restarted == []
+    rt.status = "running"                                      # done: the next poll writes it
+    assert "busy" not in sg.tick(root, rt, home, now=1003.0)
+    assert "unified-init" in override.read_text()
+    assert rt.restarted == ["messenger:wizardapps"]
+
+
 def test_an_app_the_owner_stopped_is_not_started_for_its_counted_job(tmp_path, monkeypatch):
     root, home = tmp_path / "runtipi", tmp_path / "home"
     monkeypatch.setenv("WIZARD_OS_HOME", str(home))

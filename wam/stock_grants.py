@@ -738,15 +738,22 @@ def write_jobs_overlay(files: Files, path: Path, jobs: list[str]) -> bool:
     return files.write(path, text, 0o644)
 
 
-def apply_jobs(apps: list[dict], root: Path, files: Files) -> list[str]:
+def apply_jobs(apps: list[dict], root: Path, files: Files, updating=lambda urn: False) -> list[str]:
     """Every installed app's override leaves its one-shot jobs out of Runtipi's status. The urns that changed (their
-    running containers still carry the old label until they are recreated)."""
+    running containers still carry the old label until they are recreated).
+
+    `updating(urn)`: asked only when an app's jobs changed. Runtipi lays the new recipe in place while it pulls, then
+    puts the old one back for the backup. An override that names a job only the new recipe has makes Compose refuse the
+    old one ("neither an image nor a build context"), and the update fails. So such an app waits until it is done."""
     changed = []
     for a in apps:
         store = a["urn"].partition(":")[2] or STORE
         path = Path(root) / "user-config" / store / _id(a) / "docker-compose.yml"
         jobs = one_shot_jobs(a.get("compose"))
         if not jobs and files.read(path) is None:
+            continue
+        mark = (a.get("override") or {}).get(JOBS_MARK)
+        if jobs != ((mark.get("services") or []) if isinstance(mark, dict) else []) and updating(a["urn"]):
             continue
         if jobs:
             try:
@@ -1159,10 +1166,20 @@ class Grants:
     def shares(self, apps: list[dict], f: dict) -> list[str]:
         """Write every consumer's share mounts; recreate the running ones whose mounts changed (Runtipi's restart
         runs compose up again with the override, which recreates the containers), and those with a finished job
-        Runtipi still counts. The urns whose mounts changed; `self.busy`: is an app with a counted job still being
-        installed, updated or started, so it has to be looked at again soon."""
+        Runtipi still counts. The urns whose mounts changed; `self.busy`: is an app with a counted or new job still
+        being installed, updated or started, so it has to be looked at again soon."""
         changed = apply_shares(apps, f, self.root, self.files)
-        jobs = [u for u in apply_jobs(apps, self.root, self.files) if u not in changed]
+        self.busy = False
+
+        def updating(urn: str) -> bool:
+            try:
+                status = ((self.rt.app(urn) or {}).get("app") or {}).get("status") if hasattr(self.rt, "app") else None
+            except Exception:  # noqa: BLE001 - unknown: leave the override alone and look again soon
+                status = "updating"
+            if status == "updating":
+                self.busy = True
+            return status == "updating"
+        jobs = [u for u in apply_jobs(apps, self.root, self.files, updating) if u not in changed]
         seen = counted_jobs(apps)
         counted = seen or {}
         tried = self._jobs_tried()
@@ -1170,7 +1187,6 @@ class Grants:
         jobs += [u for u, names in counted.items() if u not in changed + jobs and tried.get(u) != names]
         if seen is not None:                # Docker answered: an app no longer counted is settled
             tried = {u: names for u, names in tried.items() if u in counted}
-        self.busy = False
         for urn in changed + jobs:
             try:
                 status = ((self.rt.app(urn) or {}).get("app") or {}).get("status") if hasattr(self.rt, "app") else None
