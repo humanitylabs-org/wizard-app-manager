@@ -6806,3 +6806,9 @@ Channel: on latest only.
 
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2057 (release train). `releases/stable` → 0.3.1051; `promotions/0.3.1051.json` sha256 `68914f69da530ef4e6bb5008f7162187311843d10e32e2ad3e06c201c09ec9e0`.
 Fast-tracked as **fix** after 0h 38m on For testers (2027-01-02T01:27:54Z → 2027-01-02T02:06:17Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1051.json`. Installed upgrade 0.3.1050 → 0.3.1051 passed: wizard-os docs/acceptance/promote-0.3.1051.md.
+
+## 0.3.1052 provenance
+
+Canonical: wizard-os releases/0.3.1052.json (release train). SHA256: `04fe5769804e4ac418b0460621792de809009e7c1184aa863979d7dce407b958`.
+Latest 0.3.1051 with Wizard UX 5802d4da -> 098c6348, Agent Service 3043bb19 -> 283318f4. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3456 Recommended fix: typing in an app on the phone, the view switcher and bottom bar step asid. Stable stays 0.3.1051 until the installed upgrade test passes.
+Channel: on latest only.
