@@ -13,7 +13,7 @@ The flag does not repair modes an old updater already widened; for the folders l
 - **App Manager base:** `PRIVATE_APP_FOLDERS` in `app-files-manager.ts`. The folder is never opened, and every install, start, restart and update closes it again, with or without `private_data`.
 - **Stock Runtipi:** it has no `private_data` and opens all app data on every install, start, restart and update. `wam/private_folders.py` closes the folder right after: at the end of `wam app start|restart`, and from `wam serve` within a second whoever started the app.
 
-Both never follow links and keep every owner, with one exception: Docker makes a missing bind folder as root's (stock Runtipi), so a root-owned folder goes to the recipe's `uid`/`gid` first, or the app could not use its own closed folder. Every service that shares the folder must run as that user (the Hermes Agent app does) or as root. Add a folder in both places; a test compares them.
+Both never follow links and keep every owner, with one exception: Docker makes a missing bind folder as root's (stock Runtipi) and Runtipi's restore makes every folder root's, so what is root's in there goes to the recipe's `uid`/`gid`, or the app could not use its own closed folder. Every service that shares the folder must run as that user (the Hermes Agent app does) or as root. Add a folder in both places; a test compares them.
 
 ## Root cause
 

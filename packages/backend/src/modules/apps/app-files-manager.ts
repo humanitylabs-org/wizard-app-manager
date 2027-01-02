@@ -50,8 +50,9 @@ async function tightenPrivateDir(dir: string, options: { deep?: boolean; owner?:
     try {
       const st = await fh.stat();
       if (!(kind === 'dir' ? st.isDirectory() : st.isFile())) return;
-      // Docker makes a missing bind folder as root's: closed like that, the app itself could not use it any more.
-      if (p === dir && options.owner && st.uid === 0) await fh.chown(options.owner.uid, options.owner.gid);
+      // Docker makes a missing bind folder as root's, and a restored backup's folders are root's too: closed like
+      // that, the app itself could not use them any more.
+      if (options.owner && st.uid === 0) await fh.chown(options.owner.uid, options.owner.gid);
       if ((st.mode & 0o777) !== mode) await fh.chmod(mode);
       // Inside through the open folder on Linux, so a folder swapped for a link meanwhile is never followed.
       await inside?.(process.platform === 'linux' ? `/proc/self/fd/${fh.fd}` : p);

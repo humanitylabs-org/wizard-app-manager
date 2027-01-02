@@ -4,12 +4,11 @@ Stock Runtipi gives everything in an app's data folder a+rwx on every install, s
 the box that reads app data could copy or replace the owner's Claude sign-in, renewal token included. Stock Runtipi has no
 setting to leave a folder alone, so `wam serve` closes it again right after (like the gateway's key file, gateway_keys
 #1832). The App Manager fork closes the same folders itself: PRIVATE_APP_FOLDERS in app-files-manager.ts, keep both in
-step. Docker makes a missing bind folder as root's, and the app then works only because Runtipi opened it: a root-owned
-folder goes to the app's own user (`uid`/`gid` in its config.json) before it is closed.
+step. Docker makes a missing bind folder as root's, Runtipi's restore makes every folder root's, and the app then works
+only because Runtipi opened them: what is root's goes to the app's own user (`uid`/`gid` in its config.json) first.
 """
 from __future__ import annotations
 
-import json
 import stat
 import sys
 import threading
@@ -23,27 +22,36 @@ FOLDERS = {"wizard-claude": "data/claude"}   # app id -> its folder that is the 
 WATCH_EVERY_S = 0.5
 WATCH_RETRY_S = 5.0
 
-# In the runtipi container, as root (the folder is the app's user's). argv: the folder inside it, uid, gid.
+# In the runtipi container, as root (the folder is the app's user's, and a restored recipe is root's alone). argv: the
+# folder and the app's config.json, as the container names them.
 # Every step goes through an open folder and never through a link, so nothing outside the folder can be changed. Runtipi
 # may still be walking through the folder: done once two looks in a row find nothing open. Prints how much it closed.
 CLOSE = r"""
 const fs = require('fs');
 const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK, O_DIRECTORY } = fs.constants;
-const [top, uid, gid] = process.argv.slice(1);
+const [top, recipe] = process.argv.slice(1);
+let uid, gid;
+try { ({ uid, gid } = JSON.parse(fs.readFileSync(recipe, 'utf8'))); } catch {}
+const named = Number.isInteger(uid) && Number.isInteger(gid);
 const open = (p, dir) => fs.openSync(p, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | (dir ? O_DIRECTORY : 0));
 const gone = (e) => ['ENOENT', 'ELOOP', 'ENOTDIR', 'ENXIO'].includes(e.code);
+function fix(fd, mode) {
+  const st = fs.fstatSync(fd), ours = named && uid !== 0 && st.uid === 0;
+  if (ours) fs.fchownSync(fd, uid, gid);
+  if ((st.mode & 0o777) !== mode) fs.fchmodSync(fd, mode); else if (!ours) return 0;
+  return 1;
+}
 function look(fd) {
-  let n = 0;
-  if ((fs.fstatSync(fd).mode & 0o777) !== 0o700) { fs.fchmodSync(fd, 0o700); n++; }
+  let n = fix(fd, 0o700);
   for (const name of fs.readdirSync(`/proc/self/fd/${fd}`)) {
     const p = `/proc/self/fd/${fd}/${name}`;
     let child;
     try {
       const st = fs.lstatSync(p), dir = st.isDirectory();
-      if (!dir && (!st.isFile() || (st.mode & 0o777) === 0o600)) continue;
+      if (!dir && (!st.isFile() || ((st.mode & 0o777) === 0o600 && st.uid !== 0))) continue;
       child = open(p, dir);
       if (dir) n += look(child);
-      else if (fs.fstatSync(child).isFile()) { fs.fchmodSync(child, 0o600); n++; }
+      else if (fs.fstatSync(child).isFile()) n += fix(child, 0o600);
     } catch (e) { if (!gone(e)) throw e; } finally { if (child !== undefined) fs.closeSync(child); }
   }
   return n;
@@ -56,10 +64,7 @@ try {
     fd = next;
   }
 } catch (e) { if (gone(e)) { console.log(0); process.exit(0); } throw e; }
-if (fs.fstatSync(fd).uid === 0) {
-  if (!uid) { console.error("the folder is root's and the app names no user"); process.exit(4); }
-  fs.fchownSync(fd, Number(uid), Number(gid));
-}
+if (!named && fs.fstatSync(fd).uid === 0) { console.error("the folder is root's and the app names no user"); process.exit(4); }
 let closed = 0;
 for (let quiet = 0, end = Date.now() + 20000; quiet < 2 && Date.now() < end; ) {
   const n = look(fd);
@@ -81,16 +86,6 @@ def _open(folder: Path) -> bool:
     return stat.S_ISDIR(mode) and bool(mode & 0o077)
 
 
-def _user(root: Path, app: str) -> tuple[str, str]:
-    """The user the installed app runs as, ("", "") when its recipe names none."""
-    try:
-        doc = json.loads((root / "apps" / STORE / app / "config.json").read_text())
-        uid, gid = doc.get("uid"), doc.get("gid")
-    except (OSError, ValueError, AttributeError):
-        return "", ""
-    return (str(uid), str(gid)) if type(uid) is int and type(gid) is int else ("", "")
-
-
 def close(runtipi_root: Path, only: str | None = None) -> list[str]:
     """Close every folder of FOLDERS (or only app `only`'s) that is open; the app ids it closed. Cheap when nothing is
     open: one lstat per app, no container."""
@@ -100,8 +95,9 @@ def close(runtipi_root: Path, only: str | None = None) -> list[str]:
         folder = root / "app-data" / STORE / app / rel
         if only not in (None, app) or not _open(folder):
             continue
-        _ok(_sh('exec node -e "$1" -- "$2" "$3" "$4"', CLOSE, RuntipiFiles(root)._inner(folder), *_user(root, app),
-                timeout=120), f"close {folder}")
+        inner = RuntipiFiles(root)._inner
+        _ok(_sh('exec node -e "$1" -- "$2" "$3"', CLOSE, inner(folder),
+                inner(root / "apps" / STORE / app / "config.json"), timeout=120), f"close {folder}")
         out.append(app)
     return out
 

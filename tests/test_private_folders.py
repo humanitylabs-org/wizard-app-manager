@@ -63,7 +63,7 @@ def test_an_opened_sign_in_folder_is_closed_at_every_depth(box):
     assert opened(box.folder) == []
     after = (box.folder / FILES[0]).stat()
     assert (after.st_uid, after.st_ino, after.st_size) == (content.st_uid, content.st_ino, content.st_size)
-    assert box.calls == [(str(box.folder), "1000", "1000")]
+    assert box.calls == [(str(box.folder), str(box.recipe))]
     # Closed already: one lstat, nothing asked of the runtipi container.
     assert private_folders.close(box.runtipi_root) == [] and len(box.calls) == 1
 
@@ -106,10 +106,32 @@ def test_no_claude_app_asks_nothing(box):
     assert private_folders.close(box.runtipi_root) == [] and box.calls == []
 
 
-@pytest.mark.parametrize("text", ["", "[]", '{"uid": "1000", "gid": 1000}', '{"uid": true, "gid": true}'])
-def test_a_recipe_without_a_clear_user_names_none(box, text):
+def as_root(box, text):
+    """Run the close as a (made-up) root over a root-owned tree, and return who owns what after it."""
     box.recipe.write_text(text)
-    assert private_folders._user(box.runtipi_root, "wizard-claude") == ("", "")
+    fake = """const fs0 = require('fs'), owners = new Map(), real = { fstatSync: fs0.fstatSync, lstatSync: fs0.lstatSync };
+for (const k of ['fstatSync', 'lstatSync']) fs0[k] = (...a) => {
+  const st = real[k](...a); st.uid = owners.get(st.ino) ?? 0; return st; };
+fs0.fchownSync = (fd, uid, gid) => owners.set(real.fstatSync(fd).ino, uid + gid / 10000);
+process.on('exit', () => console.error(JSON.stringify([...owners.values()])));
+"""
+    return subprocess.run(["node", "-e", fake + private_folders.CLOSE, "--", str(box.folder), str(box.recipe)],
+                          capture_output=True, text=True, timeout=60)
+
+
+def test_what_is_roots_goes_to_the_apps_user(box):
+    """Docker makes the folder as root's, and Runtipi's restore every folder in it."""
+    r = as_root(box, '{"uid": 1000, "gid": 1001}')
+    assert r.returncode == 0 and opened(box.folder) == []
+    assert json.loads(r.stderr) == [1000.1001] * len(DIRS + FILES)
+
+
+@pytest.mark.parametrize("text", ["", "[]", "null", '{"uid": "1000", "gid": 1000}', '{"uid": true, "gid": true}'])
+def test_a_root_folder_is_left_open_when_the_recipe_names_no_user(box, text):
+    """Closed, the app could not use its own sign-in any more; the watch tries again."""
+    r = as_root(box, text)
+    assert r.returncode == 4 and "names no user" in r.stderr
+    assert sorted(opened(box.folder)) == sorted(DIRS + FILES)
 
 
 class Runtipi:
