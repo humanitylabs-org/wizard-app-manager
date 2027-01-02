@@ -122,7 +122,7 @@ def test_a_saved_list_is_corrected_and_only_that_app_restarts(heal):
     heal.add("other", "OTHER_ORIGINS")
     heal.add("plain")
     rt = Runtipi(wisdom={"port": 9230, "WISDOM_ORIGINS": f"{ROOT}:443,{ALIAS}"},
-                 other={"OTHER_ORIGINS": ALIAS}, plain={})
+                 other={"OTHER_ORIGINS": f"{ROOT},{ALIAS}"}, plain={})
     assert root_origin.heal(heal, rt) == ["wisdom"] == heal.restarted
     assert rt.configs["wisdom"] == {"port": 9230, "WISDOM_ORIGINS": f"{ROOT},{ALIAS}"}
     heal.live["wisdom"] = {"WISDOM_ORIGINS": f"{ROOT},{ALIAS}"}
@@ -164,3 +164,101 @@ def test_one_app_that_cannot_be_corrected_never_stops_the_rest(heal, capsys):
     rt.req = req
     assert root_origin.heal(heal, rt) == ["wisdom"]
     assert "bad's Wizard address was not corrected" in capsys.readouterr().err
+
+
+# ---- wizard-os#2030: apps saved before Wizard was served at the root address
+
+@pytest.fixture
+def old(heal):
+    """A builder-made app installed while the shell was only on :8444."""
+    def add(app_id="importer", folder="user-config", origins=ALIAS, hosts=f"{HOST}:8444"):
+        heal.add(app_id)
+        (heal.runtipi_root / "apps" / cli.STORE / app_id / "docker-compose.yml").write_text(
+            "environment:\n  WIZARD_TRUSTED_HOSTS: ${WIZARD_TRUSTED_HOSTS:-}\n")
+        env = heal.runtipi_root / folder / cli.STORE / app_id / "app.env"
+        env.parent.mkdir(parents=True)
+        env.write_text(f"KEEP=1\nWIZARD_TRUSTED_HOSTS={hosts}\nWIZARD_TRUSTED_ORIGINS={origins}\n")
+        return heal.runtipi_root / "user-config" / cli.STORE / app_id / "app.env"
+    return add
+
+
+@pytest.mark.parametrize("folder", ["user-config", "app-data"])
+def test_a_list_without_the_root_address_gets_it_and_only_that_app_restarts(heal, old, folder):
+    from wam.runtipi import read_env
+    user = old(folder=folder)
+    fine = old("fine", origins=f"{ALIAS},{ROOT}", hosts=f"{HOST}:8444,{HOST}")
+    before, rt = fine.read_bytes(), Runtipi(importer={}, fine={})
+    assert root_origin.heal(heal, rt) == ["importer"] == heal.restarted
+    env = read_env(user)
+    assert env["WIZARD_TRUSTED_ORIGINS"].split(",") == [ALIAS, ROOT]
+    assert env["WIZARD_TRUSTED_HOSTS"].split(",") == [f"{HOST}:8444", HOST]
+    assert fine.read_bytes() == before and not rt.patched
+    heal.live["importer"] = env
+    assert root_origin.heal(heal, rt) == []   # once
+
+
+@pytest.mark.parametrize("config", [
+    serve(**{f"{HOST}:443": True}),                                                          # open to the internet
+    {"TCP": {"8444": {"HTTPS": True}}, "Web": {f"{HOST}:8444": SITE}},                       # not served there
+    {**serve(), "Web": {f"{HOST}:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3000"}}}}},   # something else
+])
+def test_a_root_address_that_is_not_a_private_wizard_is_never_added(heal, old, config):
+    user = old()
+    heal.add("wisdom", "WISDOM_ORIGINS")
+    rt, before, heal.cfg = Runtipi(importer={}, wisdom={"WISDOM_ORIGINS": ALIAS}), user.read_bytes(), config
+    assert root_origin.heal(heal, rt) == [] and user.read_bytes() == before and not rt.patched
+
+
+def test_an_unreadable_serve_changes_nothing(heal, old, monkeypatch, capsys):
+    def busy():
+        raise links.ServeUnavailable("busy")
+    monkeypatch.setattr(links, "serve_status", busy)
+    user = old()
+    before = user.read_bytes()
+    assert root_origin.heal(heal, Runtipi(importer={})) == [] and user.read_bytes() == before
+    assert "was not read (busy)" in capsys.readouterr().err
+
+
+def test_an_apps_own_setting_gets_the_root_address_only_beside_another_wizard_address(heal):
+    for a in ("wisdom", "own", "empty"):
+        heal.add(a, "X_ORIGINS")
+    heal.add("podcasts", "WIZARD_TRUSTED_ORIGINS")   # some apps offer the builder list as a setting
+    rt = Runtipi(wisdom={"X_ORIGINS": ALIAS}, own={"X_ORIGINS": "https://notes.example.com"}, empty={"X_ORIGINS": ""},
+                 podcasts={"WIZARD_TRUSTED_ORIGINS": "https://pods.example.com"})
+    assert root_origin.heal(heal, rt) == ["wisdom"] == rt.patched
+    assert rt.configs["wisdom"] == {"X_ORIGINS": f"{ALIAS},{ROOT}"}
+
+
+def test_an_app_installed_before_the_tailscale_sign_in_gets_host_and_root_address(heal, old):
+    from wam.runtipi import read_env
+    user = old(origins="http://127.0.0.1:8799", hosts="127.0.0.1:8799")
+    assert root_origin.heal(heal, Runtipi(importer={})) == ["importer"]
+    env = read_env(user)
+    assert {ROOT, ALIAS} < set(env["WIZARD_TRUSTED_ORIGINS"].split(","))
+    assert HOST in env["WIZARD_TRUSTED_HOSTS"].split(",")
+
+
+@pytest.mark.parametrize("value", [ALIAS, f"{ALIAS},{ROOT}:443"])
+def test_a_setting_the_box_file_overrides_is_corrected_there_too(heal, value):
+    heal.add("wisdom", "X_ORIGINS")
+    env = heal.runtipi_root / "user-config" / cli.STORE / "wisdom" / "app.env"
+    env.parent.mkdir(parents=True)
+    env.write_text(f"X_ORIGINS={value}\n")
+    rt = Runtipi(wisdom={"X_ORIGINS": value})
+    assert root_origin.heal(heal, rt) == ["wisdom"]
+    assert env.read_text() == f"X_ORIGINS={ALIAS},{ROOT}\n"
+    heal.live["wisdom"] = {"X_ORIGINS": f"{ALIAS},{ROOT}"}
+    assert root_origin.heal(heal, rt) == []
+
+
+def test_a_failed_restart_is_retried_but_a_list_fixed_in_the_override_is_not(heal, old):
+    user = old()
+    rt, heal.restart = Runtipi(importer={}), "error: busy"
+    heal.live["importer"] = {"WIZARD_TRUSTED_ORIGINS": ALIAS}
+    assert root_origin.heal(heal, rt) == ["importer"]
+    assert root_origin.heal(heal, rt) == ["importer"]
+    override = user.with_name("docker-compose.yml")
+    override.write_text("environment:\n  WIZARD_TRUSTED_ORIGINS: ${WIZARD_TRUSTED_ORIGINS:-}\n")   # follows it
+    assert root_origin.heal(heal, rt) == ["importer"]
+    override.write_text(f"environment:\n  WIZARD_TRUSTED_ORIGINS: {ALIAS}\n")
+    assert root_origin.heal(heal, rt) == []

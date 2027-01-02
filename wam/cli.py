@@ -783,6 +783,30 @@ def drop_stale_selection(c: Config, app_id: str, commit: str = "") -> bool:
     return True
 
 
+def shell_address(c: Config) -> tuple[str, int]:
+    """(the box's tailnet name or "", the shell's local port or 0), on an alongside and on a fresh box."""
+    if al := alongside.load(c.home):
+        port = int((al.get("shell") or {}).get("port") or 0)
+    else:
+        from . import store_data
+        try:
+            reg = json.loads((c.home / "apps.json").read_text())
+        except (OSError, ValueError):
+            reg = {}
+        port = store_data.fresh_ports(reg)[0]
+    try:
+        host = json.loads((c.home / "links.json").read_text()).get("host") or ""
+    except (OSError, ValueError):
+        host = ""
+    if not host:   # #708: links.json can say "missing" while the tailnet is up; ask Tailscale itself
+        try:
+            from . import links
+            host = links.tailnet().get("host") or ""
+        except Exception:  # noqa: BLE001 - no Tailscale answer: no derived hosts, as before
+            host = ""
+    return host, port
+
+
 def trusted_origin_env(c: Config, app_id: str, app_port: int | None = None) -> dict[str, str]:
     """Apps built with the Wizard builder answer only hosts/origins they are told to trust
     (WIZARD_TRUSTED_HOSTS / WIZARD_TRUSTED_ORIGINS). With Tailscale, trust the shell's tailnet origin so the app
@@ -800,28 +824,10 @@ def trusted_origin_env(c: Config, app_id: str, app_port: int | None = None) -> d
             continue
     if "WIZARD_TRUSTED_HOSTS" not in text:
         return {}
-    al = alongside.load(c.home)
+    host, port = shell_address(c)
     own = 0
-    if al:
-        port = int((al.get("shell") or {}).get("port") or 0)
-    else:
-        from . import store_data
-        try:
-            reg = json.loads((c.home / "apps.json").read_text())
-        except (OSError, ValueError):
-            reg = {}
-        port = store_data.fresh_ports(reg)[0]
+    if not alongside.load(c.home):
         own = int(app_port or 0) if app_port and 0 < int(app_port) < 65536 and int(app_port) != port else 0
-    try:
-        host = json.loads((c.home / "links.json").read_text()).get("host") or ""
-    except (OSError, ValueError):
-        host = ""
-    if not host:   # #708: links.json can say "missing" while the tailnet is up; ask Tailscale itself
-        try:
-            from . import links
-            host = links.tailnet().get("host") or ""
-        except Exception:  # noqa: BLE001 - no Tailscale answer: no derived hosts, as before
-            host = ""
     hosts, origins = [], []
     if host and re.fullmatch(r"[A-Za-z0-9.-]+", host):
         # #1584: no shell port found (no Runtipi shell in apps.json, no alongside.json, e.g. a Hermes agent box):
@@ -2237,7 +2243,7 @@ def _bootstrap(c: Config) -> dict:
     for app_id, why in ((left or {}).get("errors") or {}).items():
         failed.setdefault(app_id, f"not switched out of alongside mode: {why}"[:200])
     from . import root_origin
-    readdressed = root_origin.heal(c, rt)   # #1923: apps that were saved the root address as https://<host>:443
+    readdressed = root_origin.heal(c, rt)   # #1923, wizard-os#2030: apps whose saved list lacks the root address
     relink_fresh_agent(c, rt)
     runtime = switched_agent_runtime(c, rt)   # #1917: after the release moved the Agent Service it is wired to
     if mode and mode.get("notice") == "pending":   # Notifications may have been installed just now
