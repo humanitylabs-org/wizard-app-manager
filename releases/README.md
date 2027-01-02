@@ -6939,3 +6939,9 @@ Fast-tracked as **feature** after 0h 42m on For testers (2027-01-02T11:06:39Z â†
 Canonical: wizard-os releases/0.3.1064.json (release train). SHA256: `481a33a3558105b33763b543126855761b901041c8e455052e07dc84404c4d7c`.
 Latest 0.3.1063 with Agent Service cf226e0b -> daf53336, App Manager c14d1d99 -> be5f71c1. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-agent-service#1105 Recommended fix: an agent's tool list holds only what that agent may use. Stable stays 0.3.1063 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.1065 provenance
+
+Canonical: wizard-os releases/0.3.1065.json (release train). SHA256: `312a8fa069ff21ebb6d0c2ab4d4da853da8c27edd98e87923b34904c134ab5ea`.
+Latest 0.3.1064 with App Manager be5f71c1 -> 18d777a1. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-agent-service#1105 Recommended fix: an agent's tool list holds only what that agent may use; humanitylabs-org/wizard-app-manager#2068 Recommended fix: an app update that adds a one-shot job no longer fails on stock Runtipi. Stable stays 0.3.1063 until the installed upgrade test passes.
+Channel: on latest only.
