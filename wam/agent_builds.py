@@ -92,7 +92,7 @@ def _data_folder(c, agent: str) -> Path | None:
     return top / "data" if _real_dir(top) and _real_dir(top / "data") else None
 
 
-# The next four work on an agent's data folder `data` as whoever may open it: agent_files.do runs them here, or inside
+# What follows, up to _write_marker, works on an agent's data folder `data`: agent_files.do runs it here, or inside
 # the agent's container when the folder is another account's (#2071). A folder that can't be entered raises
 # PermissionError, so "closed" never reads as "no build".
 

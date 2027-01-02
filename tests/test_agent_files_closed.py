@@ -9,8 +9,8 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from wam import (agent_builds as ab, agent_files, agent_link, agent_runtime, builder, builder_bundle as bb, cli, network,
-                 store_selection as ss, work_engine)
+from wam import (agent_builds as ab, agent_files, agent_link, agent_runtime, builder, builder_bundle as bb, cli,
+                 network, store_selection as ss, work_engine)
 
 pytestmark = pytest.mark.skipif(os.geteuid() == 0, reason="root reads every folder")
 
@@ -228,7 +228,7 @@ def built(box, monkeypatch):
     box.inside(new)
     box.home.mkdir(exist_ok=True)
     box.index, box.runtipi, box.installs = "https://index.test", lambda: None, []
-    monkeypatch.setattr(ab, "_told", {})
+    monkeypatch.setattr(ab, "_told", {}, raising=False)
     monkeypatch.setattr(ab, "_pullable", lambda compose: [])
     monkeypatch.setattr(cli, "installed_ids", lambda rt: set())
     monkeypatch.setattr(cli, "install", lambda c, app, **kw: box.installs.append(app) or {"status": "running"})
