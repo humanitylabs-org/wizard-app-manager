@@ -38,7 +38,7 @@ from .filesystem import Path
 from . import filesystem as datafs
 
 from .. import restore_lock, slots
-from . import agents as agentlib, bundle, fmt, undo_again, versions, wiring
+from . import agents as agentlib, bundle, fmt, host_schedules, undo_again, versions, wiring
 from .appdata import ROOTS as APP_ROOTS, AppDataError
 from .box import (MAIN_AGENT, MAIN_APP, PER_MACHINE, RESTORE_DIR, STORE, Agent, Box, HermesError, RuntipiError, SpaceError,
                   box_digest, digest_differences, human, log, need_space, need_spaces, root_runtime_digest_path, skip_home_entry,
@@ -1800,6 +1800,10 @@ def _undo(box: Box, hold: restore_lock.Hold | None = None) -> dict:
     j["status"] = "undo-failed" if mismatch else "undone"
     if not mismatch:
         j["undone_at"] = int(time.time())
+        try:
+            host_schedules.give_back(box, j, lambda: _write_json(root / "journal.json", j))
+        except (OSError, ValueError) as e:
+            notes.append(f"the schedules of the old Hermes are still paused ({e}); the next nightly maintenance tries again")
     j["undo_digest_match"] = not mismatch
     j["undo_differences"] = differences
     j["undo_notes"] = notes
@@ -1873,16 +1877,9 @@ def _walk_back(held: Path) -> list[str]:
 
 # ---------------------------------------------------------------- activate
 
-def _original_gateway(box: Box, manifest: dict) -> str | None:
-    """The host Hermes home this restore's main agent came from, when it is on this very box (alongside -> standard,
-    #1839) and its gateway still runs. A Hermes that has nothing to do with the restore is never named."""
-    from .box import host_main_agent_home
-    from .capture import box_name
-    src = manifest.get("source") or {}
-    if src.get("mode") != "alongside" or box.mode() == "alongside" or manifest.get("name") != box_name(box) \
-            or (src.get("paths") or {}).get("wizard_home") != str(box.home):
-        return None
-    home = src.get("hermes_home") or host_main_agent_home(box.env)
+def _original_gateway(box: Box, manifest: dict, kind: str | None = None) -> str | None:
+    """The host Hermes home this restore's main agent came from, when its gateway still runs on this box."""
+    home = None if box.mode() == "alongside" else host_schedules.original_home(box, manifest, kind)
     if not home:
         return None
     try:
@@ -1904,7 +1901,7 @@ def activate(box: Box, old_is_off: bool) -> dict:
         raise RestoreError(f"the last restore is {j.get('status')}; nothing to activate")
     if j.get("activated_at"):
         raise RestoreError("this restore was already activated")
-    original = _original_gateway(box, j.get("manifest") or {})
+    original = _original_gateway(box, j.get("manifest") or {}, j.get("kind"))
     if original:
         raise RestoreError(f"the Hermes this Wizard was moved from still runs on this same server ({original}): two "
                            "gateways would answer and run every job twice. Run `wizard unlink`, `hermes gateway stop` "
@@ -1913,6 +1910,12 @@ def activate(box: Box, old_is_off: bool) -> dict:
     _one_agent_service(_here_apps(box, box.installed(), (j.get("manifest") or {}).get("apps", [])))
     active = (j.get("manifest") or {}).get("active") or {}
     out = {"ok": True, "stamp": j["stamp"], "agents": {}, "schedule": False, "notes": []}
+    if box.mode() != "alongside":       # before the same schedules start here (wizard-os#2081)
+        try:
+            out["host_schedules_paused"] = host_schedules.retire(box, j, lambda: _write_json(root / "journal.json", j))
+        except (OSError, ValueError) as e:
+            raise RestoreError(f"the schedules of the old Hermes could not be paused ({e}), so they could run twice; "
+                               "nothing was activated. Run this command again when that is solved") from None
     for k, v in (j.get("agents") or {}).items():
         want = (active.get("agents") or {}).get(k) or {"messaging": [], "cron": []}
         a = Agent(k, v.get("main", False), Path(v["home"]), v["runtime"], v.get("urn"),

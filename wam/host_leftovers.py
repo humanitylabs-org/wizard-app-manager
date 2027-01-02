@@ -526,6 +526,17 @@ def _advance(c, rt, st: dict, now: float) -> None:
     _delete(c, st, now)
 
 
+def schedules(c, host_runs: bool | None = None) -> str | None:
+    """The old Hermes' schedules stay paused as long as the container agent runs them (wizard-os#2081)."""
+    from .backup import host_schedules
+    from .backup.box import Box
+    try:
+        host_schedules.settle(Box(c.home, c.runtipi_root), host_runs)
+    except (OSError, ValueError) as e:
+        print(f"WARNING: the schedules of the old host Hermes could not be changed: {e}", file=sys.stderr)
+        return str(e)
+
+
 def step(c, rt, now: float | None = None) -> dict | None:
     """Every update and every night. Never raises. None: this box never made the switch."""
     from . import host_files, restore_lock
@@ -539,6 +550,7 @@ def step(c, rt, now: float | None = None) -> dict | None:
             if not mine or not free:
                 return describe(c.home)
             st = load(c.home)
+            schedules(c)
             try:
                 _advance(c, rt, st, now or time.time())
                 why = None
@@ -559,6 +571,9 @@ def back_for_alongside(c) -> None:
     """`wam alongside` needs the host Hermes where it was."""
     with _only_one(c.home) as mine:
         st = load(c.home)
+        why = schedules(c, host_runs=True)
+        if why:
+            raise SystemExit(f"nothing was changed: the host Hermes' schedules could not be given back: {why}")
         if (st.get("hermes") or {}).get("stage") not in ("moving", "aside"):
             return
         try:

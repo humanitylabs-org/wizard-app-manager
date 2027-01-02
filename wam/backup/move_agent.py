@@ -248,7 +248,7 @@ def move(box: Box, hermes_home: str | None = None, *, yes: bool = False, confirm
         raise RestoreError(str(e)) from None
     res = {"ok": True, "stamp": r.stamp, "from": str(home), "app": f"{MAIN_APP}:{STORE}", "copied": copied,
            "agent": rep, "active_before": active, "seconds": round(time.time() - t0, 1),
-           "host_gateway_runs": bool(restore._original_gateway(box, r.journal["manifest"])),
+           "host_gateway_runs": bool(restore._original_gateway(box, r.journal["manifest"], KIND)),
            "undo": "wam backup undo", "activate": "wam backup activate --old-is-off"}
     r.journal["receipt"] = res
     r.journal["status"] = "restored"

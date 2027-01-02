@@ -63,6 +63,12 @@ A backup made alongside holds the Agent Service's data as the owner's. `wam back
 when the box it restores onto is a standard one.
 
 `wam backup activate` refuses while the original gateway still runs on the same box, so one gateway owns the agent.
+It also pauses every schedule that is still on in the host Hermes' own files, in each of its profiles, before the main
+agent resumes its copies (wizard-os#2081). A host gateway that starts again later, for example after a reboot, then
+finds nothing to run or catch up on. When one can't be paused, nothing is activated. What each schedule was is kept in
+the move's journal: `wam backup undo` and `wam alongside` give it back (a run missed meanwhile is not caught up on), and
+`wam alongside --off` pauses it again. A box that switched with an older version gets this once, at its next update or
+nightly maintenance; a schedule you made or resumed in the host Hermes after the switch is then left alone.
 
 ## What is left on the host
 
