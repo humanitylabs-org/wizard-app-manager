@@ -6973,3 +6973,8 @@ Channel: on latest only.
 Canonical: wizard-os releases/0.3.1068.json (release train). SHA256: `93024380bf9d7ec63ddf0515e0f5413c326344d5b1862af5f5f0359dd1af3f9d`.
 Latest 0.3.1067 with Wizard UX 6ae6fbdb -> 57e8907f. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3483 Recommended fix: the phone's recording timer is never cut off at the bottom of the screen; humanitylabs-org/wizard-agent-service#1107 Recommended fix: an ask that says there is nothing to do is never Needs you. Stable stays 0.3.1066 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.1068
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2098 (release train). `releases/stable` → 0.3.1068; `promotions/0.3.1068.json` sha256 `304150b7afa3caa40e324fa143c075f4183ff265192659c0ac44fd9b88cdd944`.
+Fast-tracked as **feature** after 0h 42m on For testers (2027-01-02T14:53:09Z → 2027-01-02T15:35:40Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1068.json`. Installed upgrade 0.3.1066 → 0.3.1068 passed: wizard-os docs/acceptance/promote-0.3.1068.md.
