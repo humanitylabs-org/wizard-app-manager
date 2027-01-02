@@ -1,0 +1,16 @@
+{
+  "version": "0.3.1060",
+  "latest_since": "2027-01-02T08:41:21Z",
+  "promoted_at": "2027-01-02T09:12:15Z",
+  "upgrade_test": {
+    "from": "0.3.1058",
+    "to": "0.3.1060",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.1060.md"
+  },
+  "fast_track": {
+    "classification": "fix",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-ux#3468 Recommended fix: a chat whose run goes on leaves Inbox, also after a short wait; humanitylabs-org/wizard-agent-service#1101 Recommended fix: the imports list says how far a running import is; humanitylabs-org/wizard-agent-service#1098 Recommended fix: an agent's container starts with no more power than it needs). Installed upgrade 0.3.1058 -> 0.3.1060 passed on a disposable KVM guest (public os.sh): 244 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#3468 [fix] Recommended fix: a chat whose run goes on leaves Inbox, also after a short wait; wizard-agent-service#1099 [maintenance] Maintenance: parity entry for the Chats list's read after the last change; wizard-agent-service#1101 [fix] Recommended fix: the imports list says how far a running import is. Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}

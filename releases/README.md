@@ -6895,3 +6895,8 @@ Channel: on latest only.
 Canonical: wizard-os releases/0.3.1060.json (release train). SHA256: `e58dcb1a6757da56e323df93398851ff545d39aec011b96291d6c53f60bc68c5`.
 Latest 0.3.1059 with Agent Service 8f1e7dd1 -> 76c6d4d1. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3468 Recommended fix: a chat whose run goes on leaves Inbox, also after a short wait; humanitylabs-org/wizard-agent-service#1101 Recommended fix: the imports list says how far a running import is. Stable stays 0.3.1058 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.1060
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2074 (release train). `releases/stable` → 0.3.1060; `promotions/0.3.1060.json` sha256 `1c8c65f984697f3c83e7c24a40ed7f4b821f4ca458991dc670983ce5c90db9b3`.
+Fast-tracked as **fix** after 0h 30m on For testers (2027-01-02T08:41:21Z → 2027-01-02T09:12:15Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1060.json`. Installed upgrade 0.3.1058 → 0.3.1060 passed: wizard-os docs/acceptance/promote-0.3.1060.md.
