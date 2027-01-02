@@ -1,0 +1,16 @@
+{
+  "version": "0.3.1052",
+  "latest_since": "2027-01-02T02:40:34Z",
+  "promoted_at": "2027-01-02T03:21:26Z",
+  "upgrade_test": {
+    "from": "0.3.1051",
+    "to": "0.3.1052",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.1052.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-ux#3456 Recommended fix: typing in an app on the phone, the view switcher and bottom bar step asid). Installed upgrade 0.3.1051 -> 0.3.1052 passed on a disposable KVM guest (public os.sh): 428 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#3456 [fix] Recommended fix: typing in an app on the phone, the view switcher and bottom bar; wizard-agent-service#1090 [feature] Strong suggestion: pick an AI per access level (switch wizard/access-levels, off. Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
