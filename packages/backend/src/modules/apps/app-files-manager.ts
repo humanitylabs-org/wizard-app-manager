@@ -38,12 +38,15 @@ export const isPrivateAppDataDir = (relativePath: string) => PRIVATE_APP_DATA_DI
 export const PRIVATE_APP_FOLDERS: Record<string, string> = { 'wizard-claude': 'data/claude' };
 
 /**
- * Folder exactly 0700, its regular files exactly 0600 (what the gateway requires); owners unchanged, links and
+ * Folder exactly 0700, its regular files exactly 0600 (what the gateway requires), with `deep` at every depth; owners
+ * unchanged (but what is root's goes to `owner` when given), links and
  * anything else left alone. Never opens anything to group or others. Sockets are left as their service made them
  * (0600): the walk can't open them, so it never widened them, and a chmod by path could follow a link swapped in.
  */
-async function tightenPrivateDir(dir: string, options: { deep?: boolean; owner?: { uid: number; gid: number } } = {}) {
+async function tightenPrivateDir(appDataDir: string, relativePath: string, options: { deep?: boolean; owner?: { uid: number; gid: number } } = {}) {
   const NOFOLLOW = fsp.constants.O_RDONLY | fsp.constants.O_NOFOLLOW | fsp.constants.O_NONBLOCK;
+  // On Linux every step goes through the open folder, so one swapped for a link (also above the private one) is never followed.
+  const through = (fh: fsp.FileHandle, p: string) => (process.platform === 'linux' ? `/proc/self/fd/${fh.fd}` : p);
   const tighten = async (p: string, mode: number, kind: 'file' | 'dir', inside?: (folder: string) => Promise<void>) => {
     const fh = await fsp.open(p, NOFOLLOW | (kind === 'dir' ? fsp.constants.O_DIRECTORY : 0)).catch(() => null);
     if (!fh) return;
@@ -54,8 +57,7 @@ async function tightenPrivateDir(dir: string, options: { deep?: boolean; owner?:
       // that, the app itself could not use them any more.
       if (options.owner && st.uid === 0) await fh.chown(options.owner.uid, options.owner.gid);
       if ((st.mode & 0o777) !== mode) await fh.chmod(mode);
-      // Inside through the open folder on Linux, so a folder swapped for a link meanwhile is never followed.
-      await inside?.(process.platform === 'linux' ? `/proc/self/fd/${fh.fd}` : p);
+      await inside?.(through(fh, p));
     } finally {
       await fh.close();
     }
@@ -70,7 +72,18 @@ async function tightenPrivateDir(dir: string, options: { deep?: boolean; owner?:
       else if (options.deep && e.isDirectory()) await tighten(path.join(folder, e.name), 0o700, 'dir', closeInside);
     }
   };
-  await tighten(dir, 0o700, 'dir', closeInside);
+  const enter = async (folder: string, [name = '', ...below]: string[]): Promise<void> => {
+    const p = path.join(folder, name);
+    if (below.length === 0) return tighten(p, 0o700, 'dir', closeInside);
+    const fh = await fsp.open(p, NOFOLLOW | fsp.constants.O_DIRECTORY).catch(() => null);
+    if (!fh) return;
+    try {
+      await enter(through(fh, p), below);
+    } finally {
+      await fh.close();
+    }
+  };
+  await enter(appDataDir, relativePath.split('/'));
 }
 
 /** The private folders that exist in this app's data folder: the fixed ones plus every agent's gateway folder. */
@@ -337,7 +350,7 @@ export class AppFilesManager {
       this.logger.error(`Error setting permissions for app ${appUrn}`, error);
     }
     for (const rel of await privateDirsOf(appDataDir)) {
-      await tightenPrivateDir(path.join(appDataDir, rel)).catch(() => {
+      await tightenPrivateDir(appDataDir, rel).catch(() => {
         this.logger.error(`Error restoring private permissions for app ${appUrn}`);
       });
     }
@@ -351,7 +364,7 @@ export class AppFilesManager {
     const { content } = await this.getConfigJson(appUrn);
     const { uid, gid } = (content ?? {}) as { uid?: unknown; gid?: unknown };
     const owner = typeof uid === 'number' && typeof gid === 'number' ? { uid, gid } : undefined;
-    await tightenPrivateDir(path.join(this.getAppPaths(appUrn).appDataDir, folder), { deep: true, owner }).catch((error) => {
+    await tightenPrivateDir(this.getAppPaths(appUrn).appDataDir, folder, { deep: true, owner }).catch((error) => {
       this.logger.error(`Error closing the private folder of app ${appUrn}`, error);
     });
   }

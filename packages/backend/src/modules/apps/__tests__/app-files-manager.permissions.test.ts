@@ -198,6 +198,16 @@ describe('setAppDataDirPermissions', () => {
       expect(await mode(outside)).toBe(0o755);
       expect(await mode(path.join(outside, 'target'))).toBe(0o644);
 
+      // A link above the folder is not followed either.
+      await fs.mkdir(path.join(outside, 'claude'));
+      await fs.chmod(path.join(outside, 'claude'), 0o755);
+      await fs.rename(path.join(claudeApp(), 'data'), path.join(claudeApp(), 'kept'));
+      await fs.symlink(outside, path.join(claudeApp(), 'data'));
+      await manager.setAppDataDirPermissions(urn);
+      expect(await mode(path.join(outside, 'claude'))).toBe(0o755);
+      await fs.unlink(path.join(claudeApp(), 'data'));
+      await fs.rename(path.join(claudeApp(), 'kept'), path.join(claudeApp(), 'data'));
+
       await open();
       await fs.rename(claudeApp(), path.join(root, 'wizardapps', 'other'));
       await manager.setAppDataDirPermissions('other:wizardapps' as AppUrn);
