@@ -489,3 +489,16 @@ def test_the_backup_file_helper_speaks_host_ids_on_rootless_docker(tmp_path):
     plain.proc = access.proc
     plain.call("chown", tmp_path / ".env", uid=100999, gid=1000)
     assert (sent[-1]["uid"], sent[-1]["gid"]) == (100999, 1000)
+
+
+def test_leaving_alongside_again_pauses_the_schedules_this_boxs_agent_runs(box, tmp_path):
+    """wizard-os#2081: a box that had switched, went back with `wam alongside`, and leaves it again."""
+    jobs = tmp_path / "old-hermes/cron/jobs.json"
+    move = box.c.home / "restores/20260101-000000-aaaaaa/journal.json"
+    for p, d in ((jobs, {"jobs": [{"id": "j", "enabled": True}]}),
+                 (move, {"kind": "agent-move", "status": "restored", "activated_at": 1_790_000_000, "manifest": {
+                     "source": {"mode": "alongside", "hermes_home": str(tmp_path / "old-hermes")}}})):
+        p.parent.mkdir(parents=True)
+        p.write_text(json.dumps(d))
+    off(box)
+    assert json.loads(jobs.read_text())["jobs"][0]["state"] == "paused"

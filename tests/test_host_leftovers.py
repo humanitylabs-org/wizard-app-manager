@@ -298,6 +298,32 @@ def test_a_service_or_cron_job_that_calls_the_command_holds_it(box, monkeypatch)
     assert "a cron job" in run(box, 6)["left"][0] and box.old.is_dir()
 
 
+def test_the_old_schedules_are_off_until_the_owner_goes_back(box):
+    """wizard-os#2081: a box that switched before `activate` paused them, so their times came twice."""
+    jobs = box.old / "cron/jobs.json"
+    jobs.parent.mkdir()
+    jobs.write_text(json.dumps({"jobs": [{"id": "j", "enabled": True}]}))
+    os.utime(jobs, (T0 - 1000, T0 - 1000))
+
+    def on(home):
+        return json.loads((home / "cron/jobs.json").read_text())["jobs"][0]["enabled"]
+    run(box, 1)
+    assert not on(box.old)
+    run(box, 4.1)
+    assert not on(aside(box)) and "only" not in box.sent[0]      # the pause is not something the owner added
+    with hl._only_one(box.home), pytest.raises(SystemExit, match="try again"):
+        hl.back_for_alongside(box)
+    assert not on(aside(box))
+    hl.back_for_alongside(box)
+    assert on(box.old)
+    run(box, 5)                                                  # he did not go through with it
+    assert not on(box.old)
+    journal(box, status="undone", host_schedules=json.loads(
+        (box.home / "restores/20270101-000000-aaaaaa/journal.json").read_text())["host_schedules"])
+    run(box, 6)
+    assert on(box.old)
+
+
 def test_keep_outlives_a_return_and_a_new_switch(box):
     run(box, 1)
     run(box, 5)

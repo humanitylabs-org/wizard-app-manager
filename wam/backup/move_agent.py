@@ -25,7 +25,7 @@ import time
 import zipfile
 
 from .. import restore_lock
-from . import agents as agentlib, capture, filesystem as datafs, restore
+from . import agents as agentlib, capture, filesystem as datafs, host_schedules, restore
 from .box import (DEFER_FILE_MARK, MAIN_AGENT, MAIN_APP, STORE, Agent, Box, hermes_backup_argv, host_main_agent_home, human,
                   log)
 from .filesystem import Path
@@ -235,6 +235,7 @@ def move(box: Box, hermes_home: str | None = None, *, yes: bool = False, confirm
         stage.mkdir(parents=True, mode=0o700)
         with tempfile.TemporaryDirectory(prefix="move-agent-", dir=box.work_dir()) as work:
             copied = _copy_in(box, src, stage, Path(work))
+        host_schedules.resume_copy(box, home, stage)
         active = _active(stage)
         _hand_over(box, target, stage)
     except BaseException:
@@ -248,7 +249,7 @@ def move(box: Box, hermes_home: str | None = None, *, yes: bool = False, confirm
         raise RestoreError(str(e)) from None
     res = {"ok": True, "stamp": r.stamp, "from": str(home), "app": f"{MAIN_APP}:{STORE}", "copied": copied,
            "agent": rep, "active_before": active, "seconds": round(time.time() - t0, 1),
-           "host_gateway_runs": bool(restore._original_gateway(box, r.journal["manifest"])),
+           "host_gateway_runs": bool(restore._original_gateway(box, r.journal["manifest"], KIND)),
            "undo": "wam backup undo", "activate": "wam backup activate --old-is-off"}
     r.journal["receipt"] = res
     r.journal["status"] = "restored"

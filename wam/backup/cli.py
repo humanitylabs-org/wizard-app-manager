@@ -173,7 +173,10 @@ def _human(cmd: str, res: dict) -> str:
     if cmd == "undo":
         return "\n".join(["the previous Wizard is back", *(f"  note: {n}" for n in res["notes"])])
     if cmd == "activate":
-        return "this is now the active Wizard: " + json.dumps(res["agents"])
+        paused = res.get("host_schedules_paused")
+        return "this is now the active Wizard: " + json.dumps(res["agents"]) + (
+            f"\n{paused} schedule(s) of the old Hermes are paused there, so they never run twice. `wam backup undo` "
+            "gives them back" if paused else "")
     if cmd == "run":
         return (f"snapshot {res.get('short_id')}: {human(res.get('data_added') or 0)} new of "
                 f"{human(res.get('capture_bytes') or 0)}; repository {human(res.get('repository_bytes') or 0)}; "

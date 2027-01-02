@@ -16,7 +16,8 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 from backup_fakes import _w, hermes_home, make_fresh, write_tools  # noqa: E402
 from wam import alongside_off, restore_lock  # noqa: E402
-from wam.backup import cli as bcli, move_agent, restore  # noqa: E402
+from wam.backup.capture import box_name  # noqa: E402
+from wam.backup import cli as bcli, host_schedules, move_agent, restore  # noqa: E402
 
 GB = 1 << 30
 
@@ -262,3 +263,123 @@ def test_it_refuses_where_there_is_nothing_to_move(box, tmp_path):
     code, res = run(box, "move-agent", "--yes")
     assert code == 1 and "wam alongside --off" in res["error"]
     assert box.rt.calls == []
+
+
+# ---------------------------------------------------------------- the old Hermes' schedules (wizard-os#2081)
+
+def _schedules(path: Path, rows: list[dict]) -> Path:
+    _w(path, json.dumps({"jobs": rows, "updated_at": "x"}))
+    os.utime(path, (1_700_000_000, 1_700_000_000))
+    return path
+
+
+def _rows(path: Path) -> dict:
+    return {j["id"]: j for j in json.loads(path.read_text())["jobs"]}
+
+
+def _on(path: Path) -> set:
+    return {i for i, j in _rows(path).items() if j.get("enabled", True) and j.get("state") != "paused"}
+
+
+@pytest.fixture
+def scheduled(box):
+    cron = {"schedule": {"kind": "cron", "expr": "* * * * *"}, "created_at": "2026-01-01T00:00:00+00:00"}
+    box.was = [{"id": "j1", "enabled": True, "state": "scheduled", "next_run_at": "2026-01-01T00:01:00+00:00", **cron},
+               {"id": "j2", "enabled": False, "state": "paused", "paused_at": "x", "paused_reason": "mine", **cron},
+               {"id": "old", **cron}]                                       # written before `enabled` existed
+    box.main = _schedules(box.hermes / "cron/jobs.json", box.was)
+    box.coder = _schedules(box.hermes / "profiles/coder/cron/jobs.json", [{"id": "p1", "enabled": True}])
+    return box
+
+
+def test_activate_retires_the_old_schedules_and_undo_gives_them_back(scheduled):
+    b = scheduled
+    assert run(b, "move-agent", "--yes")[0] == 0
+    assert _on(b.main) == {"j1", "old"}                                     # nothing changes before the owner's yes
+    code, res = run(b, "activate", "--old-is-off")
+    assert code == 0 and res["host_schedules_paused"] == 3, res
+    assert _on(b.main) == _on(b.coder) == set() and _on(b.agent / "cron/jobs.json") == {"j1", "old"}
+    assert b.main.stat().st_mtime == 1_700_000_000 == b.coder.stat().st_mtime    # not "added by the owner" (#1920)
+    assert _rows(b.main)["j2"] == b.was[1] and json.loads(b.main.read_text())["updated_at"] == "x"
+    assert run(b, "undo")[0] == 0
+    back = _rows(b.main)
+    assert back["j1"].pop("next_run_at") is None                            # a time that passed is not caught up on
+    assert back["j1"] == {k: v for k, v in b.was[0].items() if k != "next_run_at"} and back["j2"] == b.was[1]
+    assert _on(b.main) == {"j1", "old"} and _on(b.coder) == {"p1"} and "enabled" not in back["old"]
+    assert run(b, "move-agent", "--yes")[0] == 0 and run(b, "activate", "--old-is-off")[0] == 0
+    assert _on(b.main) == set()
+
+
+def test_activate_resumes_nothing_when_the_old_schedules_cannot_be_paused(scheduled):
+    b = scheduled
+    assert run(b, "move-agent", "--yes")[0] == 0
+    good = b.coder.read_text()
+    b.coder.write_text("{not json")
+    code, res = run(b, "activate", "--old-is-off")
+    assert code == 1 and "nothing was activated" in res["error"]
+    assert _on(b.agent / "cron/jobs.json") == set()
+    b.coder.write_text(good)
+    assert run(b, "activate", "--old-is-off")[0] == 0 and _on(b.coder) == set()
+    assert run(b, "undo")[0] == 0 and _on(b.main) == {"j1", "old"}          # what the first try paused comes back too
+
+
+def test_a_box_that_switched_before_is_settled_by_its_next_update(scheduled):
+    b = scheduled
+    assert run(b, "move-agent", "--yes")[0] == 0
+    with pytest.MonkeyPatch.context() as m:                                 # the App Manager from before #2081
+        m.setattr(host_schedules, "retire", lambda *a, **k: 0)
+        assert run(b, "activate", "--old-is-off")[0] == 0
+    later = {"id": "new", "enabled": True, "created_at": "2100-01-01T00:00:00Z"}
+    _schedules(b.main, [*b.was, later])
+    host_schedules.settle(b.box())
+    assert _on(b.main) == {"new"} and _on(b.coder) == set()                 # his own since the switch is not touched
+    rows = list(_rows(b.main).values())
+    rows[0].update(enabled=True, state="scheduled", paused_at=None, paused_reason=None)
+    _schedules(b.main, rows)
+    host_schedules.settle(b.box())
+    assert _on(b.main) == {"new", "j1"}                                     # once: what he resumes himself stays on
+
+
+def test_alongside_gets_the_schedules_back_and_leaving_it_retires_them_again(scheduled):
+    b = scheduled
+    assert run(b, "move-agent", "--yes")[0] == 0 and run(b, "activate", "--old-is-off")[0] == 0
+    aside = b.hermes.with_name(".hermes.wizardos-old-x")                    # also when an update had set it aside
+    b.hermes.rename(aside)
+    _w(b.home / "host-leftovers.json", json.dumps({"hermes": {"stage": "aside", "path": str(b.hermes),
+                                                              "aside": str(aside)}}))
+    host_schedules.settle(b.box(), host_runs=True)
+    assert _on(aside / "cron/jobs.json") == {"j1", "old"}
+    aside.rename(b.hermes)
+    (b.home / "host-leftovers.json").unlink()
+    host_schedules.settle(b.box())
+    assert _on(b.main) == _on(b.coder) == set()
+
+
+def test_a_second_switch_after_an_import_takes_over_what_the_first_one_paused(scheduled):
+    """A switch by export and import, back with `wam alongside`, and then by `move-agent`."""
+    b = scheduled
+    first = b.home / "restores/20260101-000000-aaaaaa/journal.json"
+    source = {"mode": "alongside", "hermes_home": str(b.hermes), "paths": {"wizard_home": str(b.home)}}
+    _w(first, json.dumps({"kind": "import", "status": "restored", "activated_at": 1_790_000_000,
+                          "manifest": {"name": box_name(b.box()), "source": source}}))
+    host_schedules.settle(b.box())                                          # `wam alongside --off`
+    assert _on(b.main) == _on(b.coder) == set()
+    code, res = run(b, "move-agent", "--yes")
+    assert code == 0 and res["active_before"]["cron"] == ["j1", "old"], res
+    assert _on(b.main) == set() and _on(b.agent / "profiles/coder/cron/jobs.json") == {"p1"}
+    assert run(b, "activate", "--old-is-off")[0] == 0
+    assert _on(b.agent / "cron/jobs.json") == {"j1", "old"} and _on(b.main) == set()
+    assert run(b, "undo")[0] == 0 and _on(b.main) == set()                  # the agent of the first switch runs them
+    host_schedules.settle(b.box(), host_runs=True)
+    assert _on(b.main) == {"j1", "old"} and _on(b.coder) == {"p1"}
+
+
+def test_a_copy_that_waits_for_activate_leaves_the_schedules_to_the_host(scheduled):
+    b = scheduled
+    _w(b.home / "restores/20260101-000000-aaaaaa/journal.json", json.dumps({
+        "kind": "agent-move", "status": "restored", "activated_at": 1_790_000_000,
+        "manifest": {"source": {"mode": "alongside", "hermes_home": str(b.hermes)}}}))
+    last = b.home / "restores/last.json"
+    assert not last.exists() and run(b, "move-agent", "--yes")[0] == 0
+    host_schedules.settle(b.box())
+    assert _on(b.main) == {"j1", "old"}

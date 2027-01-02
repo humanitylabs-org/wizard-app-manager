@@ -1381,6 +1381,7 @@ def alongside_cmd(c: Config, detect_only: bool, off: bool, hermes_home: str | No
         roles = _alongside_apps(c)
         alongside_off.begin(c.home, c.runtipi_root, STORE, roles)   # who owns the apps' data, while it is known
         was = alongside.disable(c.home)
+        host_leftovers.schedules(c)        # a box that had switched before: its own agent runs them again
         alongside_off.receipt_fresh(c.home)
         host_dashboard.disable()
         apps = sorted(roles)
