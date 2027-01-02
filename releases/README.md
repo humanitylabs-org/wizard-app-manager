@@ -6845,3 +6845,8 @@ Fast-tracked as **feature** after 0h 38m on For testers (2027-01-02T04:22:51Z �
 Canonical: wizard-os releases/0.3.1055.json (release train). SHA256: `4592b98951f4ea63cc053f11358c5ef615da9916329c9f7dcf789c2062c7f47d`.
 Latest 0.3.1054 with Agent Service 283318f4 -> 8004c59d, App Manager 57a7c158 -> a4e4e753. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-app-manager#2044 Recommended fix: an update keeps a Claude agent's sign-in container. Stable stays 0.3.1054 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.1055
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2065 (release train). `releases/stable` → 0.3.1055; `promotions/0.3.1055.json` sha256 `4a54ab596301e9c674c40c71fdb4884265befc933d44c9678af6d894a5bb83af`.
+Fast-tracked as **feature** after 0h 44m on For testers (2027-01-02T05:13:18Z → 2027-01-02T05:57:21Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1055.json`. Installed upgrade 0.3.1054 → 0.3.1055 passed: wizard-os docs/acceptance/promote-0.3.1055.md.
