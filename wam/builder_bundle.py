@@ -513,8 +513,8 @@ def check_collisions(hermes_home, os_home, cfg=None, runtime=None, *, migrate_lo
     if create_dir:
         roots.append(configured_path(create_dir))
     allowed = {(osh / 'system-skills').resolve()}
-    if runtime:
-        allowed.add(Path(runtime))
+    if runtime:   # as configured and, inside the agent's container, where its `current` link leads
+        allowed |= {Path(runtime), Path(runtime).resolve()}
     for root in roots:
         if root.resolve() in allowed:
             continue
@@ -574,6 +574,15 @@ def register(hermes_home, os_home, runtime=None):
     return path
 
 
+def discovery(hermes_home, os_home, runtime=None):
+    """(found, detail): whether the Hermes at `hermes_home` is set up to find the wizard-builder skill."""
+    cfg = yaml.safe_load(_read_text(Path(hermes_home) / 'config.yaml')) or {}
+    dirs = check_collisions(hermes_home, os_home, cfg, runtime)
+    want = runtime or str(Path(os_home).resolve() / 'system-skills')
+    enabled = 'wizard-builder' not in ((cfg.get('skills') or {}).get('disabled') or [])
+    return want in dirs and enabled, want + ('' if enabled else '; disabled by owner config')
+
+
 # An installer rerun on an unchanged box leaves Hermes running (update_impact reads this to know what an update stops).
 LINK_IS_IDEMPOTENT = True
 
@@ -590,8 +599,7 @@ def fresh(c, app_id='hermes-agent', store='wizardapps', *, allow_downgrade=False
     receipt = install(c.home, allow_downgrade=allow_downgrade)
     data = c.runtipi_root / 'app-data' / store / app_id / 'data'
     override = c.runtipi_root / 'user-config' / store / app_id / 'docker-compose.yml'
-    before = (override.read_bytes() if override.exists() else None,
-              _read_bytes(data / 'config.yaml') if (data / 'config.yaml').exists() else None)
+    before = override.read_bytes() if override.exists() else None
     # The override carries Compose merge tags (`networks: !override`, written by `wam network`); safe_load can't
     # read them and safe_dump would drop them, so read and write it with the tag-preserving YAML helpers.
     from .network import dump_yaml, load_yaml
@@ -610,7 +618,8 @@ def fresh(c, app_id='hermes-agent', store='wizardapps', *, allow_downgrade=False
         raise ValueError(f'Expected environment mapping in {override}; preserving override')
     if env.get('WIZARD_BUILDER_ROOT', RUNTIME) != RUNTIME:
         raise ValueError(f'Builder environment collision in {override}')
-    register(data, c.home, RUNTIME + '/current/system-skills')
+    from . import agent_files
+    linked = agent_files.do(data, 'register', os_home=str(c.home), runtime=RUNTIME + '/current/system-skills')
     if mount not in vols:
         vols.append(mount)
     env['WIZARD_BUILDER_ROOT'] = RUNTIME
@@ -620,9 +629,8 @@ def fresh(c, app_id='hermes-agent', store='wizardapps', *, allow_downgrade=False
     if dump_yaml(doc) != unchanged:
         head = ''.join(line + '\n' for line in itertools.takewhile(lambda l: l.startswith('#'), text.splitlines()))
         _atomic(override, head + dump_yaml(doc))
-    after = (override.read_bytes(), _read_bytes(data / 'config.yaml'))
     pending = Path(c.home) / 'builder/restart-required'
-    if before != after:
+    if linked['changed'] or override.read_bytes() != before:
         _atomic(pending, 'Builder discovery/mount changed; restart stock Hermes\n')
     return {**receipt, 'hermes_home': str(data), 'override': str(override), 'restart_required': pending.exists()}
 
@@ -690,13 +698,11 @@ def health(os_home, hermes_home=None, runtime=None):
         rows.append(('Wizard builder bundle and host tooling', False, str(e) + '; repair: ' + repair))
     if hermes_home:
         try:
-            cfg = yaml.safe_load(_read_text(Path(hermes_home) / 'config.yaml')) or {}
-            dirs = check_collisions(hermes_home, os_home, cfg, runtime)
-            want = runtime or str(Path(os_home).resolve() / 'system-skills')
-            enabled = 'wizard-builder' not in ((cfg.get('skills') or {}).get('disabled') or [])
-            binding = runtime is not None or (Path(want) / 'wizard-builder').resolve() == (base / 'current/system-skills/wizard-builder').resolve()
-            rows.append(('Hermes discovers wizard-builder', want in dirs and enabled and binding,
-                         want + ('' if enabled else '; disabled by owner config') + ('' if binding else '; system skill binding missing or replaced')))
+            from . import agent_files
+            found = agent_files.do(hermes_home, 'discovery', os_home=str(os_home), runtime=runtime)
+            skill = Path(os_home).resolve() / 'system-skills/wizard-builder'
+            binding = runtime is not None or skill.resolve() == (base / 'current/system-skills/wizard-builder').resolve()
+            rows.append(('Hermes discovers wizard-builder', found['ok'] and binding, found['detail'] + ('' if binding else '; system skill binding missing or replaced')))
         except (OSError, ValueError, yaml.YAMLError) as e:
             rows.append(('Hermes discovers wizard-builder', False, str(e)))
     return rows
@@ -710,9 +716,8 @@ def runtime_health(c):
     """
     label = 'Wizard builder agent terminal reachability'
     try:
-        data = c.runtipi_root / 'app-data/wizardapps/hermes-agent/data'
-        cfg = yaml.safe_load(_read_text(data / 'config.yaml')) or {}
-        terminal = cfg.get('terminal') or {}
+        from . import agent_files
+        terminal = agent_files.do(c.runtipi_root / 'app-data/wizardapps/hermes-agent/data', 'terminal')
         docker = ['docker']
         ps = ['ps', '-q', '--filter', 'label=com.docker.compose.service=hermes-agent-engine']
         try:

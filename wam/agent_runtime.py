@@ -398,6 +398,13 @@ def _agent_outputs(home: Path | None) -> list[tuple[str, str]]:
     if pid:   # rootless Docker: the agent's home is its container user's, closed to the owner outside the namespace
         r = _run([*userns_exec(pid), sys.executable, "-c", _MAKE_OUTPUTS, str(home), *AGENT_OUTPUT_DIRS])
         return [(f"{home}/{rel}", f"{AGENT_HOME_MOUNT}/{rel}") for rel in AGENT_OUTPUT_DIRS if rel in r.stdout.splitlines()]
+    from . import agent_files
+    if agent_files.foreign(Path(home)):   # another account's: made in the agent's container (#2058)
+        try:
+            made = agent_files.do(home, "make_dirs", names=list(AGENT_OUTPUT_DIRS))["made"]
+        except (OSError, ValueError):
+            made = []
+        return [(f"{home}/{rel}", f"{AGENT_HOME_MOUNT}/{rel}") for rel in made]
     out = []
     for rel in AGENT_OUTPUT_DIRS:
         d = Path(home) / rel
