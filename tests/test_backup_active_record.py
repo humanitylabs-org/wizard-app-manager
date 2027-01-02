@@ -13,6 +13,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
+from backup_fakes import hermes_home  # noqa: E402
 from test_backup_flow import _cli, isolated, world  # noqa: E402,F401
 from wam.backup import agents as agentlib, bundle, capture, filesystem as datafs, restore  # noqa: E402
 
@@ -42,7 +43,10 @@ def _import(box, stream: bytes) -> dict:
 
 
 def _main_agent(fake) -> tuple[dict, dict]:
-    home = fake.runtipi / "app-data/wizardapps/hermes-agent/data"
+    return _home(fake.runtipi / "app-data/wizardapps/hermes-agent/data")
+
+
+def _home(home: Path) -> tuple[dict, dict]:
     plats = yaml.safe_load((home / "config.yaml").read_text())["platforms"]
     jobs = json.loads((home / "cron/jobs.json").read_text())["jobs"]
     return {k: v.get("enabled") for k, v in plats.items()}, {j["id"]: j["state"] for j in jobs}
@@ -76,6 +80,31 @@ def test_a_nightly_backup_made_before_the_fix_is_activated_too(world, monkeypatc
         _, stream = _nightly(world["old"].box())
     assert _manifest(stream)["active"]["agents"] == {"hermes": NOTHING, "research": NOTHING}
     _activated_as_before(world["new"], _import(world["new"].box(), stream))
+
+
+@pytest.mark.parametrize("old_record", [False, True])
+def test_named_profiles_are_paused_and_resumed_as_before(world, monkeypatch, old_record):  # noqa: F811
+    """#2079, also for a backup made before it, whose record does not name what was on in a profile."""
+    old, new = world["old"], world["new"]
+    data = "app-data/wizardapps/hermes-agent/data"
+    hermes_home(old.runtipi / data / "profiles/coder", wiring=False, messaging=True, marker="coder",
+                jobs=[{"id": "p1", "enabled": True, "state": "scheduled"},
+                      {"id": "p2", "enabled": False, "state": "paused", "paused_at": "x"}])
+    was = {"messaging": ["slack", "telegram"], "cron": ["p1"]}
+    with monkeypatch.context() as mp:
+        if old_record:
+            mp.setattr(agentlib, "zip_profiles", lambda z: set())
+        _, stream = _nightly(old.box())
+    made = _manifest(stream)["active"]["agents"]["hermes"]
+    assert made == (ON["hermes"] if old_record else {**ON["hermes"], "profiles": {"coder": was}})
+    assert "tg-secret-token" not in json.dumps(made)
+    rec = _import(new.box(), stream)
+    assert rec["active_at_export"]["agents"]["hermes"]["profiles"] == {"coder": was}
+    coder = new.runtipi / data / "profiles/coder"
+    assert _home(coder) == ({"telegram": False, "discord": False, "slack": False}, {"p1": "paused", "p2": "paused"})
+    code, res = _cli(new.box(), "activate", "--old-is-off")
+    assert code == 0 and res["agents"]["hermes"]["profiles"]["coder"]["resumed_jobs"] == ["p1"], res
+    assert _home(coder) == ({"telegram": True, "discord": False, "slack": True}, {"p1": "scheduled", "p2": "paused"})
 
 
 def test_an_agent_with_nothing_on_stays_off(world):  # noqa: F811

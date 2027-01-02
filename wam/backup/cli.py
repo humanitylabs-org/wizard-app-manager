@@ -139,13 +139,18 @@ def _plan_text(p: dict) -> str:
     return "\n".join(lines)
 
 
+def _notes(notes: list[str]) -> str:
+    return "".join(f"\nnote: {n}" for n in notes)
+
+
 def _human(cmd: str, res: dict) -> str:
     if res.get("stopped_low_disk"):
         return str(res["message"])
     if cmd == "import" and res.get("partial"):
         return ("partly restored (" + str(res["stamp"]) + "):\n" + "\n".join("  " + x for x in res["not_restored"])
                 + "\nEverything else is restored. Messaging is off and scheduled jobs are paused until you run "
-                  "`wam backup activate --old-is-off`. `wam backup undo` puts the previous Wizard back.")
+                  "`wam backup activate --old-is-off`. `wam backup undo` puts the previous Wizard back."
+                + _notes(res["notes"]))
     if not res.get("ok", True):
         return "error: " + str(res.get("error"))
     if res.get("skipped"):
@@ -163,20 +168,22 @@ def _human(cmd: str, res: dict) -> str:
                 f"{m.get('created_at')} on a {(m.get('source') or {}).get('mode')} install\n" + _plan_text(res["plan"]))
     if cmd == "import":
         return (f"restored ({res['stamp']}). Messaging is off and scheduled jobs are paused until you run "
-                f"`wam backup activate --old-is-off`. `wam backup undo` puts the previous Wizard back.")
+                f"`wam backup activate --old-is-off`. `wam backup undo` puts the previous Wizard back."
+                + _notes(res["notes"]))
     if cmd == "move-agent":
         return (f"moved {res['copied']['files']} files ({human(res['copied']['bytes'])}) from {res['from']} into the main "
                 "agent. Messaging is off and scheduled jobs are paused until you run `wam backup activate --old-is-off`. "
                 "The host Hermes' own files are unchanged. `wam backup undo` takes the move back."
                 + ("\nnote: the host Hermes still runs; what it is told from now on is not in the main agent"
-                   if res["host_gateway_runs"] else ""))
+                   if res["host_gateway_runs"] else "")
+                + _notes(res["agent"]["notes"]))
     if cmd == "undo":
         return "\n".join(["the previous Wizard is back", *(f"  note: {n}" for n in res["notes"])])
     if cmd == "activate":
         paused = res.get("host_schedules_paused")
         return "this is now the active Wizard: " + json.dumps(res["agents"]) + (
             f"\n{paused} schedule(s) of the old Hermes are paused there, so they never run twice. `wam backup undo` "
-            "gives them back" if paused else "")
+            "gives them back" if paused else "") + _notes(res["notes"])
     if cmd == "run":
         return (f"snapshot {res.get('short_id')}: {human(res.get('data_added') or 0)} new of "
                 f"{human(res.get('capture_bytes') or 0)}; repository {human(res.get('repository_bytes') or 0)}; "

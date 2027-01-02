@@ -8,7 +8,7 @@ settings (`wizard unlink`) and its schedules, which step 5 pauses; later updates
 ```sh
 wam alongside --off                  # 1. apps get their data back under their own user and restart
 wam bootstrap                        # 2. installs the main agent and the runtime helper (exits 1 if any failed)
-wam backup move-agent --yes          # 3. history, memory and schedules move into it; jobs stay paused
+wam backup move-agent --yes          # 3. history, memory and schedules move into it; every profile's jobs stay paused
 wizard unlink                        # 4. the host Hermes lets go of the apps
 hermes gateway stop                  #    and stays off, also after a reboot
 hermes gateway uninstall             #    (`sudo hermes gateway uninstall --system` for a system service)

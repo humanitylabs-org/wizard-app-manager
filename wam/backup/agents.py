@@ -10,7 +10,8 @@ for container agents and for the alongside host Hermes:
   `external_dirs`, Wizard's plugins, `platforms.api_server`, and the Wizard-owned .env keys
   (API_SERVER_*, WIZARD_*, HERMES_DASHBOARD*);
 - messaging platforms are set `enabled: false` (tokens kept) and every enabled cron job is paused with stock
-  `cron.jobs.pause_job`, so the copy never answers or runs jobs alongside the original.
+  `cron.jobs.pause_job`, so the copy never answers or runs jobs alongside the original. One gateway serves the home
+  and every named profile in it (`profiles/<name>/`), so this is done in each of them (#2079).
 The scripts below run with stock Hermes' own Python, never a modified Hermes.
 """
 from __future__ import annotations
@@ -141,6 +142,13 @@ def zip_prefix(names: list[str]) -> str:
         all("/" in n for n in files) else ""
 
 
+def zip_profiles(z: zipfile.ZipFile) -> set[str]:
+    """The named profiles in a Hermes backup: the folders directly in `profiles/`."""
+    names = z.namelist()
+    top = zip_prefix(names) + "profiles/"
+    return {n[len(top):].split("/", 1)[0] for n in names if n.startswith(top) and "/" in n[len(top):]}
+
+
 def export_drop(zip_path: Path):
     """For a stock `hermes backup` zip: a test that is true for the members a backup never carries (the per-machine
     entries keep_in_place names, which an import leaves out anyway), or None when the zip has none of them."""
@@ -256,8 +264,31 @@ def active_record(cfg_text: bytes | None, env_text: bytes | None, jobs_text: byt
 ACTIVE_FILES = ("config.yaml", ".env", "cron/jobs.json")      # what active_record reads, in its order
 
 
+def active_of_home(read, profiles) -> dict:
+    """`active_record` of a home, with one under `profiles` for each of these named profiles that had something on.
+    `read(rel)` gives the bytes of a file in the home, or None."""
+    rec = active_record(*map(read, ACTIVE_FILES))
+    named = {}
+    for name in sorted(profiles):
+        was = active_record(*(read(f"profiles/{name}/{rel}") for rel in ACTIVE_FILES))
+        if any(was.values()):
+            named[name] = was
+    return {**rec, "profiles": named} if named else rec
+
+
 def active_from_zip(zip_path: Path) -> dict:
-    return active_record(*(read_zip_member(zip_path, rel) for rel in ACTIVE_FILES))
+    try:
+        with zipfile.ZipFile(zip_path) as z:
+            profiles = zip_profiles(z)
+    except (zipfile.BadZipFile, OSError):
+        profiles = set()
+    return active_of_home(lambda rel: read_zip_member(zip_path, rel), profiles)
+
+
+def active_counts(rec: dict) -> dict:
+    """How many messaging platforms and cron jobs were on in an agent, its named profiles included."""
+    homes = [rec, *(rec.get("profiles") or {}).values()]
+    return {k: sum(len(h.get(k) or []) for h in homes) for k in ("messaging", "cron")}
 
 
 # ---------------------------------------------------------------- this box's wiring
@@ -307,7 +338,9 @@ def env_merge(home: Path, wizard_lines: list[str]) -> list[str]:
 
 # ---------------------------------------------------------------- scripts run by stock Hermes' Python
 
-POST_IMPORT = r'''
+# MESSAGING_ENV goes along: Hermes' own list of switch-on keys no longer names the platforms that became plugins
+# (#2079).
+POST_IMPORT = f"MESSAGING_ENV = {json.dumps(MESSAGING_ENV)}" + r'''
 import json, sys
 sys.path.insert(0, "/opt/hermes")
 keep = json.load(sys.stdin)
@@ -346,9 +379,9 @@ from hermes_cli.config import load_env
 env = load_env() or {}
 names = set(platforms) - {"api_server"}
 with_creds = set()
-for plat, keys in CREDS.items():
-    if any(env.get(k) for k in keys):
-        names.add(plat.value); with_creds.add(plat.value)
+for name, keys in [*((p.value, k) for p, k in CREDS.items()), *MESSAGING_ENV.items()]:
+    if any((env.get(k) or "").strip() for k in keys):
+        names.add(name); with_creds.add(name)
 for name in sorted(names):
     if name in ("api_server", "local", "webhook", "msgraph_webhook"): continue
     try:
@@ -362,8 +395,9 @@ for name in sorted(names):
         report["disabled_messaging"].append(name)
     block["enabled"] = False
     platforms[name] = block
-cfg["platforms"] = platforms
-atomic_config_write(get_config_path(), cfg)
+if keep.get("present") or report["disabled_messaging"]:
+    cfg["platforms"] = platforms
+    atomic_config_write(get_config_path(), cfg)
 from cron.jobs import load_jobs, pause_job
 for job in load_jobs():
     if job.get("enabled", True) and job.get("state") != "paused":
@@ -379,14 +413,15 @@ want = json.load(sys.stdin)
 from hermes_cli.config import read_raw_config, atomic_config_write, get_config_path
 cfg = read_raw_config() or {}
 platforms = cfg.get("platforms") if isinstance(cfg.get("platforms"), dict) else {}
-report = {"enabled_messaging": [], "resumed_jobs": [], "missing_jobs": []}
+report = {"enabled_messaging": [], "resumed_jobs": [], "missing_jobs": [], "expired_jobs": []}
 for name in want.get("messaging") or []:
     block = platforms.get(name) if isinstance(platforms.get(name), dict) else {}
     block["enabled"] = True
     platforms[name] = block
     report["enabled_messaging"].append(name)
-cfg["platforms"] = platforms
-atomic_config_write(get_config_path(), cfg)
+if report["enabled_messaging"]:
+    cfg["platforms"] = platforms
+    atomic_config_write(get_config_path(), cfg)
 from cron.jobs import load_jobs, resume_job
 have = {j.get("id"): j for j in load_jobs()}
 for jid in want.get("cron") or []:
@@ -395,10 +430,57 @@ for jid in want.get("cron") or []:
         report["missing_jobs"].append(jid); continue
     if j.get("enabled", True) and j.get("state") != "paused":
         continue
-    resume_job(jid)
+    try:
+        resume_job(jid)
+    except ValueError:        # a one-time job whose time passed meanwhile: Hermes never runs it again
+        report["expired_jobs"].append(jid); continue
     report["resumed_jobs"].append(jid)
 print(json.dumps(report))
 '''
+
+# Runs POST_IMPORT or ACTIVATE for the agent's home and then for each named profile in it, each in a process of its
+# own: HERMES_HOME is how stock Hermes picks a profile, in every version.
+IN_EVERY_HOME = r'''
+import json, os, subprocess, sys
+from pathlib import Path
+ask = json.load(sys.stdin)
+home = Path(os.environ["HERMES_HOME"])
+def run(where, want):
+    r = subprocess.run([sys.executable, "-c", ask["script"]], input=json.dumps(want), text=True, stdout=subprocess.PIPE,
+                       stderr=subprocess.PIPE, env={**os.environ, "HERMES_HOME": str(where)})
+    sys.stderr.write(r.stderr)
+    lines = [x for x in r.stdout.splitlines() if x.startswith("{")]
+    if r.returncode or not lines:
+        return None, (r.stderr.strip() or "no result")[-300:]
+    return json.loads(lines[-1]), ""
+report, error = run(home, ask["want"])
+if report is None:
+    sys.exit(1)
+wants = ask["want"].get("profiles") or {}
+there = {p.name for p in home.glob("profiles/*") if any((p / f).is_file() for f in ask["files"])}
+for name in sorted(there | set(wants)):
+    got, error = run(home / "profiles" / name, wants.get(name) or {}) if name in there else (None, "it is not there")
+    if got is None:
+        report.setdefault("profile_errors", {})[name] = error
+    elif any(got.values()):
+        report.setdefault("profiles", {})[name] = got
+print(json.dumps(report))
+'''
+
+
+def in_every_home(runner, agent, script: str, want: dict) -> dict:
+    """Run POST_IMPORT or ACTIVATE in an agent's home and in its named profiles. A profile that fails is named in
+    `profile_errors` and stops nothing: a broken one must not cost the restore of everything else."""
+    ask = {"script": script, "want": want, "files": ACTIVE_FILES}
+    return last_json_line(runner.python(agent, IN_EVERY_HOME, json.dumps(ask)))
+
+
+def profile_notes(agent_id: str, rep: dict, what: str) -> list[str]:
+    return [f"agent {agent_id}: profile {name}: {what} ({e.splitlines()[-1]})"
+            for name, e in (rep.get("profile_errors") or {}).items()]
+
+
+NOT_PAUSED = "its schedules and messaging were not all switched off, so they may run here before `wam backup activate`"
 
 
 def last_json_line(text: str) -> dict:

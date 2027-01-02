@@ -308,7 +308,7 @@ def _active_of_named(a: Agent, z: Path) -> dict:
         except FileNotFoundError:
             return None                            # deleted since `hermes backup` listed it
     with zipfile.ZipFile(z) as zin:
-        return agentlib.active_record(*(read(zin, rel) for rel in agentlib.ACTIVE_FILES))
+        return agentlib.active_of_home(lambda rel: read(zin, rel), agentlib.zip_profiles(zin))
 
 
 def _stream_agent_zip(box: Box, bw, a: Agent, z: Path, work: Path) -> None:
