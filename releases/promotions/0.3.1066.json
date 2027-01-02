@@ -1,0 +1,16 @@
+{
+  "version": "0.3.1066",
+  "latest_since": "2027-01-02T13:24:12Z",
+  "promoted_at": "2027-01-02T14:06:49Z",
+  "upgrade_test": {
+    "from": "0.3.1065",
+    "to": "0.3.1066",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.1066.md"
+  },
+  "fast_track": {
+    "classification": "fix",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-ux#3466 Recommended fix: reloading Wizard on a phone shows the chats at once; humanitylabs-org/wizard-agent-service#1107 Recommended fix: an ask that says there is nothing to do is never Needs you). Installed upgrade 0.3.1065 -> 0.3.1066 passed on a disposable KVM guest (public os.sh): 429 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#3466 [fix] Recommended fix: reloading Wizard on a phone shows the chats at once. Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
