@@ -6883,3 +6883,9 @@ Channel: on latest only.
 
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2071 (release train). `releases/stable` → 0.3.1058; `promotions/0.3.1058.json` sha256 `20cc1d0284f131534671c899b0419fbfd722205af9b26b823f45856c445a1220`.
 Fast-tracked as **feature** after 0h 29m on For testers (2027-01-02T07:45:30Z → 2027-01-02T08:14:30Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1058.json`. Installed upgrade 0.3.1057 → 0.3.1058 passed: wizard-os docs/acceptance/promote-0.3.1058.md.
+
+## 0.3.1059 provenance
+
+Canonical: wizard-os releases/0.3.1059.json (release train). SHA256: `04d3d8f103839a49fec6f55de4e7702e36ebf979be1affee87750a1b3dfe8841`.
+Latest 0.3.1058 with Wizard UX 4ebad302 -> 7cb3c2ea, Agent Service edbf0ecd -> 8f1e7dd1. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3468 Recommended fix: a chat whose run goes on leaves Inbox, also after a short wait. Stable stays 0.3.1058 until the installed upgrade test passes.
+Channel: on latest only.
