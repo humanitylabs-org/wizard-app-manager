@@ -6984,3 +6984,9 @@ Fast-tracked as **feature** after 0h 42m on For testers (2027-01-02T14:53:09Z â†
 Canonical: wizard-os releases/0.3.1069.json (release train). SHA256: `a9538d0e28115806bdd3eb6b80b18e90957e7c6e1fd4a14c494879198dcc8a76`.
 Latest 0.3.1068 with Wizard UX 57e8907f -> d0b76b24, Agent Service 6953d214 -> 92d8c789. Cut by the release train for merged Recommended fixes: no fix (forced proof run). Stable stays 0.3.1068 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.1070 provenance
+
+Canonical: wizard-os releases/0.3.1070.json (release train). SHA256: `b06bfaeacd46eb7bca8989b4dbfda4c72d6aceabbe119a4f51b9e7f8e9eec8f8`.
+Latest 0.3.1069 with Wizard UX d0b76b24 -> 02d01d90, App Manager 338ee9d6 -> c3f6954b. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3268 Recommended fix: holding a chat in AI Chats opens its menu, without a preview; humanitylabs-org/wizard-ux#3482 Recommended fix: seven of Robert's small fixes: product marks on the desktop, one Files in; humanitylabs-org/wizard-app-manager#2076 Recommended fix: install an app the agent built when its folder is closed to the host acco. Stable stays 0.3.1069 until the installed upgrade test passes.
+Channel: on latest only.
