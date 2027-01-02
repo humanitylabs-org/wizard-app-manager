@@ -4316,30 +4316,39 @@ def _app_update(c: "Config", app_id: str, backup: bool = True, timeout: int | No
     started_ms = int(time.time() * 1000)
     if timeout is None:
         timeout = update_wait_s(c)
+    from . import live_sockets
     attempts = 0
     try:
-        while True:
-            attempts += 1
-            # #1218: Runtipi busy with another job on the app (409) waits for that job instead of failing
-            request = request_update(rt, urn, lambda: rt.update(urn, perform_backup=backup,
-                                                                **({"promotion": promotion} if promotion else {})),
-                                     before.get("version"), timeout)
-            time.sleep(3)
-            job = update_job(rt, urn, request, timeout)   # #971: the job's own end and reason, when Runtipi has jobs
-            if job is not None and job.get("status") not in JOB_ENDED:   # still busy past the wait: never wait twice
-                status = ((rt.app(urn) or {}).get("app") or {}).get("status") or "missing"
-            else:
-                status = rt.wait_status(urn, {"running", "stopped", "update_error", "missing"}, timeout)
-            # wizard-messenger#509: the images' download dropped (Runtipi pulls before it backs up or stops anything,
-            # and kept the installed version): ask once more, the pull resumes from the layers it already has. Only
-            # when the app is back exactly as it was (a failed recovery leaves it `stopped`: Codex P2).
-            if attempts == 1 and job and job.get("status") == "failed" and status == before.get("status") \
-                    and status in ("running", "stopped") and download_dropped(job.get("message")):
-                print(f"{app_id}: downloading the new version dropped ({job_reason(job.get('message'), 160)}); "
-                      f"trying once more in {DOWNLOAD_RETRY_DELAY} s", file=sys.stderr, flush=True)
-                time.sleep(DOWNLOAD_RETRY_DELAY)
-                continue
-            break
+        with live_sockets.aside(c, rt, urn, backup) as sockets:
+            while True:
+                attempts += 1
+                # #1218: Runtipi busy with another job on the app (409) waits for that job instead of failing
+                request = request_update(rt, urn, lambda: rt.update(urn, perform_backup=backup,
+                                                                    **({"promotion": promotion} if promotion else {})),
+                                         before.get("version"), timeout)
+                time.sleep(3)
+                job = update_job(rt, urn, request, timeout)   # #971: the job's own end and reason, if it has jobs
+                if job is not None and job.get("status") not in JOB_ENDED:   # busy past the wait: never wait twice
+                    status = ((rt.app(urn) or {}).get("app") or {}).get("status") or "missing"
+                else:
+                    status = rt.wait_status(urn, {"running", "stopped", "update_error", "missing"}, timeout)
+                # wizard-messenger#509: the images' download dropped (Runtipi pulls before it backs up or stops
+                # anything, and kept the installed version): ask once more, the pull resumes from the layers it already has. Only
+                # when the app is back exactly as it was (a failed recovery leaves it `stopped`: Codex P2).
+                if attempts == 1 and job and job.get("status") == "failed" and status == before.get("status") \
+                        and status in ("running", "stopped") and download_dropped(job.get("message")):
+                    print(f"{app_id}: downloading the new version dropped ({job_reason(job.get('message'), 160)}); "
+                          f"trying once more in {DOWNLOAD_RETRY_DELAY} s", file=sys.stderr, flush=True)
+                    time.sleep(DOWNLOAD_RETRY_DELAY)
+                    continue
+                # #2057: something came or went in the data while Runtipi copied it: once more, its sockets aside sooner
+                if attempts == 1 and sockets and job and job.get("status") == "failed" \
+                        and status == before.get("status") and live_sockets.copy_failed(job.get("message")):
+                    print(f"{app_id}: Runtipi could not copy its data before the update; trying once more",
+                          file=sys.stderr, flush=True)
+                    sockets.early = True
+                    continue
+                break
     except BaseException as e:
         # #730: if this left it stopped, the next update or recover starts it again. Busy (#1218): Runtipi took no
         # update from us, so nothing was left stopped by it.
