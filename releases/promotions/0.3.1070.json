@@ -1,0 +1,16 @@
+{
+  "version": "0.3.1070",
+  "latest_since": "2027-01-02T16:38:54Z",
+  "promoted_at": "2027-01-02T17:10:41Z",
+  "upgrade_test": {
+    "from": "0.3.1068",
+    "to": "0.3.1070",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.1070.md"
+  },
+  "fast_track": {
+    "classification": "fix",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-ux#3268 Recommended fix: holding a chat in AI Chats opens its menu, without a preview; humanitylabs-org/wizard-ux#3482 Recommended fix: seven of Robert's small fixes: product marks on the desktop, one Files in; humanitylabs-org/wizard-agent-service#1111 Recommended fix: a chat's Interrupted card goes away once the chat has its answer; humanitylabs-org/wizard-app-manager#2076 Recommended fix: install an app the agent built when its folder is closed to the host acco). Installed upgrade 0.3.1068 -> 0.3.1070 passed on a disposable KVM guest (public os.sh): 229 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged. It starts from 0.3.1068, the Stable boxes run (the humanitylabs-org/wizard-app-manager mirror); wizard-os's stable pointer said 0.3.1069, whose mirror never merged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#3268 [fix] Recommended fix: holding a chat in AI Chats opens its menu, without a preview; wizard-ux#3482 [fix] Recommended fix: seven of Robert's small fixes: product marks on the desktop, on; wizard-app-manager#2075 [maintenance] Maintenance: mirror WizardOS 0.3.1067 onto latest (release train); wizard-app-manager#2076 [fix] Recommended fix: install an app the agent built when its folder is closed to the; wizard-app-manager#2077 [maintenance] Maintenance: mirror WizardOS 0.3.1068 onto latest (release train); wizard-app-manager#2080 [maintenance] Maintenance: mirror WizardOS stable 0.3.1068 (release train, feature); wizard-app-manager#2081 [maintenance] Maintenance: mirror WizardOS 0.3.1069 onto latest (release train). Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}

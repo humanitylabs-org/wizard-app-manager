@@ -6990,3 +6990,8 @@ Channel: on latest only.
 Canonical: wizard-os releases/0.3.1070.json (release train). SHA256: `b06bfaeacd46eb7bca8989b4dbfda4c72d6aceabbe119a4f51b9e7f8e9eec8f8`.
 Latest 0.3.1069 with Wizard UX d0b76b24 -> 02d01d90, App Manager 338ee9d6 -> c3f6954b. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3268 Recommended fix: holding a chat in AI Chats opens its menu, without a preview; humanitylabs-org/wizard-ux#3482 Recommended fix: seven of Robert's small fixes: product marks on the desktop, one Files in; humanitylabs-org/wizard-app-manager#2076 Recommended fix: install an app the agent built when its folder is closed to the host acco. Stable stays 0.3.1069 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.1070
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2102 (release train). `releases/stable` → 0.3.1070; `promotions/0.3.1070.json` sha256 `5443f18b19f01ec0da25fbd60c3a99cb094a86c60615d18c8e90a350cb92e8f8`.
+Fast-tracked as **fix** after 0h 31m on For testers (2027-01-02T16:38:54Z → 2027-01-02T17:10:41Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1070.json`. Installed upgrade 0.3.1068 → 0.3.1070 passed: wizard-os docs/acceptance/promote-0.3.1070.md.
