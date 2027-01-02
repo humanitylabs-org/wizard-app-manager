@@ -25,8 +25,18 @@ as_apps() { local u; u=$(id -un "$AUID"); runuser -u "$u" -- env -i HOME="$AHOME
   XDG_RUNTIME_DIR="/run/user/$AUID" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$AUID/bus" \
   PATH="$AHOME/.local/bin:/usr/local/bin:/usr/bin:/bin" "$@"; }
 
+# Runtipi can lose a stop (seen once: 300 s of waiting, app still up). The agent's home must not move under a running
+# agent: after 120 s its containers are stopped directly, and if one is still there nothing goes on.
+stop_agent() {
+  as_apps timeout 120 wam app stop "hermes-agent:$STORE" && ! agent_up && return 0
+  echo "note: the app's own stop did not finish; stopping its containers directly"
+  docker ps -q --filter "name=^hermes-agent_$STORE-" | xargs -r docker stop -t 60 >/dev/null || true
+  ! agent_up || { echo "the agent does not stop; its home was not moved" >&2; return 1; }
+}
+agent_up() { docker ps --format '{{.Names}}' | grep -q "^hermes-agent_$STORE-"; }
+
 step "1. stop the Hermes app"
-docker ps --format '{{.Names}}' | grep -q '^hermes-agent_wizardapps-hermes-agent-engine-1$' && as_apps wam app stop "hermes-agent:$STORE" || true
+if agent_up; then stop_agent; fi   # Docker down (a migration cut off half way): nothing runs, nothing to stop
 
 step "2. Hermes home back into app-data, owned by uid $AUID; override restored"
 if [ -L "$HAPP/data" ]; then

@@ -429,3 +429,17 @@ def test_proc_keeps_its_protections_and_goes_back(tmp_path, own):
     opts = [set(x.split(",")) for x in calls.read_text().split()]
     assert len(opts) == 4 and all({"remount", "nosuid", "nodev", "noexec"} <= o for o in opts)
     assert {"hidepid=off", "gid=0"} <= opts[3] and ("hidepid=2" in opts[3]) is bool(own)
+
+
+@pytest.mark.parametrize("script", ["migrate.sh", "rollback.sh"])
+@pytest.mark.parametrize("wam_stops,docker_stops,ok", [(True, True, True), (False, True, True), (False, False, False)])
+def test_the_agents_home_never_moves_under_a_running_agent(tmp_path, script, wam_stops, docker_stops, ok):
+    up = tmp_path / "up"; up.touch()
+    stub = f"""STORE=wizardapps
+as_apps() {{ {f"rm -f {up}" if wam_stops else "return 1"}; }}
+docker() {{ case "$*" in "ps -q"*) echo abc;; ps*) [ -e {up} ] && echo hermes-agent_wizardapps-hermes-agent-engine-1; true;; esac; }}
+xargs() {{ cat >/dev/null; {f"rm -f {up}" if docker_stops else "true"}; }}"""
+    body = _between(script, "stop_agent() {", "\nstep ")
+    r = subprocess.run(["bash", "-c", f"set -euo pipefail\n{stub}\n{body}\nif agent_up; then stop_agent; fi\necho MOVES"], capture_output=True, text=True)
+    assert ("MOVES" in r.stdout) is ok and (r.returncode == 0) is ok, r.stdout + r.stderr
+    assert ("stopping its containers directly" in r.stdout) is not wam_stops

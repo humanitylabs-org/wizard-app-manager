@@ -84,6 +84,16 @@ as_apps() {  # run a command as the apps owner with its user bus
     DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$AUID/bus" PATH="$AHOME/.local/bin:/usr/local/bin:/usr/bin:/bin" "$@"
 }
 
+# Runtipi can lose a stop (seen once: 300 s of waiting, app still up). The agent's home must not move under a running
+# agent: after 120 s its containers are stopped directly, and if one is still there nothing goes on.
+stop_agent() {
+  as_apps timeout 120 wam app stop "hermes-agent:$STORE" && ! agent_up && return 0
+  echo "note: the app's own stop did not finish; stopping its containers directly"
+  docker ps -q --filter "name=^hermes-agent_$STORE-" | xargs -r docker stop -t 60 >/dev/null || true
+  ! agent_up || { echo "the agent does not stop; its home was not moved" >&2; return 1; }
+}
+agent_up() { docker ps --format '{{.Names}}' | grep -q "^hermes-agent_$STORE-"; }
+
 step "0. backup of sudoers, passwd/group, override (once)"
 if [ ! -f "$BK/done" ]; then
   cp -a /etc/sudoers.d "$BK/sudoers.d"
@@ -127,7 +137,7 @@ PUID=$(id -u $APPACC); PGID=$(id -g $APPACC)
 step "2. stop the Hermes app (its container must not come back with the old uid)"
 if docker ps --format '{{.Names}}' | grep -q '^hermes-agent_wizardapps-hermes-agent-engine-1$' \
    && ! grep -Eq "^ +HERMES_UID: ['\"]?${PUID}['\"]?\s*$" "$OVR" 2>/dev/null; then
-  as_apps wam app stop "hermes-agent:$STORE"
+  stop_agent
 fi
 
 step "3. rename $OLD -> $APPS (same uid $AUID, same home $AHOME); needs every uid-$AUID process stopped"
