@@ -6784,3 +6784,9 @@ Fast-tracked as **feature** after 0h 29m on For testers (2027-01-01T23:25:57Z â†
 Canonical: wizard-os releases/0.3.1049.json (release train). SHA256: `66c71e624a1ce7100705087b11a29e23dea96b4cc0aa4912354caa1830e7c562`.
 Latest 0.3.1048 with App Manager 72329675 -> df7f9ffd, connection-router 0.1.4 -> 0.1.14. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-app-manager#2022 Recommended fix: a Store Get or Update that runs across Runtipi's store refresh installs t. Stable stays 0.3.1048 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.1050 provenance
+
+Canonical: wizard-os releases/0.3.1050.json (release train). SHA256: `14c24feb94d0f8f6e8cce55ffbbffa6f12aec6dd329844c8b1963a99a7433d85`.
+Latest 0.3.1049 with Wizard UX cc4ce987 -> 73104c22, App Manager df7f9ffd -> e031fc56. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-app-manager#2022 Recommended fix: a Store Get or Update that runs across Runtipi's store refresh installs t; humanitylabs-org/wizard-app-manager#2023 Recommended fix: installed apps accept changes at Wizard's root address when it was added . Stable stays 0.3.1048 until the installed upgrade test passes.
+Channel: on latest only.
