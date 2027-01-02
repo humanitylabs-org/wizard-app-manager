@@ -6956,3 +6956,8 @@ Fast-tracked as **feature** after 0h 41m on For testers (2027-01-02T12:35:36Z �
 Canonical: wizard-os releases/0.3.1066.json (release train). SHA256: `fe1caf1b819032e007fddb7f618df58ff693e463d4e3d83398e1a303b078c985`.
 Latest 0.3.1065 with Wizard UX 4fbf631e -> 6ae6fbdb. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3466 Recommended fix: reloading Wizard on a phone shows the chats at once. Stable stays 0.3.1065 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.1066
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2093 (release train). `releases/stable` → 0.3.1066; `promotions/0.3.1066.json` sha256 `196e30ccdff0f11cf67a86f41148dfcab963e20c512e4725333af28c517a04cd`.
+Fast-tracked as **fix** after 0h 42m on For testers (2027-01-02T13:24:12Z → 2027-01-02T14:06:49Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1066.json`. Installed upgrade 0.3.1065 → 0.3.1066 passed: wizard-os docs/acceptance/promote-0.3.1066.md.
