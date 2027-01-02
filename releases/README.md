@@ -6867,3 +6867,8 @@ Fast-tracked as **feature** after 0h 40m on For testers (2027-01-02T06:08:02Z �
 Canonical: wizard-os releases/0.3.1057.json (release train). SHA256: `79a2d84e606472e5d03a01be7863ee1bc25680fb764fb151dd6f4cf667949f94`.
 Latest 0.3.1056 with Agent Service 8004c59d -> fa181c51. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-agent-service#1094 Recommended fix: standard Claude agents get a read-only copy of the sign-in, not the Claud; humanitylabs-org/wizard-agent-service#1095 Recommended fix: a steer shows once in the thread while its run goes on. Stable stays 0.3.1056 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.1057
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2069 (release train). `releases/stable` → 0.3.1057; `promotions/0.3.1057.json` sha256 `523379b0840786df2f83149da9a073256632a71669ccf713ce8f233180513bf3`.
+Fast-tracked as **feature** after 0h 40m on For testers (2027-01-02T06:56:01Z → 2027-01-02T07:36:27Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1057.json`. Installed upgrade 0.3.1056 → 0.3.1057 passed: wizard-os docs/acceptance/promote-0.3.1057.md.
