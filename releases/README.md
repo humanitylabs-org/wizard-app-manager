@@ -7006,3 +7006,9 @@ Channel: on latest only.
 
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2105 (release train). `releases/stable` → 0.3.1071; `promotions/0.3.1071.json` sha256 `7d5c67914bfd23679d628636c2ea232516d216fd9a6b5caabe818915f148f8f9`.
 Fast-tracked as **fix** after 0h 35m on For testers (2027-01-02T17:21:20Z → 2027-01-02T17:57:05Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1071.json`. Installed upgrade 0.3.1070 → 0.3.1071 passed: wizard-os docs/acceptance/promote-0.3.1071.md.
+
+## 0.3.1072 provenance
+
+Canonical: wizard-os releases/0.3.1072.json (release train). SHA256: `500326819627e19a3a16855b7e6be901e3a8c3c982d789ac3eee91391ed77cc7`.
+Latest 0.3.1071 with Wizard UX 0cfb5d62 -> c1377b60, Agent Service 5e6aa294 -> 63f2c36a. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3493 Recommended fix: a chat's menu scrolls on a phone held sideways. Stable stays 0.3.1071 until the installed upgrade test passes.
+Channel: on latest only.
