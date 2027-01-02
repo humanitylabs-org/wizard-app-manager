@@ -251,6 +251,13 @@ def _built_here(runtipi_root: Path, store: str, app_id: str) -> bool:
     return isinstance(src, dict) and src.get("source") == "agent-build"
 
 
+def follows_index(app_id: str, managed: set[str] | None = None) -> bool:
+    """A Standard pin may go for this app: not the shell, Agent Service or Hermes, nor an app the release pins."""
+    if managed is None:
+        managed = _release_managed_strict()
+    return managed is not None and app_id not in SYSTEM_APPS and app_id not in managed
+
+
 def unpin_standard(runtipi_root: Path, store: str, app_id: str, managed: set[str] | None = None) -> bool:
     """Drop the pin a Standard Store Get/Update leaves behind (wizard-os#614).
 
@@ -262,9 +269,7 @@ def unpin_standard(runtipi_root: Path, store: str, app_id: str, managed: set[str
     Kept: the shell, Agent Service and Hermes, apps the WizardOS release pins (release defaults), owner-private,
     link and channel selections (their installed source is not `standard`), and a pin whose commit is not the
     installed one yet (an install or update still running)."""
-    if managed is None:
-        managed = _release_managed_strict()
-    if managed is None or app_id in SYSTEM_APPS or app_id in managed:
+    if not follows_index(app_id, managed):
         return False
     pin = Path(runtipi_root) / "repos" / store / "apps" / app_id / ".wizard-selection"
     live = Path(runtipi_root) / "apps" / store / app_id
@@ -278,7 +283,12 @@ def unpin_standard(runtipi_root: Path, store: str, app_id: str, managed: set[str
         return False
     if not have or sel.get("commit") != have or sel.get("repo") != src.get("repo"):
         return False
-    pin.unlink(missing_ok=True)
+    from . import recipe_dir
+    try:
+        recipe_dir.drop_file(pin.parent, pin.name)
+    except (OSError, RuntimeError, subprocess.SubprocessError) as e:   # the app itself is fine; the next check retries
+        print(f"WARNING: {app_id}: the Store pin could not be dropped: {str(e)[:160]}", file=sys.stderr)
+        return False
     print(f"{app_id}: the Store pin to {have[:12]} is no longer needed; it follows the App Index again",
           file=sys.stderr)
     return True
@@ -827,6 +837,12 @@ def open_restored_folders(c, urn: str) -> list[str]:
                       file=sys.stderr)
         except Exception:  # noqa: BLE001 - best effort: the App Manager also copes with an unreadable app
             continue
+    try:   # its settings are wam's to write again (#1987)
+        if (Path(c.runtipi_root) / "user-config" / store / app_id).is_dir():
+            from .gateway_keys import user_config_dir
+            user_config_dir(Path(c.runtipi_root), app_id, store)
+    except Exception as e:  # noqa: BLE001 - best effort too; the app runs, and its next install tries again
+        print(f"note: {app_id}'s settings folder was not checked after the restore: {str(e)[:160]}", file=sys.stderr)
     return fixed
 
 
@@ -900,7 +916,8 @@ def store_refusal(c, app_id: str, force: bool = False) -> str | None:
                 f"Choose it anyway only if you really want to go back to {low[0]}.")
     to, to_name = _recipe_version(Path(c.runtipi_root) / "repos" / cli.STORE / "apps" / app_id)
     rec = failed_recently(c.home, app_id, to)
-    if not rec or rec.get("download"):   # wizard-messenger#509: a dropped download says nothing about the version
+    # wizard-messenger#509: a dropped download says nothing about the version, also after a day of them (#2018)
+    if not rec or rec.get("download") or rec.get("download_gave_up"):
         return None
     name = display_name(c.runtipi_root, cli.STORE, app_id)
     when = time.strftime("%d %b %H:%M UTC", time.gmtime(float(rec.get("at") or 0)))
@@ -913,7 +930,7 @@ def download_record(prev: dict | None, to: int, problem: str, now: float | None 
     """wizard-messenger#509: the `failed` record for an update whose images could not be downloaded (the box's
     connection dropped; nothing changed). `download: True` lets the next hourly run try again and keeps it out of the
     team's bug reports; `since` is when this version's downloads started failing. None once they have kept failing
-    for DOWNLOAD_GIVE_UP_SECONDS: then it is recorded and reported as a normal failure."""
+    for DOWNLOAD_GIVE_UP_SECONDS: then it is recorded (failed_record) and reported as a normal failure."""
     now = time.time() if now is None else now
     since = prev.get("since") if prev and prev.get("to") == to and prev.get("download") else None
     since = int(since) if isinstance(since, (int, float)) and since <= now else int(now)
@@ -922,13 +939,20 @@ def download_record(prev: dict | None, to: int, problem: str, now: float | None 
     return {"to": to, "at": int(now), "reason": problem[:300], "download": True, "since": since}
 
 
+def failed_record(to: int, problem: str, download: bool = False) -> dict:
+    """The `failed` record that holds a version back. `download`: its downloads kept failing for a day, so the hourly
+    run waits like for any failure, but `download_gave_up` lets the owner's own Store tap try again (#2018)."""
+    return {"to": to, "at": int(time.time()), "reason": problem[:300],
+            **({"download_gave_up": True} if download else {})}
+
+
 def _record_failed(home: Path | None, app_id: str, to: int | None, problem: str, download: bool = False) -> None:
     """Never raises: a state file that can't be written must not stop the rollback or the report."""
     if to is None:
         return
     try:
         rec = download_record(_failed(home).get(app_id), to, problem) if download else None
-        _write_failed(home, {}, {app_id: rec or {"to": to, "at": int(time.time()), "reason": problem[:300]}})
+        _write_failed(home, {}, {app_id: rec or failed_record(to, problem, download)})
     except OSError as e:
         print(f"WARNING: {app_id}: failed version not recorded: {e}", file=sys.stderr)
 
@@ -1587,13 +1611,13 @@ def _apply_locked(c, h: Path, only: list[str] | None, *, dry_run: bool, notify: 
                          **({"left_stopped": True} if before["status"] == "stopped" else {}),
                          **({"started_again": True} if up != r["status"] else {})})
             continue
-        fails[r["id"]] = {"to": r["to"], "at": int(time.time()), "reason": problem[:300]}
         try:
             unchanged = int(res.get("version") or 0) == r["from"] and res.get("status") == before["status"]
         except (TypeError, ValueError):
             unchanged = False
-        dropped = download_record(fails_read.get(r["id"]), r["to"], problem) \
-            if unchanged and res.get("download_dropped") else None
+        download = unchanged and bool(res.get("download_dropped"))
+        fails[r["id"]] = failed_record(r["to"], problem, download)
+        dropped = download_record(fails_read.get(r["id"]), r["to"], problem) if download else None
         if dropped:   # wizard-messenger#509: the box's connection dropped mid-download; the next hourly run tries again
             fails[r["id"]] = dropped
             retrying.append({**r, "reason": problem})

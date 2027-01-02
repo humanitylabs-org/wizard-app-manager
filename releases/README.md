@@ -6712,3 +6712,186 @@ Channel: on latest only.
 Canonical: wizard-os releases/0.3.1042.json (release train). SHA256: `f265eb769e7bed3ea12304d509dabd4c12cbb086716f573902152c2c6eb54634`.
 Latest 0.3.1041 with Wizard UX 64ffafe9 -> fb32ce7f. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3444 Recommended fix: a photo still uploading stays with the unsent message it was added to; humanitylabs-org/wizard-app-manager#1973 Recommended fix: the owner's own apps come along when a box moves to stock Runtipi. Stable stays 0.3.1040 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.1043 provenance
+
+Canonical: wizard-os releases/0.3.1043.json (release train). SHA256: `5e1fa9f3162ef137a87721453b38a52ebff5d8173d16b47d88d015c81f87a587`.
+Latest 0.3.1042 with App Manager 76b68ca3 -> c305869c. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-app-manager#2006 Recommended fix: Store installs and updates work on a stock Runtipi box. Stable stays 0.3.1042 until the installed upgrade test passes.
+Channel: on latest only.
+
+## stable 0.3.1043
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2038 (release train). `releases/stable` → 0.3.1043; `promotions/0.3.1043.json` sha256 `0bdd70f86c536068f39e99e4265f6f93fd3d0614b48895266323efec472c08bb`.
+Fast-tracked as **fix** after 0h 30m on For testers (2027-01-01T19:17:44Z → 2027-01-01T19:48:26Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1043.json`. Installed upgrade 0.3.1040 → 0.3.1043 passed: wizard-os docs/acceptance/promote-0.3.1043.md.
+
+## 0.3.1044 provenance
+
+Canonical: wizard-os releases/0.3.1044.json (release train). SHA256: `19748cfaf9c7ed9fd5c3ffc5a5a36cda98011b48b7990a5bd1679ae0c14db8e3`.
+Latest 0.3.1043 with Wizard UX fb32ce7f -> f71f069e. Cut by the release train for merged Recommended fixes: no fix (forced proof run). Stable stays 0.3.1043 until the installed upgrade test passes.
+Channel: on latest only.
+
+## stable 0.3.1044
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2041 (release train). `releases/stable` → 0.3.1044; `promotions/0.3.1044.json` sha256 `2e171448ed13e131c8f75799822e74bf1f53e96696b1e7a41e8e1a9ad0120a4d`.
+Fast-tracked as **feature** after 0h 41m on For testers (2027-01-01T20:11:23Z → 2027-01-01T20:52:53Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1044.json`. Installed upgrade 0.3.1043 → 0.3.1044 passed: wizard-os docs/acceptance/promote-0.3.1044.md.
+
+## 0.3.1045 provenance
+
+Canonical: wizard-os releases/0.3.1045.json (release train). SHA256: `eefbfa8827c67ad7ef0dee5ef3687e095603eccaf7e5e718642d3cb3fbe1a9bb`.
+Latest 0.3.1044 with Wizard UX f71f069e -> 9d094ab3, ai-connection 0.2.28 -> 0.2.29, claude-subscription 0.2.33 -> 0.2.34. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3446 Recommended fix: a link to an item in an open app no longer fails with "Failed to fetch". Stable stays 0.3.1044 until the installed upgrade test passes.
+Channel: on latest only.
+
+## stable 0.3.1045
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2044 (release train). `releases/stable` → 0.3.1045; `promotions/0.3.1045.json` sha256 `62c7f403280f1944445398a39119d557b3c70a610c668b7240b265a2506118cd`.
+Fast-tracked as **feature** after 0h 43m on For testers (2027-01-01T21:00:24Z → 2027-01-01T21:44:15Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1045.json`. Installed upgrade 0.3.1044 → 0.3.1045 passed: wizard-os docs/acceptance/promote-0.3.1045.md.
+
+## 0.3.1046 provenance
+
+Canonical: wizard-os releases/0.3.1046.json (release train). SHA256: `7186e9a765cbb7c56324eb4e2f462819cbb76a8405dc63d5c5517432129511e9`.
+Latest 0.3.1045 with Wizard UX 9d094ab3 -> cfe4ff01, App Manager c305869c -> c1b4cd2f. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-app-manager#2001 Recommended fix: encrypt data drives after the owner's yes, and show every disk's encrypti; humanitylabs-org/wizard-app-manager#2010 Recommended fix: A failed Store install cleans up also when Runtipi is too busy to answer. Stable stays 0.3.1045 until the installed upgrade test passes.
+Channel: on latest only.
+
+## stable 0.3.1046
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2047 (release train). `releases/stable` → 0.3.1046; `promotions/0.3.1046.json` sha256 `fc9499115b305919803d6eea4207cefc512ca535680d1df051b4217a988b60e0`.
+Fast-tracked as **feature** after 0h 37m on For testers (2027-01-01T21:54:07Z → 2027-01-01T22:31:09Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1046.json`. Installed upgrade 0.3.1045 → 0.3.1046 passed: wizard-os docs/acceptance/promote-0.3.1046.md.
+
+## 0.3.1047 provenance
+
+Canonical: wizard-os releases/0.3.1047.json (release train). SHA256: `c4947d898ffebfb0144ec29f284a448c8e2ab3ce53e75ccaac1c73ddf7be2250`.
+Latest 0.3.1046 with Wizard UX cfe4ff01 -> 6d99d868. Cut by the release train for merged Recommended fixes: no fix (forced proof run). Stable stays 0.3.1046 until the installed upgrade test passes.
+Channel: on latest only.
+
+## stable 0.3.1047
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2049 (release train). `releases/stable` → 0.3.1047; `promotions/0.3.1047.json` sha256 `7784fc28a0df8e9947eff609e61eaf01f26f1b54e1ec3152fe02e10571aa6890`.
+Fast-tracked as **feature** after 0h 37m on For testers (2027-01-01T22:40:38Z → 2027-01-01T23:17:43Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1047.json`. Installed upgrade 0.3.1046 → 0.3.1047 passed: wizard-os docs/acceptance/promote-0.3.1047.md.
+
+## 0.3.1048 provenance
+
+Canonical: wizard-os releases/0.3.1048.json (release train). SHA256: `948e8f155ff1b906e09fdc7315b6a47bb190e2519a03321c15ebd2c02c61b8a1`.
+Latest 0.3.1047 with Wizard UX 6d99d868 -> cc4ce987, App Manager c1b4cd2f -> 72329675. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-app-manager#2019 Recommended fix: files Hermes writes itself no longer keep the old Hermes for good (#1996). Stable stays 0.3.1047 until the installed upgrade test passes.
+Channel: on latest only.
+
+## stable 0.3.1048
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2051 (release train). `releases/stable` → 0.3.1048; `promotions/0.3.1048.json` sha256 `feed8d86e51a216025ba5407c1656d10456a785bfa809c1d976dce57e7cb018d`.
+Fast-tracked as **feature** after 0h 29m on For testers (2027-01-01T23:25:57Z → 2027-01-01T23:55:37Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1048.json`. Installed upgrade 0.3.1047 → 0.3.1048 passed: wizard-os docs/acceptance/promote-0.3.1048.md.
+
+## 0.3.1049 provenance
+
+Canonical: wizard-os releases/0.3.1049.json (release train). SHA256: `66c71e624a1ce7100705087b11a29e23dea96b4cc0aa4912354caa1830e7c562`.
+Latest 0.3.1048 with App Manager 72329675 -> df7f9ffd, connection-router 0.1.4 -> 0.1.14. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-app-manager#2022 Recommended fix: a Store Get or Update that runs across Runtipi's store refresh installs t. Stable stays 0.3.1048 until the installed upgrade test passes.
+Channel: on latest only.
+
+## 0.3.1050 provenance
+
+Canonical: wizard-os releases/0.3.1050.json (release train). SHA256: `14c24feb94d0f8f6e8cce55ffbbffa6f12aec6dd329844c8b1963a99a7433d85`.
+Latest 0.3.1049 with Wizard UX cc4ce987 -> 73104c22, App Manager df7f9ffd -> e031fc56. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-app-manager#2022 Recommended fix: a Store Get or Update that runs across Runtipi's store refresh installs t; humanitylabs-org/wizard-app-manager#2023 Recommended fix: installed apps accept changes at Wizard's root address when it was added . Stable stays 0.3.1048 until the installed upgrade test passes.
+Channel: on latest only.
+
+## stable 0.3.1050
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2055 (release train). `releases/stable` → 0.3.1050; `promotions/0.3.1050.json` sha256 `20e8662a50c94621ca46ac07875b69bf3027bf53bbabc22fad31af351ae0475e`.
+Fast-tracked as **feature** after 0h 36m on For testers (2027-01-02T00:42:51Z → 2027-01-02T01:19:36Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1050.json`. Installed upgrade 0.3.1048 → 0.3.1050 passed: wizard-os docs/acceptance/promote-0.3.1050.md.
+
+## 0.3.1051 provenance
+
+Canonical: wizard-os releases/0.3.1051.json (release train). SHA256: `90fdc79e48c4ee3d87b0d9823b354d32a06b16289efd3a575dae7bb2854ef9ec`.
+Latest 0.3.1050 with Wizard UX 73104c22 -> 5802d4da, App Manager e031fc56 -> ecc061a9. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3455 Recommended fix: the urgent alert strip over Inbox opens its alert and can be dismissed; humanitylabs-org/wizard-app-manager#2028 Recommended fix: wam disk reseal works as the owner types it; humanitylabs-org/wizard-app-manager#2030 Recommended fix: Settings names each data drive and how it unlocks; its apps come back onc; humanitylabs-org/wizard-app-manager#2031 Recommended fix: an app update that could not reach the image registry is tried again on t. Stable stays 0.3.1050 until the installed upgrade test passes.
+Channel: on latest only.
+
+## stable 0.3.1051
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2057 (release train). `releases/stable` → 0.3.1051; `promotions/0.3.1051.json` sha256 `68914f69da530ef4e6bb5008f7162187311843d10e32e2ad3e06c201c09ec9e0`.
+Fast-tracked as **fix** after 0h 38m on For testers (2027-01-02T01:27:54Z → 2027-01-02T02:06:17Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1051.json`. Installed upgrade 0.3.1050 → 0.3.1051 passed: wizard-os docs/acceptance/promote-0.3.1051.md.
+
+## 0.3.1052 provenance
+
+Canonical: wizard-os releases/0.3.1052.json (release train). SHA256: `04fe5769804e4ac418b0460621792de809009e7c1184aa863979d7dce407b958`.
+Latest 0.3.1051 with Wizard UX 5802d4da -> 098c6348, Agent Service 3043bb19 -> 283318f4. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3456 Recommended fix: typing in an app on the phone, the view switcher and bottom bar step asid. Stable stays 0.3.1051 until the installed upgrade test passes.
+Channel: on latest only.
+
+## stable 0.3.1052
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2059 (release train). `releases/stable` → 0.3.1052; `promotions/0.3.1052.json` sha256 `349252265ddae52eef8085b2f4d040a0791a3af362ec76ae8dd81a647fa22e5a`.
+Fast-tracked as **feature** after 0h 40m on For testers (2027-01-02T02:40:34Z → 2027-01-02T03:21:26Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1052.json`. Installed upgrade 0.3.1051 → 0.3.1052 passed: wizard-os docs/acceptance/promote-0.3.1052.md.
+
+## 0.3.1053 provenance
+
+Canonical: wizard-os releases/0.3.1053.json (release train). SHA256: `21c011895cedbbea943aaac35327e6fe987b4981abd6d5d398cb1631df13997f`.
+Latest 0.3.1052 with Wizard UX 098c6348 -> 38a873da, App Manager ecc061a9 -> 57a7c158. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3458 Recommended fix: Settings says when updates are on hold and why; humanitylabs-org/wizard-app-manager#2038 Recommended fix: automatic updates start again when the agent's folder belongs to another . Stable stays 0.3.1052 until the installed upgrade test passes.
+Channel: on latest only.
+
+## stable 0.3.1053
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2061 (release train). `releases/stable` → 0.3.1053; `promotions/0.3.1053.json` sha256 `f38e5656eb2cd871956c14809a885827118619a6fff221771210e87124858653`.
+Fast-tracked as **fix** after 0h 36m on For testers (2027-01-02T03:30:57Z → 2027-01-02T04:07:54Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1053.json`. Installed upgrade 0.3.1052 → 0.3.1053 passed: wizard-os docs/acceptance/promote-0.3.1053.md.
+
+## 0.3.1054 provenance
+
+Canonical: wizard-os releases/0.3.1054.json (release train). SHA256: `e043ab2f07983396e2cc26fcd93f12fc9c8013a8fb73ec05c15cbdd0aa853b26`.
+Latest 0.3.1053 with Wizard UX 38a873da -> 8dbf215d. Cut by the release train for merged Recommended fixes: no fix (forced proof run). Stable stays 0.3.1053 until the installed upgrade test passes.
+Channel: on latest only.
+
+## stable 0.3.1054
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2063 (release train). `releases/stable` → 0.3.1054; `promotions/0.3.1054.json` sha256 `bb2de50ec8c9c3217856135b555c90f04fb7ab0dba6b52965c1a2ca0431f78ed`.
+Fast-tracked as **feature** after 0h 38m on For testers (2027-01-02T04:22:51Z → 2027-01-02T05:00:58Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1054.json`. Installed upgrade 0.3.1053 → 0.3.1054 passed: wizard-os docs/acceptance/promote-0.3.1054.md.
+
+## 0.3.1055 provenance
+
+Canonical: wizard-os releases/0.3.1055.json (release train). SHA256: `4592b98951f4ea63cc053f11358c5ef615da9916329c9f7dcf789c2062c7f47d`.
+Latest 0.3.1054 with Agent Service 283318f4 -> 8004c59d, App Manager 57a7c158 -> a4e4e753. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-app-manager#2044 Recommended fix: an update keeps a Claude agent's sign-in container. Stable stays 0.3.1054 until the installed upgrade test passes.
+Channel: on latest only.
+
+## stable 0.3.1055
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2065 (release train). `releases/stable` → 0.3.1055; `promotions/0.3.1055.json` sha256 `4a54ab596301e9c674c40c71fdb4884265befc933d44c9678af6d894a5bb83af`.
+Fast-tracked as **feature** after 0h 44m on For testers (2027-01-02T05:13:18Z → 2027-01-02T05:57:21Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1055.json`. Installed upgrade 0.3.1054 → 0.3.1055 passed: wizard-os docs/acceptance/promote-0.3.1055.md.
+
+## 0.3.1056 provenance
+
+Canonical: wizard-os releases/0.3.1056.json (release train). SHA256: `5a91d8551be2985a2e515f7975284927555c235c8ea6b4fa1345bc69b8fd4e43`.
+Latest 0.3.1055 with Wizard UX 8dbf215d -> 4ebad302, App Manager a4e4e753 -> c14d1d99. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3465 Recommended fix: a steer shows once, as the steer receipt; humanitylabs-org/wizard-app-manager#2042 Recommended fix: the Claude sign-in folder stays private on every start and update. Stable stays 0.3.1055 until the installed upgrade test passes.
+Channel: on latest only.
+
+## stable 0.3.1056
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2067 (release train). `releases/stable` → 0.3.1056; `promotions/0.3.1056.json` sha256 `3cdb0f85e179d0d0f45a0c4704dfa2b43c3c32638034618c781f30b745a3a4e1`.
+Fast-tracked as **feature** after 0h 40m on For testers (2027-01-02T06:08:02Z → 2027-01-02T06:48:19Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1056.json`. Installed upgrade 0.3.1055 → 0.3.1056 passed: wizard-os docs/acceptance/promote-0.3.1056.md.
+
+## 0.3.1057 provenance
+
+Canonical: wizard-os releases/0.3.1057.json (release train). SHA256: `79a2d84e606472e5d03a01be7863ee1bc25680fb764fb151dd6f4cf667949f94`.
+Latest 0.3.1056 with Agent Service 8004c59d -> fa181c51. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-agent-service#1094 Recommended fix: standard Claude agents get a read-only copy of the sign-in, not the Claud; humanitylabs-org/wizard-agent-service#1095 Recommended fix: a steer shows once in the thread while its run goes on. Stable stays 0.3.1056 until the installed upgrade test passes.
+Channel: on latest only.
+
+## stable 0.3.1057
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2069 (release train). `releases/stable` → 0.3.1057; `promotions/0.3.1057.json` sha256 `523379b0840786df2f83149da9a073256632a71669ccf713ce8f233180513bf3`.
+Fast-tracked as **feature** after 0h 40m on For testers (2027-01-02T06:56:01Z → 2027-01-02T07:36:27Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1057.json`. Installed upgrade 0.3.1056 → 0.3.1057 passed: wizard-os docs/acceptance/promote-0.3.1057.md.
+
+## 0.3.1058 provenance
+
+Canonical: wizard-os releases/0.3.1058.json (release train). SHA256: `3f0a5fd349d569a0ce8a5b6f45cd1920696ff42b03ba7337009ea2837ce64742`.
+Latest 0.3.1057 with Agent Service fa181c51 -> edbf0ecd, claude-subscription 0.2.34 -> 0.2.35, notifications 2.29.0-wizard44 -> 2.29.0-wizard45. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-agent-service#1100 Recommended fix: a big zipped Hermes history is limited by free disk, not a fixed 2 GB. Stable stays 0.3.1057 until the installed upgrade test passes.
+Channel: on latest only.
+
+## stable 0.3.1058
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2071 (release train). `releases/stable` → 0.3.1058; `promotions/0.3.1058.json` sha256 `20cc1d0284f131534671c899b0419fbfd722205af9b26b823f45856c445a1220`.
+Fast-tracked as **feature** after 0h 29m on For testers (2027-01-02T07:45:30Z → 2027-01-02T08:14:30Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1058.json`. Installed upgrade 0.3.1057 → 0.3.1058 passed: wizard-os docs/acceptance/promote-0.3.1058.md.
+
+## 0.3.1059 provenance
+
+Canonical: wizard-os releases/0.3.1059.json (release train). SHA256: `04d3d8f103839a49fec6f55de4e7702e36ebf979be1affee87750a1b3dfe8841`.
+Latest 0.3.1058 with Wizard UX 4ebad302 -> 7cb3c2ea, Agent Service edbf0ecd -> 8f1e7dd1. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3468 Recommended fix: a chat whose run goes on leaves Inbox, also after a short wait. Stable stays 0.3.1058 until the installed upgrade test passes.
+Channel: on latest only.
+
+## 0.3.1060 provenance
+
+Canonical: wizard-os releases/0.3.1060.json (release train). SHA256: `e58dcb1a6757da56e323df93398851ff545d39aec011b96291d6c53f60bc68c5`.
+Latest 0.3.1059 with Agent Service 8f1e7dd1 -> 76c6d4d1. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3468 Recommended fix: a chat whose run goes on leaves Inbox, also after a short wait; humanitylabs-org/wizard-agent-service#1101 Recommended fix: the imports list says how far a running import is. Stable stays 0.3.1058 until the installed upgrade test passes.
+Channel: on latest only.

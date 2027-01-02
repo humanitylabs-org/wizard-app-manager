@@ -21,28 +21,50 @@ from pathlib import Path
 LEVELS = ("none", "ui", "service", "hermes", "os")
 
 
-def hermes_home(home: Path | None = None) -> Path | None:
-    """This box's Hermes data: HERMES_HOME, an alongside box's hermes_home, the Runtipi hermes-agent app's data
-    (fresh boxes, the Mac VM), else ~/.hermes. None when none of them exists."""
+def _candidates(home: Path | None) -> list[Path]:
+    """Where this box's Hermes data can be, most specific first."""
     from .updates import _home
     h = _home(home)
-    candidates = []
+    out = []
     if os.environ.get("HERMES_HOME"):
-        candidates.append(Path(os.environ["HERMES_HOME"]))
+        out.append(Path(os.environ["HERMES_HOME"]))
     try:
         al = json.loads((h / "alongside.json").read_text())
         if isinstance(al, dict) and al.get("hermes_home"):
-            candidates.append(Path(al["hermes_home"]))
+            out.append(Path(al["hermes_home"]))
     except (OSError, ValueError):
         pass
     root = Path(os.environ.get("RUNTIPI_ROOT", Path.home() / "runtipi")).expanduser()
-    candidates += sorted((root / "app-data").glob("*/hermes-agent/data"))
-    candidates.append(Path.home() / ".hermes")
-    for c in candidates:
-        c = c.expanduser()
-        if (c / "state.db").exists() or (c / "gateway_state.json").exists():
-            return c
-    return None
+    # Not glob("*/hermes-agent/data"): it drops a folder (or a link into one) this account may not enter.
+    out += [store / "hermes-agent" / "data" for store in sorted((root / "app-data").glob("*"))]
+    out.append(Path.home() / ".hermes")
+    return [c.expanduser() for c in out]
+
+
+def _holds_hermes(folder: Path) -> bool | None:
+    """Whether Hermes data is in `folder`; None when this account may not look. Never Path.exists(): for a folder it
+    may not enter that raises or, from Python 3.14, says "not there", which would read as idle."""
+    locked = False
+    for name in ("state.db", "gateway_state.json"):
+        try:
+            os.stat(folder / name)
+            return True
+        except PermissionError:
+            locked = True
+        except OSError:
+            pass
+    return None if locked else False
+
+
+def _homes(home: Path | None) -> list[Path]:
+    return [c for c in _candidates(home) if _holds_hermes(c) is not False]
+
+
+def hermes_home(home: Path | None = None) -> Path | None:
+    """This box's Hermes data: HERMES_HOME, an alongside box's hermes_home, the Runtipi hermes-agent app's data
+    (fresh boxes, the Mac VM), else ~/.hermes. None when none of them exists. Also a folder this account can't read
+    (the container's user owns it: rootless Docker, separate accounts); read it through `_agent`."""
+    return next(iter(_homes(home)), None)
 
 
 def _item(kind: str, name: str, source: str, stops_at: str, since: float | None = None, **extra) -> dict:
@@ -176,6 +198,87 @@ def processes(hh: Path) -> list[dict]:
     return out
 
 
+_READ = ("state.db", "state.db-wal", "state.db-shm", "gateway_state.json", "processes.json", "kanban.db",
+         "cron/executions.db", "cron/jobs.json")
+
+
+def _closed(hh: Path, others: bool) -> bool:
+    """True when this account may not read one of the files the readers above need. `others`: also when another user
+    owns one; SQLite can't read such a database reliably even when it is world-readable (it wants to write its -shm)."""
+    for name in _READ:
+        try:
+            st = os.stat(hh / name)
+        except PermissionError:
+            return True
+        except OSError:
+            continue
+        if not os.access(hh / name, os.R_OK) or (others and st.st_uid != os.getuid()):
+            return True
+    return False
+
+
+def _agent_items(hh: Path, now: float) -> list[dict]:
+    return gateway(hh) + state_db(hh, now) + cron(hh) + kanban(hh) + processes(hh)
+
+
+def _wrote(hh: Path) -> float | None:
+    """When Hermes last wrote a message, reply or scheduled job (state.db and its write-ahead log). An empty log is no
+    write: SQLite leaves one behind when somebody, like the readers above, only looks."""
+    stamps = []
+    for name in ("state.db", "state.db-wal"):
+        try:
+            st = (hh / name).stat()
+        except OSError:
+            continue
+        if name == "state.db" or st.st_size:
+            stamps.append(st.st_mtime)
+    return max(stamps) if stamps else None
+
+
+def _gateway_doc(hh: Path) -> dict | None:
+    try:
+        doc = json.loads((hh / "gateway_state.json").read_text())
+    except (OSError, ValueError):
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def report(hh: Path, now: float) -> dict:
+    """Everything read from Hermes' data in one go. work_engine.py runs this file's readers inside the agent's
+    container when the host account can't read the folder, so they use only the standard library."""
+    wrote = _wrote(hh)     # before the databases are opened
+    return {"items": _agent_items(hh, now), "wrote": wrote, "gateway": _gateway_doc(hh)}
+
+
+def _agent(home: Path | None, now: float, max_age: float = 10) -> tuple[Path | None, dict | None]:
+    """(folder, None) when this account reads the agent's data itself, (None, report) when its container did or
+    nobody could (one `unknown` item), (None, None) when there is no agent data or its container isn't running."""
+    from . import work_engine
+    first = hermes_home(home)
+    # The next folder counts only when the first one's agent isn't running (left over from an earlier setup).
+    for hh in [first, *(h for h in _homes(home) if h != first)] if first else []:
+        if not _closed(hh, others=work_engine.is_engine_home(hh)):
+            return hh, None
+        try:
+            rep = work_engine.read(hh, now, max_age)
+        except work_engine.Unreadable as e:
+            return None, {"items": [_unknown("the agent's running work", str(e)[:200])], "wrote": None,
+                          "gateway": None}
+        if rep is not None:
+            return None, rep
+    return None, None
+
+
+def last_write(home: Path | None, now: float | None = None) -> float | None:
+    hh, rep = _agent(home, time.time() if now is None else now)
+    return _wrote(hh) if hh else (rep or {}).get("wrote")
+
+
+def gateway_state(home: Path | None, now: float | None = None) -> dict | None:
+    hh, rep = _agent(home, time.time() if now is None else now)
+    return _gateway_doc(hh) if hh else (rep or {}).get("gateway")
+
+
 def _held(lock: Path) -> bool:
     """True while another process holds this flock (never creates the file)."""
     try:
@@ -218,9 +321,8 @@ def inventory(home: Path | None = None, now: float | None = None, max_age: float
     if hit and now - hit[0] < max_age:
         return hit[1]
     items = agent_service(home) + manager_jobs(home)
-    hh = hermes_home(home)
-    if hh is not None:
-        items += gateway(hh) + state_db(hh, now) + cron(hh) + kanban(hh) + processes(hh)
+    hh, rep = _agent(home, now, max_age)
+    items += _agent_items(hh, now) if hh else (rep or {}).get("items") or []
     _cache[key] = (now, items)
     return items
 

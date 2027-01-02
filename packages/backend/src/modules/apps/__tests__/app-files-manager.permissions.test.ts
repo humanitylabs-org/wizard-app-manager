@@ -146,4 +146,80 @@ describe('setAppDataDirPermissions', () => {
     expect(await mode(path.join(other, 'data/db.sqlite'))).toBe(0o777);
     expect(await mode(grants())).toBe(0o700);
   });
+
+  describe("the Claude app's sign-in folder (claude-connection#48)", () => {
+    const urn = 'wizard-claude:wizardapps' as AppUrn;
+    const claudeApp = () => path.join(root, 'wizardapps', 'wizard-claude');
+    const claude = (...p: string[]) => path.join(claudeApp(), 'data/claude', ...p);
+    const inside = ['.credentials.json', 'projects/-opt-data/a.jsonl', 'sessions/s1/state.json'];
+    const open = async () => {
+      for (const p of ['', 'projects', 'projects/-opt-data', 'sessions', 'sessions/s1', ...inside]) await fs.chmod(claude(p), 0o777);
+    };
+    const expectClosed = async () => {
+      for (const p of ['', 'projects', 'projects/-opt-data', 'sessions', 'sessions/s1']) expect(await mode(claude(p)), p).toBe(0o700);
+      for (const p of inside) expect(await mode(claude(p)), p).toBe(0o600);
+    };
+    const policy = (content: object) => vi.spyOn(manager, 'getConfigJson').mockResolvedValue({ path: '', content } as never);
+
+    beforeEach(async () => {
+      for (const p of inside) {
+        await fs.mkdir(path.dirname(claude(p)), { recursive: true });
+        await fs.writeFile(claude(p), 'made up');
+      }
+      await open();
+    });
+
+    it.each([
+      ['declares private_data', { private_data: true, uid: 1000, gid: 1000 }, 0o755],
+      ['is an older version without it', { uid: 1000, gid: 1000 }, 0o777],
+    ])('is closed at every depth when the app %s, owners unchanged', async (_name, config, rest) => {
+      policy(config);
+      await fs.writeFile(path.join(claudeApp(), 'data/other'), '');
+      await fs.chmod(path.join(claudeApp(), 'data/other'), 0o755);
+      const before = await fs.stat(claude('.credentials.json'));
+
+      await manager.setAppDataDirPermissions(urn);
+
+      await expectClosed();
+      expect(await mode(path.join(claudeApp(), 'data/other'))).toBe(rest); // the flag decides about everything else
+      const after = await fs.stat(claude('.credentials.json'));
+      expect([after.uid, after.gid, after.ino]).toEqual([before.uid, before.gid, before.ino]);
+      expect(logger.error).not.toHaveBeenCalled();
+    });
+
+    it('never follows a link inside it, and leaves the same folder of another app alone', async () => {
+      policy({ private_data: true });
+      await fs.chmod(outside, 0o755);
+      await fs.chmod(path.join(outside, 'target'), 0o644);
+      await fs.symlink(outside, claude('dir-link'));
+      await fs.symlink(path.join(outside, 'target'), claude('link'));
+      await manager.setAppDataDirPermissions(urn);
+      await expectClosed();
+      expect(await mode(outside)).toBe(0o755);
+      expect(await mode(path.join(outside, 'target'))).toBe(0o644);
+
+      // A link above the folder is not followed either.
+      await fs.mkdir(path.join(outside, 'claude'));
+      await fs.chmod(path.join(outside, 'claude'), 0o755);
+      await fs.rename(path.join(claudeApp(), 'data'), path.join(claudeApp(), 'kept'));
+      await fs.symlink(outside, path.join(claudeApp(), 'data'));
+      await manager.setAppDataDirPermissions(urn);
+      expect(await mode(path.join(outside, 'claude'))).toBe(0o755);
+      await fs.unlink(path.join(claudeApp(), 'data'));
+      await fs.rename(path.join(claudeApp(), 'kept'), path.join(claudeApp(), 'data'));
+
+      await open();
+      await fs.rename(claudeApp(), path.join(root, 'wizardapps', 'other'));
+      await manager.setAppDataDirPermissions('other:wizardapps' as AppUrn);
+      expect(await mode(path.join(root, 'wizardapps', 'other', 'data/claude'))).toBe(0o777);
+    });
+
+    it('does nothing when the folder is not there yet', async () => {
+      policy({ private_data: true });
+      await fs.rm(claude(), { recursive: true });
+      await manager.setAppDataDirPermissions(urn);
+      await expect(fs.stat(claude())).rejects.toThrow('ENOENT');
+      expect(logger.error).not.toHaveBeenCalled();
+    });
+  });
 });

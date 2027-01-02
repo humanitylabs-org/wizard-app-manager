@@ -115,6 +115,8 @@ def _no_real_host_dashboard(request, tmp_path, monkeypatch):
         read = stat = write = own_dir = _no
     monkeypatch.setattr(gateway_keys, "RuntipiFiles", _NoRuntipiFiles)
     monkeypatch.setattr(gateway_keys, "start_watch", lambda c: None)
+    from wam import private_folders   # claude-connection#48, the same for the sign-in folders
+    monkeypatch.setattr(private_folders, "start_watch", lambda c: None)
 
 
 @pytest.fixture(autouse=True)
@@ -181,8 +183,8 @@ def _no_fresh_install_apps(request, monkeypatch):
 def _nothing_running(request, monkeypatch):
     """Update decisions see an idle box unless a test says otherwise: the running-work inventory (wam/work.py)
     would otherwise read this machine's own Hermes (~/.hermes), which is busy while a developer's Hermes runs.
-    test_work.py tests the inventory itself, against its own fixture homes."""
-    if request.module.__name__.endswith("test_work"):
+    test_work.py and test_work_closed_folder.py test the inventory itself, against their own fixture homes."""
+    if request.module.__name__.endswith(("test_work", "test_work_closed_folder")):
         return
     from wam import work
     monkeypatch.setattr(work, "inventory", lambda home=None, now=None, max_age=10: [])

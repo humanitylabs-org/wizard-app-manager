@@ -54,6 +54,15 @@ def test_default_sudoers_excludes_restart_reboot_and_held(tmp_path, monkeypatch)
     assert "remove" in seen["rule"] and "wizard-os-lane" not in seen["script"]
 
 
+def test_the_root_command_it_names_is_one_sudo_finds(tmp_path, monkeypatch):
+    """A bare `sudo wam` is "command not found" (#2016): name the whole path, also where PATH lacks ~/.local/bin."""
+    monkeypatch.setattr(m.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(m.shutil, "which", lambda name: None)
+    monkeypatch.setattr(m, "lane_ready", lambda: False)
+    said = m.set_restart_option("quiet_reboot", "auto", tmp_path)["error"]
+    assert f"'sudo {tmp_path}/.local/bin/wam maintain setup --restart-lane'" in said
+
+
 def test_restart_opt_in_requires_attended_lane(tmp_path, monkeypatch):
     monkeypatch.setattr(m, "lane_ready", lambda: False)
     assert m.set_restart_option("quiet_reboot", "auto", tmp_path).get("error")

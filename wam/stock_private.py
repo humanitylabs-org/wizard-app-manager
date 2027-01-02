@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
-import filecmp
 import json
 import shutil
 import subprocess
@@ -236,13 +235,6 @@ def finished(folder: Path) -> bool:
                     for s in svcs.values()))
 
 
-def _same_files(a: Path, b: Path) -> bool:
-    def files(d: Path) -> list[str]:
-        return sorted(str(p.relative_to(d)) for p in d.rglob("*") if not p.is_dir())
-    names = files(a)
-    return names == files(b) and not any(filecmp.cmpfiles(a, b, names, shallow=False)[1:])
-
-
 def _lost(dst: Path) -> bool:
     """Runtipi's download of the store emptied this folder, or put the store's own app there. Any other recipe was
     written by wam on purpose (the owner moves the app to another release right now): never touched."""
@@ -288,7 +280,7 @@ def keep_recipes(root: Path, home: Path) -> list[str]:
             same = (dst / "config.json").is_file() and _repo(theirs).lower() == repo
             try:
                 if same and is_private(theirs) and finished(dst):
-                    if not copy.is_dir() or not _same_files(dst, copy):
+                    if not copy.is_dir() or not recipe_dir.same_files(dst, copy):
                         _refresh(dst, copy)
                 elif not same and _lost(dst) and _repo(source(copy)).lower() == repo and _put_back(copy, dst):
                     out.append(d.name)

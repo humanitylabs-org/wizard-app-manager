@@ -2,6 +2,7 @@
 import json
 import os
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 
@@ -162,6 +163,48 @@ def test_reseal_waits_for_a_restart_after_a_shim_update(sealed_box, tmp_path):
     assert box.log == []
     os.utime(shim, (500, 500))
     assert dr.reseal(box) == 0
+
+
+@pytest.fixture
+def owner(monkeypatch):
+    """The owner himself, not root. Returns what was run."""
+    ran = []
+    monkeypatch.setattr(dr.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(dr.subprocess, "run", lambda argv, **kw: ran.append(argv) or SimpleNamespace(returncode=7))
+    return ran
+
+
+def test_the_owner_types_it_without_sudo(owner, monkeypatch):
+    """`sudo wam` is "command not found": wam is in ~/.local/bin (#2016). The command gets root itself."""
+    monkeypatch.setattr(dr, "local_console", lambda *a, **k: "tty1")
+    assert dr.main([]) == 7
+    call, = owner
+    assert call[0] == "sudo" and call[-4:] == ["-m", "wam", "disk", "reseal"]
+
+
+def test_away_from_the_screen_it_is_refused_before_sudo_asks(owner, monkeypatch, capsys):
+    monkeypatch.setenv("SSH_CONNECTION", "192.0.2.1 5 192.0.2.2 22")
+    assert dr.main([]) == 2
+    assert "not over SSH" in capsys.readouterr().err and not owner
+
+
+def test_an_option_it_does_not_know_seals_nothing(owner, capsys):
+    assert dr.main(["--help"]) == 2
+    assert "takes no options" in capsys.readouterr().err and not owner
+
+
+def test_ctrl_c_at_the_recovery_key_is_a_plain_line(monkeypatch, capsys):
+    monkeypatch.setattr(dr.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(dr, "reseal", lambda: (_ for _ in ()).throw(KeyboardInterrupt))
+    assert dr.main([]) == 130
+    assert capsys.readouterr().err.strip() == "wam disk reseal: stopped"
+
+
+def test_no_text_names_a_command_sudo_cannot_find():
+    from pathlib import Path
+    for f in Path(dr.__file__).parent.rglob("*.py"):
+        named = [l.strip() for l in f.read_text().splitlines() if "sudo wam " in l]
+        assert not named, f"{f.name}: {named}"
 
 
 def test_cli_routes_reseal_and_nothing_else(monkeypatch):

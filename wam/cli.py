@@ -779,9 +779,34 @@ def drop_stale_selection(c: Config, app_id: str, commit: str = "") -> bool:
         return False
     if commit and old == commit:
         return False
-    pin.unlink(missing_ok=True)
+    from . import recipe_dir
+    recipe_dir.drop_file(pin.parent, pin.name)
     print(f"{app_id}: dropped the pin to {str(old)[:12]} left by an earlier install that did not finish", file=sys.stderr)
     return True
+
+
+def shell_address(c: Config) -> tuple[str, int]:
+    """(the box's tailnet name or "", the shell's local port or 0), on an alongside and on a fresh box."""
+    if al := alongside.load(c.home):
+        port = int((al.get("shell") or {}).get("port") or 0)
+    else:
+        from . import store_data
+        try:
+            reg = json.loads((c.home / "apps.json").read_text())
+        except (OSError, ValueError):
+            reg = {}
+        port = store_data.fresh_ports(reg)[0]
+    try:
+        host = json.loads((c.home / "links.json").read_text()).get("host") or ""
+    except (OSError, ValueError):
+        host = ""
+    if not host:   # #708: links.json can say "missing" while the tailnet is up; ask Tailscale itself
+        try:
+            from . import links
+            host = links.tailnet().get("host") or ""
+        except Exception:  # noqa: BLE001 - no Tailscale answer: no derived hosts, as before
+            host = ""
+    return host, port
 
 
 def trusted_origin_env(c: Config, app_id: str, app_port: int | None = None) -> dict[str, str]:
@@ -801,28 +826,10 @@ def trusted_origin_env(c: Config, app_id: str, app_port: int | None = None) -> d
             continue
     if "WIZARD_TRUSTED_HOSTS" not in text:
         return {}
-    al = alongside.load(c.home)
+    host, port = shell_address(c)
     own = 0
-    if al:
-        port = int((al.get("shell") or {}).get("port") or 0)
-    else:
-        from . import store_data
-        try:
-            reg = json.loads((c.home / "apps.json").read_text())
-        except (OSError, ValueError):
-            reg = {}
-        port = store_data.fresh_ports(reg)[0]
+    if not alongside.load(c.home):
         own = int(app_port or 0) if app_port and 0 < int(app_port) < 65536 and int(app_port) != port else 0
-    try:
-        host = json.loads((c.home / "links.json").read_text()).get("host") or ""
-    except (OSError, ValueError):
-        host = ""
-    if not host:   # #708: links.json can say "missing" while the tailnet is up; ask Tailscale itself
-        try:
-            from . import links
-            host = links.tailnet().get("host") or ""
-        except Exception:  # noqa: BLE001 - no Tailscale answer: no derived hosts, as before
-            host = ""
     hosts, origins = [], []
     if host and re.fullmatch(r"[A-Za-z0-9.-]+", host):
         # #1584: no shell port found (no Runtipi shell in apps.json, no alongside.json, e.g. a Hermes agent box):
@@ -1083,6 +1090,12 @@ def _app_lifecycle(c: "Config", verb: str, app_id: str, urn: str, timeout: int =
             gateway_keys.keep_private(c.home, c.runtipi_root)
         except Exception as e:  # noqa: BLE001 - `wam serve` keeps trying
             print(f"note: the Agent Service's key file is not private yet ({str(e)[:160]})", file=sys.stderr)
+    if verb != "stop" and urn.partition(":")[2] == STORE:
+        from . import private_folders
+        try:   # and an app's sign-in folder (claude-connection#48)
+            private_folders.close(c.runtipi_root, urn.partition(":")[0])
+        except Exception as e:  # noqa: BLE001 - `wam serve` keeps trying
+            print(f"note: {app_id}'s sign-in folder is not private yet ({str(e)[:160]})", file=sys.stderr)
     if status not in LIFECYCLE_WANT[verb]:
         out["error"] = f"{verb} did not finish (status {status}); see `docker logs runtipi`"
     return out
@@ -2238,7 +2251,7 @@ def _bootstrap(c: Config) -> dict:
     for app_id, why in ((left or {}).get("errors") or {}).items():
         failed.setdefault(app_id, f"not switched out of alongside mode: {why}"[:200])
     from . import root_origin
-    readdressed = root_origin.heal(c, rt)   # #1923: apps that were saved the root address as https://<host>:443
+    readdressed = root_origin.heal(c, rt)   # #1923, wizard-os#2030: apps whose saved list lacks the root address
     relink_fresh_agent(c, rt)
     runtime = switched_agent_runtime(c, rt)   # #1917: after the release moved the Agent Service it is wired to
     if mode and mode.get("notice") == "pending":   # Notifications may have been installed just now
@@ -3436,7 +3449,7 @@ class StoreHandler(BaseHTTPRequestHandler):
             if method != "GET":
                 return self._json(405, {"error": "GET only"})
             from . import disk
-            return self._json(200, disk.public(disk.status(c.home, allow_sudo=False)))
+            return self._json(200, disk.settings(c.home))
         if app_id == MAIN_COMPARE_PATH:   # Settings → About: how far this shell is from main (main_compare.py)
             if method != "GET":
                 return self._json(405, {"error": "GET only"})
@@ -4035,8 +4048,12 @@ def update_wait_s(c: "Config") -> int:
 JOB_ENDED = {"succeeded", "failed", "cancelled"}
 DOWNLOAD_RETRY_DELAY = 30   # wizard-messenger#509: wait this long before asking Runtipi again after a dropped download
 # A job message that is about getting images (Runtipi 4.12 pulls the new version's images first, before any backup or
-# stop) and ends in a network error: the box's connection dropped, the app's release is fine. "connection refused" is
-# left out on purpose: it is also what a Runtipi queue that can't be reached says (#53), which a retry won't fix.
+# stop) and ends in a network error: the box's connection dropped, the app's release is fine. A bare "connection
+# refused" is left out on purpose: it is also what a Runtipi queue that can't be reached says (#53), which a retry
+# won't fix. #2018: Docker's own `dial tcp <address>` (any reason, but never the queue's port) is a registry nobody
+# reached, and so is one answered by something else (a Wi-Fi sign-in page, a local web server): a wrong certificate,
+# plain http, or a connection closed at once (`"https://...": EOF`). A registry that does answer about the image
+# ("denied", "manifest unknown") is the release's problem and never matches; "too many requests" is about the box.
 # wizard-tinfoil#53: the Runtipi fork (curator-mirrors.ts SOURCE_DOWNLOAD_FAILED) could not download the new version's
 # source from GitHub nor from the WizardOS mirror; like a dropped image pull, nothing changed on the box.
 _SOURCE_DROP = re.compile(r"the new version's source could not be downloaded", re.I)
@@ -4046,6 +4063,8 @@ _NET_DROPS = re.compile(
     r"network is unreachable|temporary failure in name resolution|server misbehaving|client\.timeout exceeded|"
     r"context deadline exceeded|timeout awaiting response headers|net/http: request canceled|"
     r"http2: (server sent goaway|client connection lost)|"
+    r"\bdial tcp\b(?! \S*:5672\b)|\": eof\b|\btls: |\bx509: |server gave http response to https client|"
+    r"\btoomanyrequests\b|\b429 too many requests\b|"
     r"\b(502 bad gateway|503 service unavailable|504 gateway time-?out)\b", re.I)
 
 
@@ -4576,9 +4595,12 @@ def main(argv: list[str] | None = None) -> int:
     if argv and argv[0] == "views":
         from .views import main as views_main
         return views_main(argv[1:])
-    if argv[:2] == ["disk", "reseal"]:   # wizard-os spec/DISK_ENCRYPTION.md: at the box, as root
+    if argv[:2] == ["disk", "reseal"]:   # wizard-os spec/DISK_ENCRYPTION.md: at the box, asks for root itself
         from . import disk_reseal
         return disk_reseal.main(argv[2:])
+    if argv[:2] == ["disk", "drive"]:    # docs/DRIVE_ENCRYPTION.md: the owner himself, in a terminal, as root
+        from . import drive_encrypt
+        return drive_encrypt.main(argv[2:])
     if argv and argv[0] == "backup":   # docs/BACKUP.md: encrypted backup, restore, move, scheduled backups
         from .backup.cli import main as backup_main
         return backup_main(argv[1:])
@@ -4715,8 +4737,9 @@ def main(argv: list[str] | None = None) -> int:
     al.add_argument("--refresh-mounts", action="store_true",
                     help="remount Hermes's session files in the Agent Service if Hermes replaced them (the timer)")
     dk = sub.add_parser("disk", help="disk encryption: status (read-only: encrypted, sealed to the security chip, "
-                                     "recovery key); reseal (sudo, at the box, after a deliberate firmware or Secure "
-                                     "Boot change). wizard-os spec/DISK_ENCRYPTION.md. space: how full the "
+                                     "recovery key); reseal (at the box, after a deliberate firmware or Secure "
+                                     "Boot change). drive (in a terminal: encrypt a data drive, or set up a new "
+                                     "one). wizard-os spec/DISK_ENCRYPTION.md. space: how full the "
                                      "disk is and what uses it")
     dk.add_argument("action", choices=("status", "space")); dk.add_argument("--json", action="store_true")
     dk.add_argument("--check", action="store_true",
@@ -4786,6 +4809,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "disk":
         from . import disk
         res = disk.status(registry.home())
+        res["disks"] = disk.health_rows(registry.home())
         print(json.dumps(res, indent=2) if args.json else disk.describe(res))
         return 0
     if args.cmd == "app-rename":
@@ -5118,6 +5142,8 @@ def main(argv: list[str] | None = None) -> int:
             start_connections_watch(c)
             from . import gateway_keys   # #1832: stock Runtipi opens the gateway's key file on every restart
             gateway_keys.start_watch(c)
+            from . import private_folders   # claude-connection#48: and the Claude sign-in folder on every start
+            private_folders.start_watch(c)
             from . import agent_builds   # #997: tells the agents' `wam build-link` the shell origin
             agent_builds.start_watch(c)
             from . import runtipi_up   # WAM#1165: the App Manager container comes back when it went down by itself

@@ -161,6 +161,11 @@ def _helper(action: list[str]) -> list[str] | None:
     return None
 
 
+def _sudo_wam(rest: str) -> str:
+    """The command an owner can type: the whole path, as sudo does not look in his ~/.local/bin, where wam is."""
+    return f"sudo {shutil.which('wam') or Path.home() / '.local/bin/wam'} {rest}"
+
+
 def call_helper(action: list[str], runner=subprocess.run, timeout: int = 4000) -> dict:
     argv = _helper(action)
     if argv is None:
@@ -304,7 +309,7 @@ def setup(runner=subprocess.run, user: str | None = None, lane: bool = False, in
     if p.returncode != 0:
         return {"helper": helper_state(), "changed": False, "state": "needs_root_once",
                 "reason": (p.stderr or p.stdout).strip()[-300:] or "sudo needs a password",
-                "command": f"sudo {shutil.which('wam') or 'wam'} maintain setup"}
+                "command": _sudo_wam("maintain setup")}
     state = helper_state()
     if state not in ("ready", "root"):
         failure = {"state": "error", "reason": "Installed helper failed provenance verification."}
@@ -327,7 +332,7 @@ def remove(runner=subprocess.run) -> dict:
     argv = _helper(["remove"])
     if argv is None:
         return {"helper": helper_state(), "changed": False, "state": "needs_root_once",
-                "command": "sudo wam maintain remove"}
+                "command": _sudo_wam("maintain remove")}
     p = runner(argv,
                capture_output=True, text=True, timeout=60)
     if p.returncode != 0:
@@ -339,7 +344,7 @@ def remove(runner=subprocess.run) -> dict:
             return {"helper": helper_state(), "changed": False, "state": "deferred", "reason": busy.get("reason", "Helper busy.")}
         return {"helper": helper_state(), "changed": False, "state": "needs_root_once",
                 "reason": (p.stderr or p.stdout).strip()[-300:] or "sudo needs a password",
-                "command": f"sudo {shutil.which('wam') or 'wam'} maintain remove"}
+                "command": _sudo_wam("maintain remove")}
     gone = not SUDOERS.exists() and not HELPER.exists() and not LANE.exists()
     if gone:
         ok = _owner_settings(lambda cfg: cfg.update(helper_removed=True, changed_at=_now(), os_security="check",
@@ -843,7 +848,7 @@ def set_restart_option(key: str, value: str, home: Path | None = None) -> dict:
     if key not in OPTIONS or value not in OPTIONS[key]:
         return {"error": "Invalid quiet-restart setting."}
     if value != OPTIONS[key][0] and not lane_ready():
-        return {"error": "Run an attended 'sudo wam maintain setup --restart-lane' before enabling this opt-in."}
+        return {"error": f"Run an attended '{_sudo_wam('maintain setup --restart-lane')}' before enabling this opt-in."}
     cfg = settings(home)
     cfg.update({key: value, "changed_at": _now()})
     _save(_home(home) / "maintenance.json", cfg)

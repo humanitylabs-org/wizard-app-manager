@@ -426,6 +426,33 @@ def test_what_the_app_manager_writes_itself_is_not_listed(tmp_path):
     assert ho.doctor_row(tmp_path, STORE)[1] is True
 
 
+AGENT_LOGIN = """{"services": {"agent-phil": {
+    "volumes": ["/h/.wizard-os/builder:/opt/wizard-builder:ro", "claude-login-1000:/run/claude-login:ro"],
+    "environment": {"CLAUDE_SUBSCRIPTION_DIRECTSDK_CONFIG_DIR": "/run/claude-login"},
+    "depends_on": ["agent-phil-claude-login"]},
+  "agent-phil-claude-login": {"image": "ghcr.io/a/hermes:1", "entrypoint": ["python"], "command": ["-c", "pass"],
+    "volumes": [{"type": "volume", "source": "claude-app-login", "target": "/claude-app", "read_only": true},
+                "claude-login-1000:/run/login"]}},
+ "volumes": {"claude-app-login": {"external": true, "name": "wizard-ai-accounts-claude"},
+             "claude-login-1000": {"driver": "local"}},
+ "x-wizard-agent-claude-login": {"service": "agent-phil",
+    "environment": ["CLAUDE_SUBSCRIPTION_DIRECTSDK_CONFIG_DIR"], "volumes": ["claude-login-1000:/run/claude-login:ro"],
+    "seeder": "agent-phil-claude-login", "logins": ["claude-app-login", "claude-login-1000"]}}"""
+
+
+def test_a_claude_agents_sign_in_container_is_not_hand_written(tmp_path):
+    """wizard-agent-service#1092: taken out by an update, the agent would lose its Claude sign-in."""
+    p = _override(tmp_path, "agent-phil", AGENT_LOGIN)
+    assert ho.report(tmp_path, STORE) == []
+    assert ho.without_hand_part(p, tmp_path, STORE, "agent-phil") is None
+    _override(tmp_path, "agent-phil", AGENT_LOGIN.replace('"depends_on"', '"command": ["sh", "/hack.sh"], "depends_on"'))
+    (row,) = ho.report(tmp_path, STORE)
+    assert row["serious"] is True and row["hand_written"] == ["services.agent-phil.command"]
+    kept, hand = ho.without_hand_part(p, tmp_path, STORE, "agent-phil")
+    assert hand == {"services": {"agent-phil": {"command": ["sh", "/hack.sh"]}}}
+    assert kept["services"]["agent-phil-claude-login"]["command"] == ["-c", "pass"]
+
+
 def test_a_hand_edit_beside_the_app_managers_blocks_is_still_listed(tmp_path):
     _override(tmp_path, "messenger", WAM_ONLY.replace("    labels:", "    entrypoint: [sh, /hack.sh]\n    labels:"))
     _override(tmp_path, "wizard-ux", "# Written by wam (alongside mode)\nservices:\n  wizard-ux:\n"

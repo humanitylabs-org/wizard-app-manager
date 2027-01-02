@@ -30,28 +30,60 @@ const AGENT_GATEWAY = /^data\/wizard-os\/agents\/[^/]+\/gateway$/;
 export const isPrivateAppDataDir = (relativePath: string) => PRIVATE_APP_DATA_DIRS.includes(relativePath) || AGENT_GATEWAY.test(relativePath);
 
 /**
- * Folder exactly 0700, its regular files exactly 0600 (what the gateway requires); owners unchanged, links and
+ * One app's folder that is the owner's sign-in from top to bottom, by app id (claude-connection#48). Never opened, and
+ * closed at every depth on each install, start, restart and update, also when the app declares `private_data` (that
+ * flag only stops the opening; it never closed what an older version had opened). On stock Runtipi wam does the same:
+ * keep the list in step with wam/private_folders.py.
+ */
+export const PRIVATE_APP_FOLDERS: Record<string, string> = { 'wizard-claude': 'data/claude' };
+
+/**
+ * Folder exactly 0700, its regular files exactly 0600 (what the gateway requires), with `deep` at every depth; owners
+ * unchanged (but what is root's goes to `owner` when given), links and
  * anything else left alone. Never opens anything to group or others. Sockets are left as their service made them
  * (0600): the walk can't open them, so it never widened them, and a chmod by path could follow a link swapped in.
  */
-async function tightenPrivateDir(dir: string) {
+async function tightenPrivateDir(appDataDir: string, relativePath: string, options: { deep?: boolean; owner?: { uid: number; gid: number } } = {}) {
   const NOFOLLOW = fsp.constants.O_RDONLY | fsp.constants.O_NOFOLLOW | fsp.constants.O_NONBLOCK;
-  const tighten = async (p: string, mode: number, kind: 'file' | 'dir') => {
+  // On Linux every step goes through the open folder, so one swapped for a link (also above the private one) is never followed.
+  const through = (fh: fsp.FileHandle, p: string) => (process.platform === 'linux' ? `/proc/self/fd/${fh.fd}` : p);
+  const tighten = async (p: string, mode: number, kind: 'file' | 'dir', inside?: (folder: string) => Promise<void>) => {
     const fh = await fsp.open(p, NOFOLLOW | (kind === 'dir' ? fsp.constants.O_DIRECTORY : 0)).catch(() => null);
     if (!fh) return;
     try {
       const st = await fh.stat();
-      if ((kind === 'dir' ? st.isDirectory() : st.isFile()) && (st.mode & 0o777) !== mode) await fh.chmod(mode);
+      if (!(kind === 'dir' ? st.isDirectory() : st.isFile())) return;
+      // Docker makes a missing bind folder as root's, and a restored backup's folders are root's too: closed like
+      // that, the app itself could not use them any more.
+      if (options.owner && st.uid === 0) await fh.chown(options.owner.uid, options.owner.gid);
+      if ((st.mode & 0o777) !== mode) await fh.chmod(mode);
+      await inside?.(through(fh, p));
     } finally {
       await fh.close();
     }
   };
-  const st = await fsp.lstat(dir).catch(() => null);
-  if (!st?.isDirectory()) return;
-  await tighten(dir, 0o700, 'dir');
-  for (const e of await fsp.readdir(dir, { withFileTypes: true })) {
-    if (e.isFile()) await tighten(path.join(dir, e.name), 0o600, 'file');
-  }
+  const closeInside = async (folder: string): Promise<void> => {
+    const entries = await fsp.readdir(folder, { withFileTypes: true }).catch((e) => {
+      if (e.code !== 'ENOENT') throw e; // a running app can remove its folder meanwhile
+      return [];
+    });
+    for (const e of entries) {
+      if (e.isFile()) await tighten(path.join(folder, e.name), 0o600, 'file');
+      else if (options.deep && e.isDirectory()) await tighten(path.join(folder, e.name), 0o700, 'dir', closeInside);
+    }
+  };
+  const enter = async (folder: string, [name = '', ...below]: string[]): Promise<void> => {
+    const p = path.join(folder, name);
+    if (below.length === 0) return tighten(p, 0o700, 'dir', closeInside);
+    const fh = await fsp.open(p, NOFOLLOW | fsp.constants.O_DIRECTORY).catch(() => null);
+    if (!fh) return;
+    try {
+      await enter(through(fh, p), below);
+    } finally {
+      await fh.close();
+    }
+  };
+  await enter(appDataDir, relativePath.split('/'));
 }
 
 /** The private folders that exist in this app's data folder: the fixed ones plus every agent's gateway folder. */
@@ -299,32 +331,47 @@ export class AppFilesManager {
   /**
    * Set the permissions for the app data directory: everything a+rwx (Runtipi's `chmod -Rf a+rwx`), except the
    * owner-only secret folders (PRIVATE_APP_DATA_DIRS and each agent's gateway folder), which are skipped and brought back to 0700 / 0600.
-   * Links are never followed, as `chmod -R` does not follow them either. Apps with `private_data` are left alone.
+   * Links are never followed, as `chmod -R` does not follow them either. Apps with `private_data` are left alone, but
+   * for the app's own PRIVATE_APP_FOLDERS entry, which is always closed.
    * @param appUrn - The app id
    */
   public async setAppDataDirPermissions(appUrn: AppUrn) {
-    if (await this.hasPrivateData(appUrn)) return;
+    if (await this.hasPrivateData(appUrn)) return this.closePrivateFolder(appUrn);
     const { appDataDir } = this.getAppPaths(appUrn);
+    const skip = PRIVATE_APP_FOLDERS[extractAppUrn(appUrn).appName];
 
     try {
       if (process.platform === 'linux') {
-        await this.setAppDataDirPermissionsOnLinux(appDataDir);
+        await this.setAppDataDirPermissionsOnLinux(appDataDir, '', skip);
       } else {
-        await this.setAppDataDirPermissionsOutsideLinux(appDataDir);
+        await this.setAppDataDirPermissionsOutsideLinux(appDataDir, '', skip);
       }
     } catch (error) {
       this.logger.error(`Error setting permissions for app ${appUrn}`, error);
     }
     for (const rel of await privateDirsOf(appDataDir)) {
-      await tightenPrivateDir(path.join(appDataDir, rel)).catch(() => {
+      await tightenPrivateDir(appDataDir, rel).catch(() => {
         this.logger.error(`Error restoring private permissions for app ${appUrn}`);
       });
     }
+    await this.closePrivateFolder(appUrn);
   }
 
-  private async setAppDataDirPermissionsOnLinux(entryPath: string, relativePath = ''): Promise<void> {
+  /** The app's PRIVATE_APP_FOLDERS entry: folders 0700 and files 0600 at every depth, whatever had opened them. */
+  public async closePrivateFolder(appUrn: AppUrn) {
+    const folder = PRIVATE_APP_FOLDERS[extractAppUrn(appUrn).appName];
+    if (!folder) return;
+    const { content } = await this.getConfigJson(appUrn);
+    const { uid, gid } = (content ?? {}) as { uid?: unknown; gid?: unknown };
+    const owner = typeof uid === 'number' && typeof gid === 'number' ? { uid, gid } : undefined;
+    await tightenPrivateDir(this.getAppPaths(appUrn).appDataDir, folder, { deep: true, owner }).catch((error) => {
+      this.logger.error(`Error closing the private folder of app ${appUrn}`, error);
+    });
+  }
+
+  private async setAppDataDirPermissionsOnLinux(entryPath: string, relativePath = '', skip?: string): Promise<void> {
     // Wizard: owner-only secret folders are never opened (PRIVATE_APP_DATA_DIRS).
-    if (isPrivateAppDataDir(relativePath)) return;
+    if (isPrivateAppDataDir(relativePath) || (skip && relativePath === skip)) return;
     const openFlags = fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK;
     let entryHandle: fs.promises.FileHandle;
 
@@ -355,15 +402,15 @@ export class AppFilesManager {
       const directory = await fs.promises.opendir(entryHandlePath);
       for await (const entry of directory) {
         const childPath = path.join(entryHandlePath, entry.name);
-        await this.setAppDataDirPermissionsOnLinux(childPath, path.join(relativePath, entry.name));
+        await this.setAppDataDirPermissionsOnLinux(childPath, path.join(relativePath, entry.name), skip);
       }
     } finally {
       await entryHandle.close();
     }
   }
 
-  private async setAppDataDirPermissionsOutsideLinux(entryPath: string, relativePath = ''): Promise<void> {
-    if (isPrivateAppDataDir(relativePath)) return;
+  private async setAppDataDirPermissionsOutsideLinux(entryPath: string, relativePath = '', skip?: string): Promise<void> {
+    if (isPrivateAppDataDir(relativePath) || (skip && relativePath === skip)) return;
     let entryStats: fs.Stats;
 
     try {
@@ -389,7 +436,7 @@ export class AppFilesManager {
     const entries = await fs.promises.readdir(entryPath);
     for (const entry of entries) {
       const childPath = path.join(entryPath, entry);
-      await this.setAppDataDirPermissionsOutsideLinux(childPath, path.join(relativePath, entry));
+      await this.setAppDataDirPermissionsOutsideLinux(childPath, path.join(relativePath, entry), skip);
     }
   }
 

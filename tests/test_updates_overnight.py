@@ -151,6 +151,7 @@ def test_a_reply_that_just_finished_waits_30_quiet_minutes(tmp_path, monkeypatch
     hermes = tmp_path / "hermes"
     monkeypatch.setattr(work, "hermes_home", lambda home=None: hermes)
     _touch(hermes / "state.db", _at(0, 10))
+    (hermes / "state.db-wal").write_text("frames")                      # an empty one is no write (work._wrote)
     _touch(hermes / "state.db-wal", _at(0, 50))                         # the last message / reply was written then
     base, calls = _mirror(tmp_path, "0.3.26", latest="0.3.28"), []
     r = _tick(h, base, calls, _at(1))

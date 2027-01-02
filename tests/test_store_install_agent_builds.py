@@ -65,6 +65,16 @@ def _sel(box, operation="install", sha=None):
             "operation": operation}
 
 
+def test_a_failed_install_keeps_its_own_error_when_runtipi_does_not_answer(box, monkeypatch, capsys):   # #1987
+    def install(*a, **k):
+        monkeypatch.setattr(cli, "installed_ids", lambda rt: (_ for _ in ()).throw(RuntimeError("-> 429")))
+        raise SystemExit("no such image")
+    monkeypatch.setattr(cli, "install", install)
+    with pytest.raises(SystemExit, match="no such image"):
+        ss.execute(box.c, "galaxy-calc", ss.resolve(box.c, "galaxy-calc", _sel(box)))
+    assert "did not say whether galaxy-calc is installed" in capsys.readouterr().err
+
+
 def test_install_writes_the_snapshot_as_an_agent_build_and_runs_the_normal_install(box):
     sel = ss.resolve(box.c, "galaxy-calc", _sel(box))
     assert sel["repo"] == "local/galaxy-calc" and sel["commit"] == sel["sha256"][:40]
