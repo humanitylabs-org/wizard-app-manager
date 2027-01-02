@@ -1,0 +1,16 @@
+{
+  "version": "0.3.1068",
+  "latest_since": "2027-01-02T14:53:09Z",
+  "promoted_at": "2027-01-02T15:35:40Z",
+  "upgrade_test": {
+    "from": "0.3.1066",
+    "to": "0.3.1068",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.1068.md"
+  },
+  "fast_track": {
+    "classification": "feature",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-ux#3483 Recommended fix: the phone's recording timer is never cut off at the bottom of the screen; humanitylabs-org/wizard-agent-service#1107 Recommended fix: an ask that says there is nothing to do is never Needs you). Installed upgrade 0.3.1066 -> 0.3.1068 passed on a disposable KVM guest (public os.sh): 506 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-ux#3483 [fix] Recommended fix: the phone's recording timer is never cut off at the bottom of t; wizard-agent-service#1107 [fix] Recommended fix: an ask that says there is nothing to do is never Needs you; wizard-app-manager#2069 [feature] Set up and check the builder skill in an agent folder of another account (#2058); wizard-app-manager#2070 [maintenance] Maintenance: mirror WizardOS 0.3.1065 onto latest (release train); wizard-app-manager#2072 [maintenance] Maintenance: mirror WizardOS stable 0.3.1065 (release train, feature); wizard-app-manager#2073 [maintenance] Maintenance: mirror WizardOS 0.3.1066 onto latest (release train); wizard-app-manager#2074 [maintenance] Maintenance: mirror WizardOS stable 0.3.1066 (release train, fix). Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
