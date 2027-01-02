@@ -4,7 +4,16 @@ An app whose init/runtime owns its data permissions declares `"private_data": tr
 
 For an opted-in recipe, `AppFilesManager.setAppDataDirPermissions()` does not invoke recursive chmod, chown, or walk app-data. Install, start and update use that single guard. Update latches the union of the installed and target policy **before target preparation and backup** and retains it through recovery, including recovery to an older unflagged recipe. A malformed or unreadable installed declaration fails closed rather than assuming legacy permission widening is permitted.
 
-This does not repair modes an old updater already widened. It does not disable app init helpers, grant revocation, network policy or backups. A newly created bridge folder still receives its established initial access mode; an opted-in app's existing bridge folder modes are left alone. A changed or missing grant file can still be created or reconciled. That is required security state management, not a zero-side-effects update promise.
+The flag does not repair modes an old updater already widened; for the folders listed in "Sign-in folders" below that is done separately. It does not disable app init helpers, grant revocation, network policy or backups. A newly created bridge folder still receives its established initial access mode; an opted-in app's existing bridge folder modes are left alone. A changed or missing grant file can still be created or reconciled. That is required security state management, not a zero-side-effects update promise.
+
+## Sign-in folders (claude-connection#48)
+
+`data/claude` of `wizard-claude` is the owner's Claude sign-in from top to bottom (the renewal token is in it). It is kept at 0700, its files at 0600, at every depth, whatever an older version, a restore or a move left:
+
+- **App Manager base:** `PRIVATE_APP_FOLDERS` in `app-files-manager.ts`. The folder is never opened, and every install, start, restart and update closes it again, with or without `private_data`.
+- **Stock Runtipi:** it has no `private_data` and opens all app data on every install, start, restart and update. `wam/private_folders.py` closes the folder right after: at the end of `wam app start|restart`, and from `wam serve` within a second whoever started the app.
+
+Both never follow links and keep every owner, with one exception: Docker makes a missing bind folder as root's (stock Runtipi) and Runtipi's restore makes every folder root's, so what is root's in there goes to the recipe's `uid`/`gid`, or the app could not use its own closed folder. Every service that shares the folder must run as that user (the Hermes Agent app does) or as root. Add a folder in both places; a test compares them.
 
 ## Root cause
 
@@ -16,7 +25,7 @@ This does not repair modes an old updater already widened. It does not disable a
 
 ## Compatibility survey
 
-Recipe/config and container `User` metadata only; no owner app-data, message content, databases, container env/logs/filesystems or private agent homes were inspected. Directory presence in the installed recipe collection is not proof the app is currently running. The survey found 34 recipe directories, all without the new flag. No other app is opted in by this change.
+Recipe/config and container `User` metadata only; no owner app-data, message content, databases, container env/logs/filesystems or private agent homes were inspected. Directory presence in the installed recipe collection is not proof the app is currently running. The survey found 34 recipe directories, all without the new flag. No other app is opted in by this change. (`wizard-claude` opted in later, claude-connection#48.)
 
 Explicit non-root services with app-data binds and no inline permission initialiser were found in: `wizard/defleur-video`, `wizardapps/airlock`, `wizardapps/defleur-video`, `wizardapps/mizel`, `wizardapps/morning`, `wizardapps/notes`, `wizardapps/notifications`, `wizardapps/profiles`, `wizardapps/reference`, `wizardapps/stories`, `wizardapps/wizard-connection-router`, and `wizardapps/wizard-shopping`. These are **potential dependencies** on the existing chmod, not a claim that changing their real data modes was tested. Their default behaviour is retained. `core/transcriber` uses an image-default non-root user (`ubuntu`) with an app-data bind, so also retains the legacy default.
 

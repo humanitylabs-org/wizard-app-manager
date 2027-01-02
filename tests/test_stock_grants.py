@@ -303,6 +303,28 @@ def test_claude_share_is_proposed_then_mounted_in_the_engine_and_revoked(tmp_pat
     assert "x-wizard-shares" not in override.read_text()
 
 
+def test_a_sign_in_folder_only_root_can_look_into_still_gets_shared(tmp_path, monkeypatch):
+    """The App Manager leaves a `private_data` app's data folder root's alone (claude-connection#48): after a move to
+    stock Runtipi the folder is asked for through the runtipi container, never a PermissionError that stops the check."""
+    root, home = tmp_path / "runtipi", tmp_path / "home"
+    monkeypatch.setenv("WIZARD_OS_HOME", str(home))
+    claude_pair(root)
+    folder = root / "app-data" / "wizardapps" / "wizard-claude" / "data" / "claude"
+    folder.mkdir(parents=True)
+    real, asked = Path.is_dir, []
+
+    def is_dir(self, **k):   # as Python 3.12 does for a folder behind one it can't enter
+        if self == folder:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self, **k)
+    monkeypatch.setattr(Path, "is_dir", is_dir)
+    rt_files = SimpleNamespace(stat=lambda p: asked.append(p) or (0o700, 1000, 1000))
+    g = sg.Grants(root, RunningRt(["wizard-claude", "hermes-agent"]), home, files=sg.Files(root, rt_files))
+    g.change({"kind": "share", "from": "hermes-agent", "to": "wizard-claude", "share": "claude-login"}, True)
+    override = root / "user-config" / "wizardapps" / "hermes-agent" / "docker-compose.yml"
+    assert str(folder) in override.read_text() and folder in asked
+
+
 def test_share_override_alone_is_removed_cleanly_and_provider_gone_unmounts(tmp_path, monkeypatch):
     root, home = tmp_path / "runtipi", tmp_path / "home"
     monkeypatch.setenv("WIZARD_OS_HOME", str(home))

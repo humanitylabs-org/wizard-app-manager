@@ -28,6 +28,7 @@ function loadProduction(root) {
     'core/archive/archive.service', 'modules/backups/backup.manager',
     'modules/app-lifecycle/commands/command', 'modules/app-lifecycle/commands/install-app-command',
     'modules/app-lifecycle/commands/update-app-command', 'modules/app-stores/packaging',
+    'modules/app-lifecycle/commands/start-app-command', 'modules/app-lifecycle/commands/restart-app-command',
     'modules/app-lifecycle/services/app-config', 'modules/backups/backup-archive', 'modules/backups/backup-resources',
     'modules/backups/restore-transaction',
     'common/helpers/exec-helpers', 'common/helpers/app-helpers', 'common/helpers/file-helpers',
@@ -64,7 +65,7 @@ function loadProduction(root) {
   return { load, tokens };
 }
 
-async function fixture(t, oldPolicy, nextPolicy = oldPolicy) {
+async function fixture(t, oldPolicy, nextPolicy = oldPolicy, appUrn = urn) {
   const root = await fs.promises.mkdtemp(path.join(process.env.TMPDIR || os.tmpdir(), 'private-permissions-'));
   t.after(() => fs.promises.rm(root, { recursive: true, force: true }));
   const { load, tokens } = loadProduction(root);
@@ -74,12 +75,14 @@ async function fixture(t, oldPolicy, nextPolicy = oldPolicy) {
   const { BackupManager } = load('modules/backups/backup.manager');
   const { InstallAppCommand } = load('modules/app-lifecycle/commands/install-app-command');
   const { UpdateAppCommand } = load('modules/app-lifecycle/commands/update-app-command');
+  const { StartAppCommand } = load('modules/app-lifecycle/commands/start-app-command');
+  const { RestartAppCommand } = load('modules/app-lifecycle/commands/restart-app-command');
   const dirs = { dataDir: root, appDataDir: path.join(root, 'app-data') };
   const configuration = { getConfig: () => ({ directories: dirs }), get: (key) => key === 'directories' ? dirs : key === 'userSettings' ? { maxBackups: 5 } : 'amd64' };
   const filesystem = new FilesystemService(logger);
   filesystem.createTempDirectory = () => fs.promises.mkdtemp(path.join(root, 'staging-'));
   const manager = new AppFilesManager(configuration, filesystem, logger);
-  const paths = manager.getAppPaths(urn);
+  const paths = manager.getAppPaths(appUrn);
   const secret = path.join(paths.appDataDir, 'private', 'synthetic-secret');
   const write = async (p, value) => { await fs.promises.mkdir(path.dirname(p), { recursive: true }); await fs.promises.writeFile(p, value); };
   const config = (privateData) => ({ id: 'demo', available: true, name: 'Synthetic demo', tipi_version: 1, short_desc: 'Synthetic', author: 'Test', source: 'https://example.com', ...(privateData === undefined ? {} : { private_data: privateData }) });
@@ -146,7 +149,9 @@ async function fixture(t, oldPolicy, nextPolicy = oldPolicy) {
   const docker = { pruneContainers: async () => ({ ContainersDeleted: [], SpaceReclaimed: 0 }) };
   const install = new InstallAppCommand(moduleRef, docker);
   const update = new UpdateAppCommand(moduleRef, docker, true, true);
-  return { root, paths, modes, manager, backups, install, update, failNextUp: () => { failUp = true; } };
+  const start = new StartAppCommand(moduleRef, docker);
+  const restart = new RestartAppCommand(moduleRef, docker);
+  return { root, paths, modes, manager, backups, install, update, start, restart, failNextUp: () => { failUp = true; } };
 }
 
 test('private install preserves init-owned 0700/0600 after compose up', async (t) => {
@@ -199,4 +204,36 @@ test('legacy apps retain a+rwx; malformed or unreadable declarations fail closed
   await assert.rejects(f.manager.setAppDataDirPermissions(urn), /Invalid private_data/);
   await fs.promises.unlink(path.join(f.paths.appInstalledDir, 'config.json'));
   await assert.rejects(f.manager.setAppDataDirPermissions(urn), /Cannot determine/);
+});
+
+// claude-connection#48: the Claude app's sign-in folder, already opened to everyone by an older version.
+test('the Claude sign-in folder is closed at every depth by install, start, restart and update', async (t) => {
+  const claude = 'wizard-claude:wizardapps';
+  const f = await fixture(t, undefined, true, claude);
+  const folder = path.join(f.paths.appDataDir, 'data/claude');
+  const dirs = ['', 'projects', 'projects/-opt-data', 'sessions'];
+  const files = ['.credentials.json', 'projects/-opt-data/a.jsonl', 'sessions/1.json'];
+  const openAll = async () => {
+    for (const d of dirs) { await fs.promises.mkdir(path.join(folder, d), { recursive: true }); await fs.promises.chmod(path.join(folder, d), 0o777); }
+    for (const p of files) { await fs.promises.writeFile(path.join(folder, p), 'made up'); await fs.promises.chmod(path.join(folder, p), 0o777); }
+  };
+  const open = async () => {
+    const found = [];
+    for (const p of [...dirs, ...files]) {
+      const want = dirs.includes(p) ? 0o700 : 0o600;
+      if (((await fs.promises.stat(path.join(folder, p))).mode & 0o777) !== want) found.push(p || '.');
+    }
+    return found;
+  };
+  // `start` and `restart` run on the old version without the flag, `update` brings it, and then both again.
+  for (const [name, run] of [
+    ['install', () => f.install.execute(claude, {})], ['start', () => f.start.execute(claude, {})], ['restart', () => f.restart.execute(claude, {})],
+    ['update', () => f.update.execute(claude, {})], ['start', () => f.start.execute(claude, {})], ['restart', () => f.restart.execute(claude, {})],
+    ['update', () => f.update.execute(claude, {})],
+  ]) {
+    await openAll();
+    const result = await run();
+    assert.equal(result.success, true, `${name}: ${result.message}`);
+    assert.deepEqual(await open(), [], `still open after ${name}`);
+  }
 });
