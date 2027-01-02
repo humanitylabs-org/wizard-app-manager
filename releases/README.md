@@ -6889,3 +6889,9 @@ Fast-tracked as **feature** after 0h 29m on For testers (2027-01-02T07:45:30Z â†
 Canonical: wizard-os releases/0.3.1059.json (release train). SHA256: `04d3d8f103839a49fec6f55de4e7702e36ebf979be1affee87750a1b3dfe8841`.
 Latest 0.3.1058 with Wizard UX 4ebad302 -> 7cb3c2ea, Agent Service edbf0ecd -> 8f1e7dd1. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3468 Recommended fix: a chat whose run goes on leaves Inbox, also after a short wait. Stable stays 0.3.1058 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.1060 provenance
+
+Canonical: wizard-os releases/0.3.1060.json (release train). SHA256: `e58dcb1a6757da56e323df93398851ff545d39aec011b96291d6c53f60bc68c5`.
+Latest 0.3.1059 with Agent Service 8f1e7dd1 -> 76c6d4d1. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3468 Recommended fix: a chat whose run goes on leaves Inbox, also after a short wait; humanitylabs-org/wizard-agent-service#1101 Recommended fix: the imports list says how far a running import is. Stable stays 0.3.1058 until the installed upgrade test passes.
+Channel: on latest only.
