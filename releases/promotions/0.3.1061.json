@@ -1,0 +1,16 @@
+{
+  "version": "0.3.1061",
+  "latest_since": "2027-01-02T09:20:09Z",
+  "promoted_at": "2027-01-02T10:03:21Z",
+  "upgrade_test": {
+    "from": "0.3.1060",
+    "to": "0.3.1061",
+    "passed": true,
+    "evidence": "https://github.com/humanitylabs-org/wizard-os/blob/main/docs/acceptance/promote-0.3.1061.md"
+  },
+  "fast_track": {
+    "classification": "fix",
+    "reason": "Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Release train: merged Recommended fixes (humanitylabs-org/wizard-agent-service#1098 Recommended fix: an agent's container starts with no more power than it needs; humanitylabs-org/wizard-agent-service#1102 Recommended fix: Claude, Tinfoil and Importer sheets open at the box's own address). Installed upgrade 0.3.1060 -> 0.3.1061 passed on a disposable KVM guest (public os.sh): 429 s, pinned, 0 failed checks, doctors 0 FAIL, the owner's Hermes config/.env/SOUL unchanged.",
+    "notes": "Ride-alongs onto Stable: wizard-agent-service#1098 [fix] Recommended fix: an agent's container starts with no more power than it needs; wizard-agent-service#1102 [fix] Recommended fix: Claude, Tinfoil and Importer sheets open at the box's own addre. Not checked: real Tailscale/HTTPS/Serve, real chats and sign-ins, phones, a fresh install."
+  }
+}
