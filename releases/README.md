@@ -6922,3 +6922,9 @@ Channel: on latest only.
 
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2080 (release train). `releases/stable` → 0.3.1062; `promotions/0.3.1062.json` sha256 `8fcf565e5647b3ab8ec53b70bbb0fbb1c177a7f31fff0a59abf5eab71e5bcc95`.
 Fast-tracked as **feature** after 0h 45m on For testers (2027-01-02T10:10:53Z → 2027-01-02T10:56:26Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1062.json`. Installed upgrade 0.3.1061 → 0.3.1062 passed: wizard-os docs/acceptance/promote-0.3.1062.md.
+
+## 0.3.1063 provenance
+
+Canonical: wizard-os releases/0.3.1063.json (release train). SHA256: `5ededde6ab7d2a7d618bc45b0ec26fe132a3d4803827ee839b1ec8cc8ee5438a`.
+Latest 0.3.1062 with Wizard UX f7ce92c1 -> 4fbf631e, ai-connection 0.2.29 -> 0.2.30, claude-subscription 0.2.35 -> 0.2.36. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3470 Recommended fix: safe mode lasts for one load, so the phone's switches come back (Phone 0.; humanitylabs-org/wizard-ux#3471 Recommended fix: an app that can't open says why and offers the fix, instead of getting re. Stable stays 0.3.1062 until the installed upgrade test passes.
+Channel: on latest only.
