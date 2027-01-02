@@ -38,6 +38,31 @@ def test_download_dropped_knows_network_drops_mid_pull_only():
         assert not cli.download_dropped(msg), msg
 
 
+# #2018: what Docker 28 and 29 really say when the registry can't be reached (each made with a real `compose pull`)
+V2 = 'Error response from daemon: Get "https://registry-1.docker.io/v2/": '
+REFUSED_MSG = f"movies Pulling {V2}dial tcp 192.0.2.7:443: connect: connection refused"
+
+
+def test_a_registry_that_cannot_be_reached_is_a_dropped_download():
+    for msg in (REFUSED_MSG,
+                f"movies Pulling {V2}dial tcp 192.0.2.7:443: connect: no route to host",
+                f"movies Pulling {V2}EOF",
+                f"movies Pulling {V2}http: server gave HTTP response to HTTPS client",
+                # the address answers, but not as the registry: the box's own web server, a hotel's sign-in page
+                f"movies Pulling {V2}tls: failed to verify certificate: x509: certificate is valid for tipi.local, "
+                "*.tipi.local, not registry-1.docker.io",
+                "error pulling image configuration: download failed after attempts=6: dial tcp [2001:db8::1]:443: "
+                "connect: connection refused",
+                "a Pulling toomanyrequests: You have reached your unauthenticated pull rate limit"):
+        assert cli.download_dropped(msg), msg
+    for msg in ('movies Pulling Head "https://ghcr.io/v2/humanitylabs-org/x/manifests/1": denied',
+                'movies Pulling Head "https://ghcr.io/v2/humanitylabs-org/x/manifests/1": unauthorized',
+                "manifest for python:nope not found: manifest unknown: manifest unknown",
+                "pulling: dial tcp [::1]:5672: connect: connection refused",   # #53: Runtipi's queue
+                "pulling: dial tcp 127.0.0.1:5672: connect: connection refused"):
+        assert not cli.download_dropped(msg), msg
+
+
 # wizard-tinfoil#53: the box could not download Tinfoil's new source from GitHub for a moment and the mirror (default
 # apps only) had no copy; the fork's error (curator-mirrors.ts SOURCE_DOWNLOAD_FAILED) is a dropped download too.
 SOURCE_MSG = ("the new version's source could not be downloaded from GitHub (humanitylabs-org/wizard-tinfoil "
@@ -230,6 +255,38 @@ def test_a_dropped_download_never_holds_back_a_store_update(tmp_path):
     assert "failed its check" in au.store_refusal(C(), "messenger")
     assert au.download_record({**rec, "since": rec["since"] - au.DOWNLOAD_GIVE_UP_SECONDS}, 408, "again") is None
     assert au.download_record({**rec, "to": 407}, 408, "x")["since"] >= rec["since"]   # another version starts over
+
+
+def test_a_store_update_with_no_registry_runs_again_on_the_next_tap(tmp_path, monkeypatch):
+    # #2018: the real chain, Runtipi's job message -> app_update -> store_update's record -> the next tap's refusal
+    for top, tipi in (("repos", 408), ("apps", 406)):
+        d = tmp_path / "rt" / top / "wizardapps" / ("apps/messenger" if top == "repos" else "messenger")
+        d.mkdir(parents=True)
+        (d / "config.json").write_text(json.dumps({"tipi_version": tipi, "version": f"0.2.{tipi}"}))
+
+    class C:
+        home = tmp_path / "home"
+        runtipi_root = tmp_path / "rt"
+
+    def tap(message, since=None):
+        rt, _ = _rt(5, message=message)
+        C.runtipi = lambda self: rt
+        if since:
+            au._write_failed(C.home, {}, {"messenger": {**au._failed(C.home)["messenger"], "since": since}})
+        return au.store_update(C(), "messenger", lambda: _update(tmp_path, monkeypatch, rt)[0], sleep=lambda s: None,
+                               containers=lambda urn: ["running"], probe=lambda *a, **k: True,
+                               endpoint=lambda *a, **k: None, roll=lambda *a, **k: 1 / 0)
+    C.home.mkdir()
+    assert "connection refused" in tap(REFUSED_MSG)["error"]
+    assert au._failed(C.home)["messenger"]["download"] is True and au.store_refusal(C(), "messenger") is None
+    # a day of failed downloads: the hourly run waits like for any failure, the owner's tap still tries
+    tap(REFUSED_MSG, since=int(time.time()) - au.DOWNLOAD_GIVE_UP_SECONDS - 1)
+    rec = au._failed(C.home)["messenger"]
+    assert "download" not in rec and au._blocks(rec, 408, now=time.time() + 86400)
+    assert au.store_refusal(C(), "messenger") is None
+    # the registry answers that the image is not there: that is the release, held back as before
+    tap("messenger Pulling manifest unknown")
+    assert "failed its check" in au.store_refusal(C(), "messenger")
 
 
 def test_the_notice_mentions_a_retry_only_next_to_other_news():

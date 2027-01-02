@@ -4040,8 +4040,12 @@ def update_wait_s(c: "Config") -> int:
 JOB_ENDED = {"succeeded", "failed", "cancelled"}
 DOWNLOAD_RETRY_DELAY = 30   # wizard-messenger#509: wait this long before asking Runtipi again after a dropped download
 # A job message that is about getting images (Runtipi 4.12 pulls the new version's images first, before any backup or
-# stop) and ends in a network error: the box's connection dropped, the app's release is fine. "connection refused" is
-# left out on purpose: it is also what a Runtipi queue that can't be reached says (#53), which a retry won't fix.
+# stop) and ends in a network error: the box's connection dropped, the app's release is fine. A bare "connection
+# refused" is left out on purpose: it is also what a Runtipi queue that can't be reached says (#53), which a retry
+# won't fix. #2018: Docker's own `dial tcp <address>` (any reason, but never the queue's port) is a registry nobody
+# reached, and so is one answered by something else (a Wi-Fi sign-in page, a local web server): a wrong certificate,
+# plain http, or a connection closed at once (`"https://...": EOF`). A registry that does answer about the image
+# ("denied", "manifest unknown") is the release's problem and never matches; "too many requests" is about the box.
 # wizard-tinfoil#53: the Runtipi fork (curator-mirrors.ts SOURCE_DOWNLOAD_FAILED) could not download the new version's
 # source from GitHub nor from the WizardOS mirror; like a dropped image pull, nothing changed on the box.
 _SOURCE_DROP = re.compile(r"the new version's source could not be downloaded", re.I)
@@ -4051,6 +4055,8 @@ _NET_DROPS = re.compile(
     r"network is unreachable|temporary failure in name resolution|server misbehaving|client\.timeout exceeded|"
     r"context deadline exceeded|timeout awaiting response headers|net/http: request canceled|"
     r"http2: (server sent goaway|client connection lost)|"
+    r"\bdial tcp\b(?! \S*:5672\b)|\": eof\b|\btls: |\bx509: |server gave http response to https client|"
+    r"\btoomanyrequests\b|\b429 too many requests\b|"
     r"\b(502 bad gateway|503 service unavailable|504 gateway time-?out)\b", re.I)
 
 
