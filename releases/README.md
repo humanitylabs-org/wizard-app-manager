@@ -6878,3 +6878,8 @@ Fast-tracked as **feature** after 0h 40m on For testers (2027-01-02T06:56:01Z �
 Canonical: wizard-os releases/0.3.1058.json (release train). SHA256: `3f0a5fd349d569a0ce8a5b6f45cd1920696ff42b03ba7337009ea2837ce64742`.
 Latest 0.3.1057 with Agent Service fa181c51 -> edbf0ecd, claude-subscription 0.2.34 -> 0.2.35, notifications 2.29.0-wizard44 -> 2.29.0-wizard45. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-agent-service#1100 Recommended fix: a big zipped Hermes history is limited by free disk, not a fixed 2 GB. Stable stays 0.3.1057 until the installed upgrade test passes.
 Channel: on latest only.
+
+## stable 0.3.1058
+
+Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2071 (release train). `releases/stable` → 0.3.1058; `promotions/0.3.1058.json` sha256 `20cc1d0284f131534671c899b0419fbfd722205af9b26b823f45856c445a1220`.
+Fast-tracked as **feature** after 0h 29m on For testers (2027-01-02T07:45:30Z → 2027-01-02T08:14:30Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1058.json`. Installed upgrade 0.3.1057 → 0.3.1058 passed: wizard-os docs/acceptance/promote-0.3.1058.md.
