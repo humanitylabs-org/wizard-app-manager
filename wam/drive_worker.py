@@ -139,6 +139,7 @@ def work(name: str) -> int:
     if not Path(device).exists():
         if plain(name, job["fs"]):           # the box went off before the encryption began
             if not start_apps(job):
+                print(f"waiting for {job['mount']} and Docker", flush=True)
                 return 75
             forget(name, job["uuid"])
             print("the encryption had not started; the drive is as it was", flush=True)
