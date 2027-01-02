@@ -193,6 +193,13 @@ def test_an_option_it_does_not_know_seals_nothing(owner, capsys):
     assert "takes no options" in capsys.readouterr().err and not owner
 
 
+def test_ctrl_c_at_the_recovery_key_is_a_plain_line(monkeypatch, capsys):
+    monkeypatch.setattr(dr.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(dr, "reseal", lambda: (_ for _ in ()).throw(KeyboardInterrupt))
+    assert dr.main([]) == 130
+    assert capsys.readouterr().err.strip() == "wam disk reseal: stopped"
+
+
 def test_no_text_names_a_command_sudo_cannot_find():
     from pathlib import Path
     for f in Path(dr.__file__).parent.rglob("*.py"):

@@ -180,3 +180,6 @@ def main(argv: list[str] | None = None) -> int:
     except Refused as e:
         print(e.code, file=__import__("sys").stderr)
         return 2
+    except KeyboardInterrupt:                # Ctrl+C at the question for the recovery key
+        print("\nwam disk reseal: stopped", file=__import__("sys").stderr)
+        return 130
