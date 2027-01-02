@@ -6900,3 +6900,9 @@ Channel: on latest only.
 
 Canonical: https://github.com/humanitylabs-org/wizard-os/pull/2074 (release train). `releases/stable` → 0.3.1060; `promotions/0.3.1060.json` sha256 `1c8c65f984697f3c83e7c24a40ed7f4b821f4ca458991dc670983ce5c90db9b3`.
 Fast-tracked as **fix** after 0h 30m on For testers (2027-01-02T08:41:21Z → 2027-01-02T09:12:15Z), not the 72h soak: Testers are everyone for now (Miguel, 8 Dec 2026: For testers builds go to For everyone too until launch; release_train.TESTERS_ARE_EVERYONE); no open release-blocker. Full reason in `promotions/0.3.1060.json`. Installed upgrade 0.3.1058 → 0.3.1060 passed: wizard-os docs/acceptance/promote-0.3.1060.md.
+
+## 0.3.1061 provenance
+
+Canonical: wizard-os releases/0.3.1061.json (release train). SHA256: `a3f7465a4336678f4dbe5762d7ca147e9cd0625fcff59fa3b199686de297b0e0`.
+Latest 0.3.1060 with Agent Service 76c6d4d1 -> 3cf73ee5. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-agent-service#1098 Recommended fix: an agent's container starts with no more power than it needs; humanitylabs-org/wizard-agent-service#1102 Recommended fix: Claude, Tinfoil and Importer sheets open at the box's own address. Stable stays 0.3.1060 until the installed upgrade test passes.
+Channel: on latest only.
