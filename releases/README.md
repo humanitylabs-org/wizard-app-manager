@@ -6967,3 +6967,9 @@ Fast-tracked as **fix** after 0h 42m on For testers (2027-01-02T13:24:12Z → 20
 Canonical: wizard-os releases/0.3.1067.json (release train). SHA256: `08e8ec228fe3a3bfd365703a063d8968666f381f4ead6be03b758da32d3ba99d`.
 Latest 0.3.1066 with Agent Service daf53336 -> 6953d214, App Manager 18d777a1 -> 338ee9d6. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-agent-service#1107 Recommended fix: an ask that says there is nothing to do is never Needs you. Stable stays 0.3.1066 until the installed upgrade test passes.
 Channel: on latest only.
+
+## 0.3.1068 provenance
+
+Canonical: wizard-os releases/0.3.1068.json (release train). SHA256: `93024380bf9d7ec63ddf0515e0f5413c326344d5b1862af5f5f0359dd1af3f9d`.
+Latest 0.3.1067 with Wizard UX 6ae6fbdb -> 57e8907f. Cut by the release train for merged Recommended fixes: humanitylabs-org/wizard-ux#3483 Recommended fix: the phone's recording timer is never cut off at the bottom of the screen; humanitylabs-org/wizard-agent-service#1107 Recommended fix: an ask that says there is nothing to do is never Needs you. Stable stays 0.3.1066 until the installed upgrade test passes.
+Channel: on latest only.
